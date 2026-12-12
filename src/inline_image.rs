@@ -299,9 +299,56 @@ pub(crate) fn under_cursor(screen: &crate::screen::Screen) -> Option<Rc<Image>> 
 }
 
 /// Draw `image` larger, or smaller, from when the rows are next built.
-pub(crate) fn resize(image: &Image, larger: bool) {
+/// The height of an image in the cache is kept in its file's name, so it is kept as long as the
+/// image is; that of any other image, for the session.
+pub(crate) fn resize(image: &Image, larger: bool) -> Result<(), String> {
     let rows = resized(image.rows, larger);
-    HEIGHTS.with(|heights| heights.borrow_mut().insert(image.path.clone(), rows));
+    if !in_cache_dir(&image.path) {
+        HEIGHTS.with(|heights| heights.borrow_mut().insert(image.path.clone(), rows));
+        return Ok(());
+    }
+    let renamed = with_height(&image.path, rows);
+    std::fs::rename(&image.path, &renamed).map_err(|e| format!("{}: {e}", image.path.display()))?;
+    MADE.with(|made| {
+        for made in made.borrow_mut().values_mut() {
+            if made.as_ref().is_ok_and(|path| *path == image.path) {
+                *made = Ok(renamed.clone());
+            }
+        }
+    });
+    Ok(())
+}
+
+fn in_cache_dir(path: &Path) -> bool {
+    cache_dir().is_ok_and(|cache| path.parent() == Some(cache.as_path()))
+}
+
+/// The parts of the name of an image in the cache, `<hash>[.h<rows>][.<ext>]`: its hash, the
+/// height `+` and `-` gave it, and its extension.
+fn cached_name(name: &str) -> (&str, Option<u16>, Option<&str>) {
+    let (hash, rest) = name.split_once('.').unwrap_or((name, ""));
+    let (height, ext) = rest.split_once('.').unwrap_or((rest, ""));
+    match height
+        .strip_prefix('h')
+        .filter(|rows| !rows.is_empty() && rows.bytes().all(|b| b.is_ascii_digit()))
+        .and_then(|rows| rows.parse().ok())
+    {
+        Some(rows) => (hash, Some(rows), Some(ext).filter(|e| !e.is_empty())),
+        None => (hash, None, Some(rest).filter(|r| !r.is_empty())),
+    }
+}
+
+/// The path of the image in the cache at `path`, named for a height of `rows`.
+fn with_height(path: &Path, rows: u16) -> PathBuf {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    let (hash, _, ext) = cached_name(&name);
+    path.with_file_name(match ext {
+        Some(ext) => format!("{hash}.h{rows}.{ext}"),
+        None => format!("{hash}.h{rows}"),
+    })
 }
 
 /// The height in rows a step larger, or smaller, than `rows`.
@@ -316,7 +363,14 @@ fn resized(rows: u16, larger: bool) -> u16 {
 
 /// The image at `path`, at the height `+` and `-` gave it, or else no taller than `rows`.
 fn load_sized(path: &Path, cell: (u16, u16), cols: u16, rows: u16) -> Result<Rc<Image>, String> {
-    match HEIGHTS.with(|heights| heights.borrow().get(path).copied()) {
+    let height = HEIGHTS
+        .with(|heights| heights.borrow().get(path).copied())
+        .or_else(|| {
+            in_cache_dir(path)
+                .then(|| cached_name(&path.file_name()?.to_string_lossy()).1)
+                .flatten()
+        });
+    match height {
         Some(height) => load(path, cell, cols, height, true),
         None => load(path, cell, cols, rows, false),
     }
@@ -385,7 +439,10 @@ fn in_cache(cache: &Path, command: &str, code: &str) -> Option<PathBuf> {
         .ok()?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .find(|path| path.file_stem().is_some_and(|stem| *stem == *hash))
+        .find(|path| {
+            path.file_name()
+                .is_some_and(|name| cached_name(&name.to_string_lossy()).0 == hash)
+        })
 }
 
 /// Delete the images in `cache` not drawn for `CACHE_TTL`.
@@ -708,6 +765,27 @@ mod tests {
         assert!(err.ends_with(": bad syntax"), "{err}");
         let err = run_image_command("true", "", dir.path()).unwrap_err();
         assert_eq!(err, "image-command printed no image path");
+    }
+
+    #[test]
+    fn an_image_in_the_cache_keeps_its_height_in_its_name() {
+        assert_eq!(cached_name("abc.png"), ("abc", None, Some("png")));
+        assert_eq!(cached_name("abc.h24.png"), ("abc", Some(24), Some("png")));
+        assert_eq!(cached_name("abc.h24"), ("abc", Some(24), None));
+        assert_eq!(cached_name("abc.heic"), ("abc", None, Some("heic")));
+        assert_eq!(cached_name("abc"), ("abc", None, None));
+        assert_eq!(
+            with_height(Path::new("/c/abc.png"), 7),
+            PathBuf::from("/c/abc.h7.png")
+        );
+        assert_eq!(
+            with_height(Path::new("/c/abc.h24.png"), 30),
+            PathBuf::from("/c/abc.h30.png")
+        );
+        assert_eq!(
+            with_height(Path::new("/c/abc"), 5),
+            PathBuf::from("/c/abc.h5")
+        );
     }
 
     #[test]

@@ -197,7 +197,8 @@ agent_prompts = {}
 # why. The image is kept, by the command and the block's text, in delta's cache
 # directory (`~/.cache/delta/images` or `$XDG_CACHE_HOME/delta/images`), so the
 # command is not run again for the same block; images not drawn for 30 days are
-# deleted from it. In git config:
+# deleted from it. The size `image_larger` and `image_smaller` give it is kept
+# with it. In git config:
 #   [delta]
 #       image-command = d2 f=$(mktemp -d)/d.png && d2 - "$f" >&2 && echo "$f"
 image_commands = {}

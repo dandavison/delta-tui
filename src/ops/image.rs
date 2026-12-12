@@ -48,8 +48,13 @@ impl OpTrait for Resize {
                 app.display_error("No image under the cursor");
                 return Ok(());
             };
-            crate::inline_image::resize(&image, larger);
-            app.screen_mut().refresh()
+            match crate::inline_image::resize(&image, larger) {
+                Ok(()) => app.screen_mut().refresh(),
+                Err(e) => {
+                    app.display_error(e);
+                    Ok(())
+                }
+            }
         }))
     }
 
