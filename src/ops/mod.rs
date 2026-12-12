@@ -337,7 +337,7 @@ impl Op {
             Op::Apply => "Applying",
             Op::Reverse => "Reversing",
             Op::CopyHash => "Copying the commit's hash",
-            Op::ToggleImage => "Drawing the code block",
+            Op::ToggleImage => "Rendering the code block",
             Op::ImageLarger | Op::ImageSmaller => "Resizing the image",
             Op::Blame => "Blaming the file",
             Op::ToggleSection | Op::ToggleAllSections => "Folding or unfolding",
