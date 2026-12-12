@@ -292,16 +292,16 @@ pub(crate) fn under_cursor(screen: &crate::screen::Screen) -> Option<Rc<Image>> 
     (row.row == 0).then(|| Rc::clone(&row.image))
 }
 
-/// Draw `image` taller, or shorter, from when the rows are next built.
-pub(crate) fn resize(image: &Image, taller: bool) {
-    let rows = resized(image.rows, taller);
+/// Draw `image` larger, or smaller, from when the rows are next built.
+pub(crate) fn resize(image: &Image, larger: bool) {
+    let rows = resized(image.rows, larger);
     HEIGHTS.with(|heights| heights.borrow_mut().insert(image.path.clone(), rows));
 }
 
-/// The height in rows a step taller, or shorter, than `rows`.
-fn resized(rows: u16, taller: bool) -> u16 {
+/// The height in rows a step larger, or smaller, than `rows`.
+fn resized(rows: u16, larger: bool) -> u16 {
     let step = (rows / 4).max(1);
-    if taller {
+    if larger {
         rows.saturating_add(step)
     } else {
         rows.saturating_sub(step).max(1)

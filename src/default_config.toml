@@ -394,8 +394,8 @@ root.apply = ["a"]
 root.reverse = ["v"]
 root.copy_hash = ["y"]
 # On the line an image is drawn under, these come before the top-level keys.
-image.image_taller = ["+"]
-image.image_shorter = ["-"]
+image.image_larger = ["+"]
+image.image_smaller = ["-"]
 root.toggle_image = ["I"]
 root.blame = ["B"]
 # In a PR opened from the PR menu.
