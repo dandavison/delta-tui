@@ -284,6 +284,9 @@ thread_local! {
     /// The heights in rows that `+` and `-` gave images, by file. An image with a height here is
     /// scaled up as well as down to fit it.
     static HEIGHTS: RefCell<HashMap<PathBuf, u16>> = RefCell::new(HashMap::new());
+    /// The code blocks, by command and text, whose image commands are running.
+    static MAKING: RefCell<std::collections::HashSet<(String, String)>> =
+        RefCell::new(std::collections::HashSet::new());
     /// Whether `I` asked to draw each code block, by command and text, as an image or as code.
     static SHOWN: RefCell<HashMap<(String, String), bool>> = RefCell::new(HashMap::new());
     /// The image files that image commands made, by command and code block, as running them
@@ -376,15 +379,65 @@ fn load_sized(path: &Path, cell: (u16, u16), cols: u16, rows: u16) -> Result<Rc<
     }
 }
 
-/// The path of the image file that `command`, run in `dir` with `code` on stdin, prints.
-fn made_image(command: &str, code: &str, dir: &Path) -> Result<PathBuf, String> {
+/// The path of the image file that `command`, run in `dir` with `code` on stdin, prints: from
+/// this session, or from the cache, or else `None` while the command runs on a thread of its own.
+/// [`take_made`] says when it has finished.
+fn made_image(command: &str, code: &str, dir: &Path) -> Option<Result<PathBuf, String>> {
     let key = (command.to_owned(), code.to_owned());
     if let Some(made) = MADE.with(|made| made.borrow().get(&key).cloned()) {
-        return made;
+        return Some(made);
     }
-    let made = cached_image(command, code, dir);
-    MADE.with(|m| m.borrow_mut().insert(key, made.clone()));
-    made
+    if MAKING.with(|making| making.borrow().contains(&key)) {
+        return None;
+    }
+    let cache = match cache_dir() {
+        Ok(cache) => cache,
+        Err(e) => {
+            MADE.with(|made| made.borrow_mut().insert(key, Err(e.clone())));
+            return Some(Err(e));
+        }
+    };
+    if let Some(path) = in_cache(&cache, command, code) {
+        // An image drawn is kept for another `CACHE_TTL`.
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|file| file.set_modified(SystemTime::now()));
+        MADE.with(|made| made.borrow_mut().insert(key, Ok(path.clone())));
+        return Some(Ok(path));
+    }
+    MAKING.with(|making| making.borrow_mut().insert(key.clone()));
+    let dir = dir.to_owned();
+    std::thread::spawn(move || {
+        let made = make_image(&cache, &key.0, &key.1, &dir);
+        DONE.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((key, made));
+    });
+    None
+}
+
+/// Images that image commands running on threads of their own have made, or failed to make.
+static DONE: Mutex<Vec<(BlockKey, Result<PathBuf, String>)>> = Mutex::new(Vec::new());
+
+/// A code block's image command and text.
+type BlockKey = (String, String);
+
+/// Whether a command is running on a thread of its own to make an image.
+pub(crate) fn making() -> bool {
+    MAKING.with(|making| !making.borrow().is_empty())
+}
+
+/// Whether an image command running on a thread of its own has finished since last asked, so
+/// that the rows are to be built again.
+pub(crate) fn take_made() -> bool {
+    let done = std::mem::take(&mut *DONE.lock().unwrap_or_else(|e| e.into_inner()));
+    let any = !done.is_empty();
+    for (key, made) in done {
+        MAKING.with(|making| making.borrow_mut().remove(&key));
+        MADE.with(|m| m.borrow_mut().insert(key, made));
+    }
+    any
 }
 
 /// Where images that image commands made are kept.
@@ -398,29 +451,19 @@ fn cache_dir() -> Result<PathBuf, String> {
 /// How long an image that is not drawn stays in the cache.
 const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
 
-/// The image `command` makes from `code`, from the cache if it made it before, else run in `dir`
-/// and copied into the cache. The cache assumes that a command makes the same image from the
-/// same code, which is untrue of a command whose output depends on other files, such as a d2
-/// import.
-fn cached_image(command: &str, code: &str, dir: &Path) -> Result<PathBuf, String> {
-    let cache = cache_dir()?;
-    if let Some(path) = in_cache(&cache, command, code) {
-        // An image drawn is kept for another `CACHE_TTL`.
-        let _ = std::fs::File::options()
-            .write(true)
-            .open(&path)
-            .and_then(|file| file.set_modified(SystemTime::now()));
-        return Ok(path);
-    }
+/// The image `command` makes from `code`, run in `dir`, copied into `cache`. The cache assumes
+/// that a command makes the same image from the same code, which is untrue of a command whose
+/// output depends on other files, such as a d2 import.
+fn make_image(cache: &Path, command: &str, code: &str, dir: &Path) -> Result<PathBuf, String> {
     let made = run_image_command(command, code, dir)?;
     let hash = cache_key(command, code);
-    std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+    std::fs::create_dir_all(cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let path = match made.extension() {
         Some(ext) => cache.join(format!("{hash}.{}", ext.to_string_lossy())),
         None => cache.join(&hash),
     };
     std::fs::copy(&made, &path).map_err(|e| format!("{}: {e}", made.display()))?;
-    evict(&cache);
+    evict(cache);
     Ok(path)
 }
 
@@ -544,7 +587,8 @@ pub(crate) fn with_images(
         }
     }
     let mut placed = vec![false; sources.len()];
-    let mut loaded: Vec<Option<Result<Rc<Image>, String>>> = sources.iter().map(|_| None).collect();
+    // `None` for a block whose image is being made, drawn as code meanwhile.
+    let mut loaded: Vec<Option<Option<LoadedImage>>> = sources.iter().map(|_| None).collect();
 
     let mut out = Vec::with_capacity(items.len());
     // The rows to put after the line being drawn, and its depth.
@@ -568,16 +612,22 @@ pub(crate) fn with_images(
         let (_, _, source) = &sources[s];
         let image = loaded[s]
             .get_or_insert_with(|| match source {
-                Source::Link(link) => load_sized(&dir.join(link), cell, cols, rows)
-                    .map_err(|e| format!("{link}: {e}")),
-                Source::Block { command, code } => {
-                    made_image(command, code, dir).and_then(|path| {
+                Source::Link(link) => Some(
+                    load_sized(&dir.join(link), cell, cols, rows)
+                        .map_err(|e| format!("{link}: {e}")),
+                ),
+                Source::Block { command, code } => made_image(command, code, dir).map(|made| {
+                    made.and_then(|path| {
                         load_sized(&path, cell, cols, rows)
                             .map_err(|e| format!("{}: {e}", path.display()))
                     })
-                }
+                }),
             })
             .clone();
+        let Some(image) = image else {
+            out.push(item);
+            continue;
+        };
         let block = matches!(source, Source::Block { .. });
         if placed[s] {
             // A block's later lines are drawn as code only if its image failed.
@@ -635,6 +685,8 @@ pub(crate) fn with_images(
     }
     Ok(out)
 }
+
+type LoadedImage = Result<Rc<Image>, String>;
 
 /// Where an image is drawn on screen: its top left cell, and which of its rows.
 #[derive(Clone)]

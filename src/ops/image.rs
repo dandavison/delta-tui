@@ -21,7 +21,13 @@ impl OpTrait for ToggleImage {
         Some(Rc::new(move |app, _term| {
             let text = diff.hunk_content(file_i, hunk_i);
             match crate::inline_image::toggle_block(text, line_i, &app.state.config) {
-                Ok(()) => app.screen_mut().refresh(),
+                Ok(()) => {
+                    app.screen_mut().refresh()?;
+                    if crate::inline_image::making() {
+                        app.display_info("Making the image");
+                    }
+                    Ok(())
+                }
                 Err(e) => {
                     app.display_error(e);
                     Ok(())

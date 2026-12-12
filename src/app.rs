@@ -511,6 +511,12 @@ impl App {
         let streamed = self.poll_running_messages(false);
         self.handle_result(streamed)?;
 
+        if crate::inline_image::take_made() {
+            let rebuilt = self.update_screens();
+            self.handle_result(rebuilt)?;
+            self.stage_redraw();
+        }
+
         // Its spinner turns.
         if self.state.pending_cmd.is_some() {
             self.stage_redraw();
