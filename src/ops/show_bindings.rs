@@ -22,3 +22,19 @@ impl OpTrait for ShowBindings {
         "Key bindings".into()
     }
 }
+
+/// Say what the next key pressed does, rather than doing it.
+pub(crate) struct DescribeKey;
+impl OpTrait for DescribeKey {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
+        Some(Rc::new(|app: &mut App, _term: &mut Term| {
+            app.state.describing_key = true;
+            app.display_info("Press a key to say what it does here");
+            Ok(())
+        }))
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "Describe a key".into()
+    }
+}

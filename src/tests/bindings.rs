@@ -189,6 +189,22 @@ fn a_user_binding_comes_before_default_bindings_of_the_same_key() {
     );
 }
 
+/// `? k` and a key says which actions the key is bound to, in the order they are tried, and which
+/// would run here.
+#[test]
+fn describe_key_says_what_a_key_does_here() {
+    let mut ctx = setup_clone!();
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys("?k-"));
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains("-: image-smaller, narrower-diff-context (runs here)"),
+        "{screen}"
+    );
+    // The key described is not run.
+    assert_eq!(app.state.context, None);
+}
+
 /// A key bound to two ops runs the first that has an action: `-` bound to stage and to unstage
 /// stages an unstaged file, and unstages a staged one.
 #[test]

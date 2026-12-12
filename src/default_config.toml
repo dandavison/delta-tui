@@ -441,6 +441,7 @@ picker.quit = ["q"]
 root.help_menu = ["h", "?"]
 help_menu.quit = ["q", "h", "esc"]
 help_menu.show_bindings = ["?"]
+help_menu.describe_key = ["k"]
 
 root.branch_menu = ["b"]
 branch_menu.checkout = ["b"]

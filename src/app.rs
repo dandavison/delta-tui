@@ -117,6 +117,8 @@ pub(crate) struct State {
     asking_github: Option<crate::ops::pr::AskingGitHub>,
     /// Asynchronous `send-message-command` processes currently streaming progress/replies.
     pub(crate) running_messages: Vec<crate::ops::pr::RunningMessage>,
+    /// Whether the next key is to be described rather than run (see `describe-key`).
+    pub(crate) describing_key: bool,
 }
 
 pub struct App {
@@ -348,6 +350,7 @@ impl App {
                 github,
                 asking_github: None,
                 running_messages: Vec::new(),
+                describing_key: false,
             },
         };
 
@@ -905,6 +908,9 @@ impl App {
         };
 
         self.state.pending_keys.push((key.modifiers, key.code));
+        if self.state.describing_key {
+            return self.describe_key(menu);
+        }
 
         let bindings = &self.state.config.bindings;
         let mut matching_bindings = bindings
@@ -1802,6 +1808,62 @@ impl App {
 
     /// The feature that `key` toggles, the command that it runs or the view
     /// that it opens, by name, if any.
+    /// Say what the keys typed since `describe-key` do in `menu`, once they are a whole binding:
+    /// the actions bound to them, in the order they are tried, and which of them would run here.
+    fn describe_key(&mut self, menu: Menu) -> Res<()> {
+        let pending = self.state.pending_keys.clone();
+        let bindings: Vec<&crate::bindings::Binding> = self
+            .state
+            .config
+            .bindings
+            .match_bindings(&menu, &pending)
+            .collect();
+        if bindings.iter().any(|binding| binding.keys != pending) {
+            // Wait for the rest of a longer binding.
+            return Ok(());
+        }
+        self.state.describing_key = false;
+        self.state.pending_keys.clear();
+        let target = self.screen().selected_target();
+        let mut runs = false;
+        let ops: Vec<String> = bindings
+            .iter()
+            .map(|binding| {
+                // As git config and the list of bindings write it.
+                let name = binding.op.config_name().replace('_', "-");
+                let applies = binding
+                    .op
+                    .clone()
+                    .implementation()
+                    .get_action(&target, self.screen())
+                    .is_some();
+                if applies && !runs {
+                    runs = true;
+                    format!("{name} (runs here)")
+                } else {
+                    name.to_string()
+                }
+            })
+            .collect();
+        let key = bindings.first().map(|binding| binding.raw.clone());
+        let message = match (key, &pending[..]) {
+            (Some(key), _) if runs => format!("{key}: {}", ops.join(", ")),
+            (Some(key), _) => format!("{key}: {} (none applies here)", ops.join(", ")),
+            (None, [(modifiers, code)]) if menu == Menu::Root => {
+                match self.feature_with_key(FeatureKey {
+                    modifiers: *modifiers,
+                    code: *code,
+                }) {
+                    Some(feature) => format!("That key is the feature key of {feature}"),
+                    None => "That key is not bound here".to_owned(),
+                }
+            }
+            (None, _) => "That key is not bound here".to_owned(),
+        };
+        self.display_info(message);
+        Ok(())
+    }
+
     fn feature_with_key(&self, key: FeatureKey) -> Option<String> {
         self.state
             .feature_keys
