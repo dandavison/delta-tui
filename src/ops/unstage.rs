@@ -14,7 +14,7 @@ use std::{path::PathBuf, process::Command, rc::Rc};
 
 pub(crate) struct Unstage;
 impl OpTrait for Unstage {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let action = match target {
             // Only what the index holds can be taken back out of it.
             ItemData::Delta { diff, .. }

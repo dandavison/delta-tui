@@ -164,8 +164,8 @@ fn a_feature_with_conflicting_bindings_says_so_when_turned_on() {
         "[delta]\n\
          \tfeature-key = clash w\n\
          [delta \"clash\"]\n\
-         \tbind = root.stage -\n\
-         \tbind = root.unstage -\n",
+         \tbind = root.stage x\n\
+         \tbind = root.unstage x+y\n",
     );
     let mut app = ctx.init_app();
 

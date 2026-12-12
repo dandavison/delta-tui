@@ -37,7 +37,7 @@ const PR_NOT_ON_GITHUB: &str = "This PR is not on GitHub";
 /// selection of commits), or else the current branch's review (`<base>..HEAD`).
 pub(crate) struct PrCurrent;
 impl OpTrait for PrCurrent {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, term| {
             let selected = app.screen().selected_items();
             let commit_oids: Vec<&str> = selected
@@ -87,7 +87,7 @@ impl OpTrait for PrCurrent {
 /// Open the PR's page on GitHub: the PR on screen, or else the current branch's.
 pub(crate) struct PrOpenOnGithub;
 impl OpTrait for PrOpenOnGithub {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             let on_screen = app.screen().threads.clone().filter(|t| t.pr().is_some());
             let url = if let Some(threads) = on_screen {
@@ -129,7 +129,7 @@ impl OpTrait for PrOpenOnGithub {
 /// Toggle between the PR's guided walkthrough view and its standard full diff.
 pub(crate) struct PrToggleWalkthrough;
 impl OpTrait for PrToggleWalkthrough {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             let Some(threads) = app.screen().threads.clone() else {
                 app.display_error(NO_REVIEW);
@@ -255,7 +255,7 @@ fn confirm_authors(app: &mut App, term: &mut Term, local: &LocalBackend) -> Res<
 /// on GitHub and fetch. With no PR on GitHub, ask before creating one.
 pub(crate) struct PrSync;
 impl OpTrait for PrSync {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, term| {
             app.take_github_answer(true)?;
             // The PR on screen, if it is a local PR's, which may be into another base than the
@@ -398,7 +398,7 @@ fn sync_fix_command(
 /// them, and go to the one chosen in the PR's diff.
 pub(crate) struct PrThreads;
 impl OpTrait for PrThreads {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(show_threads))
     }
 
@@ -580,7 +580,7 @@ fn show_pr_at(
 /// cursor, or in the file view, a file picked from those committed.
 pub(crate) struct OpenFile;
 impl OpTrait for OpenFile {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let under_cursor = match target {
             ItemData::Untracked(path) => Some((path.to_string_lossy().into_owned(), None)),
             _ => file_of(target).map(|(diff, file_i)| {
@@ -1075,7 +1075,7 @@ pub(crate) fn comment_options(
 /// file when ticking it.
 pub(crate) struct ToggleViewed;
 impl OpTrait for ToggleViewed {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let file = match target {
             ItemData::ReviewThread { thread_id, .. }
             | ItemData::ReviewComment { thread_id, .. } => FileOf::Thread(thread_id.clone()),
@@ -1192,7 +1192,7 @@ enum FileOf {
 /// Move a local comment to local-only, which sync never posts, or back to the draft review.
 pub(crate) struct ToggleLocalOnly;
 impl OpTrait for ToggleLocalOnly {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let (thread_id, comment_id) = comment_of(target)?;
         Some(Rc::new(move |app, _term| {
             let Some(threads) = app.screen().threads.clone() else {
@@ -1778,7 +1778,7 @@ struct CompletionCycle {
 /// listening agent names on `Tab`.
 pub(crate) struct MessageAgent;
 impl OpTrait for MessageAgent {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let thread = comment_of(target).map(|(thread_id, _)| thread_id);
         let on_walkthrough_header = matches!(
             target,
@@ -1969,7 +1969,7 @@ impl OpTrait for MessageAgent {
 /// Cancel a running `send-message-command` for the thread under the cursor (or the current view).
 pub(crate) struct CancelAgent;
 impl OpTrait for CancelAgent {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let thread = comment_of(target).map(|(thread_id, _)| thread_id);
         Some(Rc::new(move |app, _term| {
             let current_threads = app.screen().threads.clone();
@@ -2010,7 +2010,7 @@ impl OpTrait for CancelAgent {
 
 pub(crate) struct ShowOnGithub;
 impl OpTrait for ShowOnGithub {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         if let ItemData::PrSummary | ItemData::PrBodyHeader | ItemData::PrBodyLine { .. } = target {
             return Some(Rc::new(|app, _term| {
                 let Some(threads) = app.screen().threads.clone() else {
@@ -2170,7 +2170,7 @@ pub(crate) struct WriteComment {
     pub(crate) with_line_text: bool,
 }
 impl OpTrait for WriteComment {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let line_text = if self.with_line_text {
             Some(line_text_of(target)?)
         } else {
@@ -2311,7 +2311,7 @@ impl OpTrait for WriteComment {
 /// theirs in a draft review, or their own on GitHub.
 pub(crate) struct EditComment;
 impl OpTrait for EditComment {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let (thread_id, comment_id) = comment_of(target)?;
         Some(Rc::new(move |app, term| {
             let Some(pr) = app.screen().threads.clone() else {
@@ -2548,7 +2548,7 @@ pub(crate) fn editor_has_focus(app: &App) -> bool {
 /// while the comment box has focus.
 pub(crate) struct CommentSubmit;
 impl OpTrait for CommentSubmit {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         None
     }
 
@@ -2559,7 +2559,7 @@ impl OpTrait for CommentSubmit {
 
 pub(crate) struct CommentNewline;
 impl OpTrait for CommentNewline {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         None
     }
 
@@ -2570,7 +2570,7 @@ impl OpTrait for CommentNewline {
 
 pub(crate) struct CommentSubmitAndMessage;
 impl OpTrait for CommentSubmitAndMessage {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         None
     }
 

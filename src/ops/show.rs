@@ -12,7 +12,7 @@ use std::{path::Path, process::Command, rc::Rc, sync::Arc};
 
 pub(crate) struct Show;
 impl OpTrait for Show {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         show_screen(target).or_else(|| show_in_editor(target))
     }
     fn is_target_op(&self) -> bool {
@@ -29,7 +29,7 @@ impl OpTrait for Show {
 /// unfolded, is left as it is.
 pub(crate) struct ShowOrUnfold;
 impl OpTrait for ShowOrUnfold {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         if let Some(action) = show_screen(target) {
             return Some(action);
         }
@@ -138,7 +138,7 @@ fn editor_target(target: &ItemData) -> Option<(String, Option<u32>)> {
 /// with gitu staying on screen.
 pub(crate) struct ShowInAltEditor;
 impl OpTrait for ShowInAltEditor {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let (file, line) = editor_target(target)?;
         Some(Rc::new(move |app, term| {
             let Some(editor) = app.state.config.general.alt_editor.clone() else {

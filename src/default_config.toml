@@ -344,6 +344,8 @@ root.toggle_section = ["tab"]
 root.toggle_all_sections = ["shift+tab"]
 root.diff_context = ["U"]
 # Widen or narrow the context by a power of two: from git's 3, to 4, 8, 16, ...
+root.image_larger = ["+"]
+root.image_smaller = ["-"]
 root.wider_diff_context = ["+"]
 root.narrower_diff_context = ["-"]
 # Edit the git command the view is the output of, and ask it again.
@@ -395,9 +397,6 @@ root.toggle_stage = []
 root.apply = ["a"]
 root.reverse = ["v"]
 root.copy_hash = ["y"]
-# On the line an image is drawn under, these come before the top-level keys.
-image.image_larger = ["+"]
-image.image_smaller = ["-"]
 root.toggle_image = ["I"]
 root.blame = ["B"]
 # In a PR opened from the PR menu.

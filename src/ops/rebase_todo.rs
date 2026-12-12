@@ -10,7 +10,7 @@ use std::rc::Rc;
 /// Move the selected entry `offset` places, keeping the cursor on it.
 pub(crate) struct MoveEntry(pub isize);
 impl OpTrait for MoveEntry {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let ItemData::RebaseTodo { todo, index } = target else {
             return None;
         };
@@ -38,7 +38,7 @@ impl OpTrait for MoveEntry {
 
 pub(crate) struct SetAction(pub TodoAction);
 impl OpTrait for SetAction {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let ItemData::RebaseTodo { todo, index } = target else {
             return None;
         };
@@ -70,7 +70,7 @@ impl OpTrait for SetAction {
 /// Run the rebase with the list as edited.
 pub(crate) struct Start;
 impl OpTrait for Start {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let ItemData::RebaseTodo { todo, .. } = target else {
             return None;
         };

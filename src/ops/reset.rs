@@ -14,7 +14,7 @@ pub(crate) fn init_args() -> Vec<Arg> {
 
 pub(crate) struct ResetSoft;
 impl OpTrait for ResetSoft {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let rev = app.prompt(
                 term,
@@ -50,7 +50,7 @@ fn reset_soft(app: &mut App, term: &mut Term, input: &str) -> Res<()> {
 
 pub(crate) struct ResetMixed;
 impl OpTrait for ResetMixed {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let rev = app.prompt(
                 term,
@@ -86,7 +86,7 @@ fn reset_mixed(app: &mut App, term: &mut Term, input: &str) -> Res<()> {
 
 pub(crate) struct ResetHard;
 impl OpTrait for ResetHard {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let rev = app.prompt(
                 term,

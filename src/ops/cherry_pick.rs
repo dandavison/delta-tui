@@ -22,7 +22,7 @@ pub(crate) fn init_args() -> Vec<Arg> {
 
 pub(crate) struct CherryPickAbort;
 impl OpTrait for CherryPickAbort {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let mut cmd = Command::new("git");
             cmd.args(["cherry-pick", "--abort"]);
@@ -38,7 +38,7 @@ impl OpTrait for CherryPickAbort {
 
 pub(crate) struct CherryPickContinue;
 impl OpTrait for CherryPickContinue {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let mut cmd = Command::new("git");
             cmd.args(["cherry-pick", "--continue"]);
@@ -54,7 +54,7 @@ impl OpTrait for CherryPickContinue {
 
 pub(crate) struct CherryPick;
 impl OpTrait for CherryPick {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let rev = target.rev();
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let result = app.pick(

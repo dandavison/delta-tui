@@ -14,7 +14,7 @@ use std::{ffi::OsString, process::Command, rc::Rc};
 
 pub(crate) struct Stage;
 impl OpTrait for Stage {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let action = match target {
             // Staging part of a patch git never took from the working tree is
             // either a no-op or a cherry-pick, so it is not on offer.
@@ -69,10 +69,10 @@ impl OpTrait for Stage {
 
 pub(crate) struct ToggleStage;
 impl OpTrait for ToggleStage {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Stage
-            .get_action(target)
-            .or_else(|| super::unstage::Unstage.get_action(target))
+            .get_action(target, _screen)
+            .or_else(|| super::unstage::Unstage.get_action(target, _screen))
     }
 
     fn is_target_op(&self) -> bool {

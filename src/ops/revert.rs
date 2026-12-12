@@ -22,7 +22,7 @@ pub(crate) fn init_args() -> Vec<Arg> {
 
 pub(crate) struct RevertAbort;
 impl OpTrait for RevertAbort {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let mut cmd = Command::new("git");
             cmd.args(["revert", "--abort"]);
@@ -38,7 +38,7 @@ impl OpTrait for RevertAbort {
 
 pub(crate) struct RevertContinue;
 impl OpTrait for RevertContinue {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let mut cmd = Command::new("git");
             cmd.args(["revert", "--continue"]);
@@ -54,7 +54,7 @@ impl OpTrait for RevertContinue {
 
 pub(crate) struct RevertCommit;
 impl OpTrait for RevertCommit {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let commit = app.prompt(
                 term,

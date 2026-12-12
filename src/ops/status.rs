@@ -10,7 +10,7 @@ use std::{rc::Rc, sync::Arc};
 
 pub(crate) struct Status;
 impl OpTrait for Status {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, _term: &mut Term| {
             goto_status_screen(app)
         }))

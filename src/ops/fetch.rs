@@ -19,7 +19,7 @@ pub(crate) fn init_args() -> Vec<Arg> {
 
 pub(crate) struct FetchAll;
 impl OpTrait for FetchAll {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, term| {
             let mut cmd = Command::new("git");
             cmd.args(["fetch", "--all", "--jobs", "10"]);
@@ -36,7 +36,7 @@ impl OpTrait for FetchAll {
 
 pub(crate) struct FetchElsewhere;
 impl OpTrait for FetchElsewhere {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let remote = app.prompt(
                 term,
@@ -91,7 +91,7 @@ fn set_push_remote_and_fetch(app: &mut App, term: &mut Term, push_remote_name: &
 
 pub(crate) struct FetchPushRemote;
 impl OpTrait for FetchPushRemote {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(
             |app: &mut App, term: &mut Term| match get_push_remote(&*app.state.repo()?)? {
                 None => {
@@ -125,7 +125,7 @@ impl OpTrait for FetchPushRemote {
 
 pub(crate) struct FetchUpstream;
 impl OpTrait for FetchUpstream {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(
             |app: &mut App, term: &mut Term| match get_upstream_components(&*app.state.repo()?)? {
                 None => {

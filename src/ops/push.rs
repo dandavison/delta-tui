@@ -23,7 +23,7 @@ pub(crate) fn init_args() -> Vec<Arg> {
 
 pub(crate) struct PushToPushRemote;
 impl OpTrait for PushToPushRemote {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(
             |app: &mut App, term: &mut Term| match get_push_remote(&*app.state.repo()?)? {
                 None => {
@@ -75,7 +75,7 @@ fn set_push_remote_and_push(app: &mut App, term: &mut Term, push_remote_name: &s
 
 pub(crate) struct PushToUpstream;
 impl OpTrait for PushToUpstream {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(
             |app: &mut App, term: &mut Term| match get_upstream_components(&*app.state.repo()?)? {
                 None => {
@@ -125,7 +125,7 @@ fn set_upstream_and_push(app: &mut App, term: &mut Term, upstream_name: &str) ->
 
 pub(crate) struct PushToElsewhere;
 impl OpTrait for PushToElsewhere {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let remote = app.prompt(
                 term,

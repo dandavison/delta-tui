@@ -49,9 +49,6 @@ pub(crate) enum Menu {
     #[serde(rename = "pr_menu")]
     #[strum(serialize = "pr_menu")]
     Pr,
-    #[serde(rename = "image")]
-    #[strum(serialize = "image")]
-    Image,
     #[serde(rename = "comment_editor")]
     #[strum(serialize = "comment_editor")]
     CommentEditor,
@@ -99,7 +96,6 @@ impl PendingMenu {
                 Menu::Push => ops::push::init_args(),
                 Menu::Pr => vec![],
                 Menu::CommentEditor => vec![],
-                Menu::Image => vec![],
                 Menu::Rebase => ops::rebase::init_args(),
                 Menu::RebaseTodo => vec![],
                 Menu::Remote => vec![],

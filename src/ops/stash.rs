@@ -19,7 +19,7 @@ pub(crate) fn init_args() -> Vec<Arg> {
 
 pub(crate) struct Stash;
 impl OpTrait for Stash {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let message = app.prompt(
                 term,
@@ -53,7 +53,7 @@ fn stash_push(app: &mut App, term: &mut Term, input: &str) -> Res<()> {
 
 pub(crate) struct StashIndex;
 impl OpTrait for StashIndex {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let message = app.prompt(
                 term,
@@ -87,7 +87,7 @@ fn stash_push_index(app: &mut App, term: &mut Term, input: &str) -> Res<()> {
 
 pub(crate) struct StashWorktree;
 impl OpTrait for StashWorktree {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| -> Res<()> {
             if is_working_tree_empty(&*app.state.repo()?)? {
                 return Err(Error::StashWorkTreeEmpty);
@@ -182,7 +182,7 @@ fn is_something_staged(repo: &Repository) -> Res<bool> {
 
 pub(crate) struct StashKeepIndex;
 impl OpTrait for StashKeepIndex {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let message = app.prompt(
                 term,
@@ -216,7 +216,7 @@ fn stash_push_keep_index(app: &mut App, term: &mut Term, input: &str) -> Res<()>
 
 pub(crate) struct StashPop;
 impl OpTrait for StashPop {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let input = app.prompt(
                 term,
@@ -248,7 +248,7 @@ fn stash_pop(app: &mut App, term: &mut Term, input: &str) -> Res<()> {
 
 pub(crate) struct StashApply;
 impl OpTrait for StashApply {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let input = app.prompt(
                 term,
@@ -280,7 +280,7 @@ fn stash_apply(app: &mut App, term: &mut Term, input: &str) -> Res<()> {
 
 pub(crate) struct StashDrop;
 impl OpTrait for StashDrop {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let input = app.prompt(
                 term,

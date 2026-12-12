@@ -907,18 +907,6 @@ impl App {
         self.state.pending_keys.push((key.modifiers, key.code));
 
         let bindings = &self.state.config.bindings;
-        // On the line an image is drawn under, the image's keys come first.
-        let menu = if self.state.pending_menu.is_none()
-            && crate::inline_image::under_cursor(self.screen()).is_some()
-            && bindings
-                .match_bindings(&Menu::Image, &self.state.pending_keys)
-                .next()
-                .is_some()
-        {
-            Menu::Image
-        } else {
-            menu
-        };
         let mut matching_bindings = bindings
             .match_bindings(&menu, &self.state.pending_keys)
             .collect::<Vec<_>>();
@@ -933,12 +921,29 @@ impl App {
         };
 
         match matching_bindings[..] {
-            [binding] => {
-                if binding.keys == self.state.pending_keys {
-                    let op = binding.op.clone();
-                    self.state.pending_keys.clear();
-                    self.handle_op(op, term)?;
-                }
+            // Every binding is of these keys: the first whose op has an action here runs, or
+            // else the first, to say why it has none.
+            [first, ..]
+                if matching_bindings
+                    .iter()
+                    .all(|binding| binding.keys == self.state.pending_keys) =>
+            {
+                let target = self.screen().selected_target();
+                let op = matching_bindings
+                    .iter()
+                    .find(|binding| {
+                        binding
+                            .op
+                            .clone()
+                            .implementation()
+                            .get_action(&target, self.screen())
+                            .is_some()
+                    })
+                    .unwrap_or(&first)
+                    .op
+                    .clone();
+                self.state.pending_keys.clear();
+                self.handle_op(op, term)?;
             }
             [] => {
                 let feature = match self.state.pending_keys[..] {
@@ -1102,7 +1107,7 @@ impl App {
         let item_data = self.screen().selected_target();
         let implementation = op.clone().implementation();
 
-        if let Some(mut action) = implementation.get_action(&item_data) {
+        if let Some(mut action) = implementation.get_action(&item_data, self.screen()) {
             let what = op.doing().into_owned();
             let style = crate::style::Style::from(&self.state.config.style.info_msg);
             self.state.busy = Some(Busying {

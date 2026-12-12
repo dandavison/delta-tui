@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 pub(crate) struct Search;
 impl OpTrait for Search {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, term| {
             prompt_search(app, term, SearchDirection::Forward)
         }))
@@ -25,7 +25,7 @@ impl OpTrait for Search {
 
 pub(crate) struct SearchBackward;
 impl OpTrait for SearchBackward {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, term| {
             prompt_search(app, term, SearchDirection::Backward)
         }))
@@ -38,7 +38,7 @@ impl OpTrait for SearchBackward {
 
 pub(crate) struct SearchNext;
 impl OpTrait for SearchNext {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| app.screen_mut().search_repeat(false)))
     }
 
@@ -49,7 +49,7 @@ impl OpTrait for SearchNext {
 
 pub(crate) struct SearchPrevious;
 impl OpTrait for SearchPrevious {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| app.screen_mut().search_repeat(true)))
     }
 
@@ -60,7 +60,7 @@ impl OpTrait for SearchPrevious {
 
 pub(crate) struct SearchRepo;
 impl OpTrait for SearchRepo {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(run_search_repo))
     }
 

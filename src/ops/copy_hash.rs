@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 pub(crate) struct CopyHash;
 impl OpTrait for CopyHash {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         match target {
             ItemData::Commit { oid, .. } => copy_hash(oid.clone()),
             _ => None,

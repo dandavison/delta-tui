@@ -14,7 +14,7 @@ use std::{path::PathBuf, process::Command, rc::Rc};
 
 pub(crate) struct Discard;
 impl OpTrait for Discard {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let action = match target {
             ItemData::Reference {
                 kind: Ref::Head(branch),

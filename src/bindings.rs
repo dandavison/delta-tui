@@ -67,9 +67,11 @@ impl Bindings {
     }
 
     /// Says which bindings the user set, given whether they set each binding's
-    /// path (`root.move_down`), and the default bindings. User-set bindings displace
-    /// conflicting default bindings in the same menu; two user-set bindings that conflict
-    /// with each other are recorded in `errors` and the later one is dropped.
+    /// path (`root.move_down`), and the default bindings. Bindings of the same keys are tried in
+    /// turn, the user's first, and the first whose op has an action runs. A binding the user set
+    /// displaces a default binding in the same menu whose keys start with its keys, or that its
+    /// keys start with; two user-set bindings that conflict so are recorded in `errors` and the
+    /// later one is dropped.
     pub(crate) fn set_by_user(
         mut self,
         defaults: &BTreeMap<Menu, BTreeMap<Op, Vec<String>>>,
@@ -93,7 +95,7 @@ impl Bindings {
                 let prev = &self.vec[prev_idx];
                 prev.menu == binding.menu
                     && prev.op != binding.op
-                    && keys_conflict(&prev.keys, &binding.keys)
+                    && prefix_conflict(&prev.keys, &binding.keys)
             }) {
                 let prev = &self.vec[prev_idx];
                 errors.push(format!(
@@ -126,8 +128,10 @@ impl Bindings {
             b.set_by_user
                 || !user_keys
                     .iter()
-                    .any(|(m, k)| *m == b.menu && keys_conflict(&b.keys, k))
+                    .any(|(m, k)| *m == b.menu && prefix_conflict(&b.keys, k))
         });
+        // The user's bindings are tried first.
+        self.vec.sort_by_key(|b| !b.set_by_user);
 
         for listed in &mut self.table {
             listed.set_by_user = is_user(listed.menu, &listed.op);
@@ -143,7 +147,7 @@ impl Bindings {
                         .is_none_or(|(_, parsed)| {
                             !user_keys
                                 .iter()
-                                .any(|(m, k)| *m == listed.menu && keys_conflict(&parsed, k))
+                                .any(|(m, k)| *m == listed.menu && prefix_conflict(&parsed, k))
                         })
                 });
             }
@@ -296,4 +300,11 @@ impl Binding {
             None
         }
     }
+}
+
+/// Whether one of two different key sequences starts with the other, so that the shorter would
+/// run before the longer could be typed. Bindings of the same keys don't conflict so: they are
+/// tried in turn.
+fn prefix_conflict(a: &[(KeyModifiers, KeyCode)], b: &[(KeyModifiers, KeyCode)]) -> bool {
+    a != b && keys_conflict(a, b)
 }

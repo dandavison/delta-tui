@@ -4,7 +4,7 @@ use std::{rc::Rc, sync::Arc};
 
 pub(crate) struct Blame;
 impl OpTrait for Blame {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         match target {
             ItemData::Delta {
                 diff,

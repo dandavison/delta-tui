@@ -2224,6 +2224,12 @@ impl Screen {
             .collect()
     }
 
+    /// Whether the screen shows patches that git makes, whose context lines can be set: the
+    /// status screen and a git command's, not a file drawn whole.
+    pub(crate) fn has_diff_context(&self) -> bool {
+        self.is_status || self.git_command.is_some()
+    }
+
     pub(crate) fn get_selected_item(&self) -> &Item {
         &self.items[self.cursor]
     }

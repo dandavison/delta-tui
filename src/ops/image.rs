@@ -6,7 +6,7 @@ use std::rc::Rc;
 /// `image-command` makes, or as code again.
 pub(crate) struct ToggleImage;
 impl OpTrait for ToggleImage {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let ItemData::HunkLine {
             diff,
             file_i,
@@ -47,21 +47,18 @@ impl OpTrait for ToggleImage {
 /// Draw the image under the cursor larger, or smaller.
 pub(crate) struct Resize(pub(crate) bool);
 impl OpTrait for Resize {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, screen: &crate::screen::Screen) -> Option<Action> {
         let larger = self.0;
-        Some(Rc::new(move |app, _term| {
-            let Some(image) = crate::inline_image::under_cursor(app.screen()) else {
-                app.display_error("No image under the cursor");
-                return Ok(());
-            };
-            match crate::inline_image::resize(&image, larger) {
+        let image = crate::inline_image::under_cursor(screen)?;
+        Some(Rc::new(
+            move |app, _term| match crate::inline_image::resize(&image, larger) {
                 Ok(()) => app.screen_mut().refresh(),
                 Err(e) => {
                     app.display_error(e);
                     Ok(())
                 }
-            }
-        }))
+            },
+        ))
     }
 
     fn display(&self, _state: &State) -> String {

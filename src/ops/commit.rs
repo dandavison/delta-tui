@@ -31,7 +31,7 @@ pub(crate) fn init_args() -> Vec<Arg> {
 
 pub(crate) struct Commit;
 impl OpTrait for Commit {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let mut cmd = Command::new("git");
             cmd.args(["commit"]);
@@ -48,7 +48,7 @@ impl OpTrait for Commit {
 
 pub(crate) struct CommitAmend;
 impl OpTrait for CommitAmend {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let mut cmd = Command::new("git");
             cmd.args(["commit", "--amend"]);
@@ -65,7 +65,7 @@ impl OpTrait for CommitAmend {
 
 pub(crate) struct CommitExtend;
 impl OpTrait for CommitExtend {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let mut cmd = Command::new("git");
             cmd.args(["commit", "--amend", "--no-edit"]);
@@ -82,7 +82,7 @@ impl OpTrait for CommitExtend {
 
 pub(crate) struct CommitFixup;
 impl OpTrait for CommitFixup {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             // The menu (and its args) close with the picker, so read them first.
             let args = app.state.pending_menu.as_ref().unwrap().args();
@@ -108,7 +108,7 @@ fn commit_fixup_cmd(args: &[OsString], rev: &OsStr) -> Command {
 
 pub(crate) struct CommitInstantFixup;
 impl OpTrait for CommitInstantFixup {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let args = app.state.pending_menu.as_ref().unwrap().args();
             let Some(rev) = pick_fixup_commit(app, term)? else {

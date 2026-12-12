@@ -27,9 +27,9 @@ expression: ctx.redact_buffer()
 ▌ v                   reverse                       Reverse the file, hunk or line                                                                    |
 ▌ y                   copy-hash                     Copy the commit's hash                                                                            |
 ▌ I                   toggle-image                  Draw a code block as an image, or as code                                                         |
+▌ +                   image-larger                  Make the image larger                                                                             |
+▌ -                   image-smaller                 Make the image smaller                                                                            |
 ▌ B                   blame                         Blame the file of the diff line under the cursor                                                  |
 ▌ tab                 toggle-section                Fold or unfold                                                                                    |
 ▌ shift+tab           toggle-all-sections           Fold every file; again, unfold everything                                                         |
-▌ U                   diff-context                  Set the diff context                                                                              |
-▌ +                   wider-diff-context            Wider diff context                                                                                |
 styles_hash: e7d09512e5145223

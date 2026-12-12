@@ -28,7 +28,7 @@ pub(crate) fn init_args() -> Vec<Arg> {
 /// The current branch's log, or, on a PR's screen, the PR's: its commits, on top of its screen.
 pub(crate) struct LogCurrent;
 impl OpTrait for LogCurrent {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, _term: &mut Term| {
             let pr = app.screen().threads.clone().filter(|t| t.pr().is_some());
             match pr {
@@ -54,7 +54,7 @@ impl OpTrait for LogCurrent {
 
 pub(crate) struct LogOther;
 impl OpTrait for LogOther {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let rev = app.prompt(
                 term,

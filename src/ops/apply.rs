@@ -10,7 +10,7 @@ use std::{process::Command, rc::Rc};
 
 pub(crate) struct Apply;
 impl OpTrait for Apply {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let action = match target {
             ItemData::ReviewThread { thread_id, .. }
             | ItemData::ReviewComment { thread_id, .. } => {

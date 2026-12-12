@@ -22,7 +22,7 @@ pub(crate) fn init_args() -> Vec<Arg> {
 
 pub(crate) struct MergeContinue;
 impl OpTrait for MergeContinue {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let mut cmd = Command::new("git");
             cmd.args(["merge", "--continue"]);
@@ -38,7 +38,7 @@ impl OpTrait for MergeContinue {
 
 pub(crate) struct MergeAbort;
 impl OpTrait for MergeAbort {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let mut cmd = Command::new("git");
             cmd.args(["merge", "--abort"]);
@@ -63,7 +63,7 @@ fn merge(app: &mut App, term: &mut Term, rev: &str, args: &[OsString]) -> Res<()
 
 pub(crate) struct Merge;
 impl OpTrait for Merge {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let rev = target.rev();
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let args = app.state.pending_menu.as_ref().unwrap().args();

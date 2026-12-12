@@ -76,9 +76,10 @@ pub(crate) fn refuse_patch_without_prefixes() -> Action {
 }
 
 pub(crate) trait OpTrait {
-    /// Get the implementation (which may or may not exist) of the Op given some TargetData.
-    /// This indirection allows Gitu to show a contextual menu of applicable actions.
-    fn get_action(&self, target: &ItemData) -> Option<Action>;
+    /// The op's action on `target` in `screen`, or `None` where the op means nothing. A key
+    /// bound to several ops runs the first that has an action, and the help lists only ops that
+    /// have one.
+    fn get_action(&self, target: &ItemData, screen: &crate::screen::Screen) -> Option<Action>;
 
     /// This indicates whether the Op is meant to read and
     /// act on TargetData. Those are listed differently in the help menu.
@@ -767,7 +768,6 @@ impl Display for Menu {
             Menu::Push => "Push",
             Menu::Pr => "Review",
             Menu::CommentEditor => "Comment editor",
-            Menu::Image => "Image",
             Menu::Rebase => "Rebase",
             Menu::RebaseTodo => "Rebase todo",
             Menu::Reset => "Reset",

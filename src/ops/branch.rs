@@ -20,7 +20,7 @@ pub(crate) fn init_args() -> Vec<Arg> {
 
 pub(crate) struct Checkout;
 impl OpTrait for Checkout {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let result = app.pick(
                 term,
@@ -96,7 +96,7 @@ fn checkout_github_pr(app: &mut App, term: &mut Term, selector: &str) -> Res<()>
 
 pub(crate) struct CheckoutNewBranch;
 impl OpTrait for CheckoutNewBranch {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let branch_name = app.prompt(
                 term,
@@ -125,7 +125,7 @@ fn checkout_new_branch_prompt_update(app: &mut App, term: &mut Term, branch_name
 
 pub(crate) struct Delete;
 impl OpTrait for Delete {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let default = target.rev();
 
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
@@ -180,7 +180,7 @@ pub fn delete(app: &mut App, term: &mut Term, branch_name: &str) -> Res<()> {
 
 pub(crate) struct Rename;
 impl OpTrait for Rename {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let default = target.rev();
 
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
@@ -232,7 +232,7 @@ pub fn rename(app: &mut App, term: &mut Term, old_name: &str, new_name: &str) ->
 
 pub(crate) struct Spinoff;
 impl OpTrait for Spinoff {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let default = match target {
             ItemData::Reference {
                 kind: Ref::Head(branch),

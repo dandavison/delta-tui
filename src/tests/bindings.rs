@@ -155,7 +155,7 @@ fn the_binding_list_is_searched() {
 /// A user-configured binding on a key that has a default binding overrides the default instead of
 /// leaving both bound and breaking the key.
 #[test]
-fn user_binding_overrides_conflicting_default_binding() {
+fn a_user_binding_comes_before_default_bindings_of_the_same_key() {
     use crate::menu::Menu;
     use crate::ops::Op;
     use crossterm::event::{KeyCode, KeyModifiers};
@@ -167,9 +167,16 @@ fn user_binding_overrides_conflicting_default_binding() {
         .match_bindings(&Menu::Root, &minus)
         .map(|b| b.op.clone())
         .collect();
-    assert_eq!(matched, vec![Op::SearchBackward]);
+    assert_eq!(
+        matched,
+        vec![
+            Op::SearchBackward,
+            Op::ImageSmaller,
+            Op::NarrowerDiffContext
+        ]
+    );
 
-    // The displaced default op no longer claims `-` in the binding list.
+    // The default op keeps `-` in the binding list.
     let mut ctx = setup_clone!();
     ctx.config().bindings = config.bindings;
     let mut app = ctx.init_app();
@@ -177,18 +184,41 @@ fn user_binding_overrides_conflicting_default_binding() {
     let rows = rows_of(&app, "narrower-diff-context");
     assert_eq!(rows.len(), 1, "{rows:#?}");
     assert!(
-        !rows[0].trim_start().starts_with("- "),
-        "displaced default should not still show `-`: {rows:#?}"
+        rows[0].trim_start().starts_with("- "),
+        "the default should still show `-`: {rows:#?}"
     );
 }
 
-/// Binding two different actions to the same key in user config records a binding error without
-/// preventing startup.
+/// A key bound to two ops runs the first that has an action: `-` bound to stage and to unstage
+/// stages an unstaged file, and unstages a staged one.
+#[test]
+fn a_key_bound_to_two_ops_runs_the_first_that_applies() {
+    let mut ctx = setup_clone!();
+    ctx.config().bindings = crate::config::configured(
+        "",
+        "[delta]\n\tbind = root.stage -\n\tbind = root.unstage -\n",
+    )
+    .bindings;
+    commit(&ctx.dir, "file.txt", "before\n");
+    fs::write(ctx.dir.join("file.txt"), "after\n").unwrap();
+
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys("/file.txt<enter>-"));
+    let staged = run(&ctx.dir, &["git", "diff", "--cached", "--name-only"]);
+    assert_eq!(staged.trim(), "file.txt");
+
+    ctx.update(&mut app, keys("gg/file.txt<enter>-"));
+    let staged = run(&ctx.dir, &["git", "diff", "--cached", "--name-only"]);
+    assert_eq!(staged.trim(), "");
+}
+
+/// Binding two different actions to keys of which one starts with the other in user config records
+/// a binding error without preventing startup.
 #[test]
 fn conflicting_user_bindings_are_an_error() {
     let config = crate::config::configured_with(
         "",
-        "[delta]\n\tbind = root.stage -\n\tbind = root.unstage -\n",
+        "[delta]\n\tbind = root.stage x\n\tbind = root.unstage x+y\n",
         None,
     )
     .expect("conflicting user bindings should not prevent startup");
@@ -246,7 +276,7 @@ fn feature_key_steals_conflicting_default_binding() {
 fn bad_bindings_do_not_prevent_startup_and_show_error_in_tui() {
     let config = crate::config::configured_with(
         "",
-        "[delta]\n\tbind = root.stage -\n\tbind = root.unstage -\n",
+        "[delta]\n\tbind = root.stage x\n\tbind = root.unstage x+y\n",
         None,
     )
     .expect("conflicting user bindings should not prevent startup");

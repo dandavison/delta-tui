@@ -17,7 +17,7 @@ use std::rc::Rc;
 
 pub(crate) struct Quit;
 impl OpTrait for Quit {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, term| {
             let menu = app
                 .state
@@ -52,7 +52,7 @@ impl OpTrait for Quit {
 /// screen does nothing rather than leave gitu.
 pub(crate) struct FoldOrBack;
 impl OpTrait for FoldOrBack {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             let menu = app
                 .state
@@ -93,7 +93,7 @@ impl OpTrait for FoldOrBack {
 
 pub(crate) struct OpenMenu(pub crate::menu::Menu);
 impl OpTrait for OpenMenu {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let submenu = self.0;
         Some(Rc::new(move |app, _term| {
             app.state.pending_menu = Some(PendingMenu::init(submenu));
@@ -109,7 +109,7 @@ impl OpTrait for OpenMenu {
 
 pub(crate) struct Suspend;
 impl OpTrait for Suspend {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|_app, term| term.suspend().map_err(Error::Term)))
     }
 
@@ -120,7 +120,7 @@ impl OpTrait for Suspend {
 
 pub(crate) struct Refresh;
 impl OpTrait for Refresh {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.reload_config();
             super::pr::refresh_pr(app)
@@ -134,7 +134,7 @@ impl OpTrait for Refresh {
 
 pub(crate) struct ToggleArg(pub String);
 impl OpTrait for ToggleArg {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let arg_name = self.0.clone();
         Some(Rc::new(move |app, term| {
             let mut need_prompt = None;
@@ -201,7 +201,7 @@ impl OpTrait for ToggleArg {
 
 pub(crate) struct ToggleSection;
 impl OpTrait for ToggleSection {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         if target.is_section() {
             Some(Rc::new(|app, _term| {
                 app.screen_mut().toggle_section()?;
@@ -230,7 +230,10 @@ impl OpTrait for ToggleSection {
 /// lines, or the whole enclosing function.
 pub(crate) struct DiffContext;
 impl OpTrait for DiffContext {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, screen: &crate::screen::Screen) -> Option<Action> {
+        if !screen.has_diff_context() {
+            return None;
+        }
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let current = app.state.context.clone();
             let answer = app.prompt(
@@ -272,7 +275,10 @@ impl OpTrait for DiffContext {
 /// to step from.
 pub(crate) struct StepDiffContext(pub(crate) bool);
 impl OpTrait for StepDiffContext {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, screen: &crate::screen::Screen) -> Option<Action> {
+        if !screen.has_diff_context() {
+            return None;
+        }
         let wider = self.0;
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
             let from = match app.state.context.as_deref() {
@@ -322,7 +328,7 @@ impl OpTrait for StepDiffContext {
 /// so this is the general case of which [`DiffContext`] is one canned edit.
 pub(crate) struct EditGitCommand;
 impl OpTrait for EditGitCommand {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let Some(git) = app.screen().git_command.clone() else {
                 app.display_error(NOT_ASKED_FOR);
@@ -370,7 +376,7 @@ impl OpTrait for EditGitCommand {
 /// and so of the same kind as [`EditGitCommand`].
 pub(crate) struct FilePatterns;
 impl OpTrait for FilePatterns {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let Some(git) = app.screen().git_command.clone() else {
                 app.display_error(NOT_ASKED_FOR);
@@ -472,7 +478,7 @@ fn files_covered(app: &App, git: &crate::calling_process::GitCommand) -> Res<Vec
 /// front of you and it goes away.
 pub(crate) struct HideFile;
 impl OpTrait for HideFile {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let path = file_of(target)?;
 
         Some(Rc::new(move |app: &mut App, _term: &mut Term| {
@@ -548,7 +554,7 @@ fn context_flag(answer: &str) -> Option<Option<Rc<str>>> {
 /// Fold the whole view down to its headings, or open all of it.
 pub(crate) struct ToggleAllSections;
 impl OpTrait for ToggleAllSections {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.screen_mut().toggle_all_sections();
             Ok(())
@@ -563,7 +569,7 @@ impl OpTrait for ToggleAllSections {
 /// Show or hide the list of what a screen's own keymap does.
 pub(crate) struct ToggleMenu;
 impl OpTrait for ToggleMenu {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, _term: &mut Term| {
             let screen = app.screen_mut();
             screen.show_menu = !screen.show_menu;
@@ -585,7 +591,7 @@ impl OpTrait for ToggleMenu {
 /// its place in the patch, which no amount of re-rendering moves.
 pub(crate) struct RendererFeatures;
 impl OpTrait for RendererFeatures {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let git_config = match &app.state.repo {
                 Some(repo) => repo.config().map_err(Error::ReadGitConfig)?,
@@ -659,7 +665,7 @@ impl OpTrait for RendererFeatures {
 /// the theme and saves it; cancelling restores the one there was.
 pub(crate) struct RendererThemes;
 impl OpTrait for RendererThemes {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             // The git config the renderer reads, since a theme it cannot find would change
             // nothing.
@@ -941,7 +947,7 @@ fn toggled(features: &[String], feature: &str, enabled_by_config: bool) -> Rc<[S
 /// Name the commit under the cursor as the one [`App::pick_commit`] was after.
 pub(crate) struct SelectCommit;
 impl OpTrait for SelectCommit {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let ItemData::Commit { oid, .. } = target else {
             return None;
         };
@@ -964,7 +970,7 @@ impl OpTrait for SelectCommit {
 
 pub(crate) struct MoveUp;
 impl OpTrait for MoveUp {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.screen_mut().select_previous(NavMode::Normal);
             Ok(())
@@ -978,7 +984,7 @@ impl OpTrait for MoveUp {
 
 pub(crate) struct MoveDown;
 impl OpTrait for MoveDown {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.screen_mut().select_next(NavMode::Normal);
             Ok(())
@@ -992,7 +998,7 @@ impl OpTrait for MoveDown {
 
 pub(crate) struct MoveDownLine;
 impl OpTrait for MoveDownLine {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.screen_mut().select_next(NavMode::IncludeSubLines);
             Ok(())
@@ -1006,7 +1012,7 @@ impl OpTrait for MoveDownLine {
 
 pub(crate) struct MoveUpLine;
 impl OpTrait for MoveUpLine {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.screen_mut().select_previous(NavMode::IncludeSubLines);
             Ok(())
@@ -1022,7 +1028,7 @@ impl OpTrait for MoveUpLine {
 /// back towards its start.
 pub(crate) struct ExtendSelection(pub bool);
 impl OpTrait for ExtendSelection {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let forwards = self.0;
         Some(Rc::new(move |app: &mut App, _term: &mut Term| {
             app.screen_mut().extend_selection(forwards);
@@ -1041,7 +1047,7 @@ impl OpTrait for ExtendSelection {
 
 pub(crate) struct MoveToScreenLine(pub usize);
 impl OpTrait for MoveToScreenLine {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let screen_line = self.0;
         Some(Rc::new(move |app, _term| {
             app.screen_mut().move_cursor_to_screen_line(screen_line);
@@ -1056,7 +1062,7 @@ impl OpTrait for MoveToScreenLine {
 
 pub(crate) struct MoveNextSection;
 impl OpTrait for MoveNextSection {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             if let Some(hint) = app.screen().unmarked_commits_hint() {
                 app.display_error(format!("No commit to move to: {hint}"));
@@ -1075,7 +1081,7 @@ impl OpTrait for MoveNextSection {
 
 pub(crate) struct MovePrevSection;
 impl OpTrait for MovePrevSection {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             if let Some(hint) = app.screen().unmarked_commits_hint() {
                 app.display_error(format!("No commit to move to: {hint}"));
@@ -1095,7 +1101,7 @@ impl OpTrait for MovePrevSection {
 
 pub(crate) struct MoveParentSection;
 impl OpTrait for MoveParentSection {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             let depth = app.screen().get_selected_item().depth.saturating_sub(1);
             app.screen_mut()
@@ -1111,7 +1117,7 @@ impl OpTrait for MoveParentSection {
 
 pub(crate) struct HalfPageUp;
 impl OpTrait for HalfPageUp {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.screen_mut().half_page_up();
             Ok(())
@@ -1125,7 +1131,7 @@ impl OpTrait for HalfPageUp {
 
 pub(crate) struct HalfPageDown;
 impl OpTrait for HalfPageDown {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.screen_mut().half_page_down();
             Ok(())
@@ -1139,7 +1145,7 @@ impl OpTrait for HalfPageDown {
 
 pub(crate) struct FullPageUp;
 impl OpTrait for FullPageUp {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.screen_mut().full_page_up();
             Ok(())
@@ -1153,7 +1159,7 @@ impl OpTrait for FullPageUp {
 
 pub(crate) struct FullPageDown;
 impl OpTrait for FullPageDown {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.screen_mut().full_page_down();
             Ok(())
@@ -1167,7 +1173,7 @@ impl OpTrait for FullPageDown {
 
 pub(crate) struct ScrollViewUp;
 impl OpTrait for ScrollViewUp {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.close_menu();
             app.screen_mut().scroll_view_up(1);
@@ -1182,7 +1188,7 @@ impl OpTrait for ScrollViewUp {
 
 pub(crate) struct ScrollViewDown;
 impl OpTrait for ScrollViewDown {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.close_menu();
             app.screen_mut().scroll_view_down(1);
@@ -1197,7 +1203,7 @@ impl OpTrait for ScrollViewDown {
 
 pub(crate) struct MoveTop;
 impl OpTrait for MoveTop {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.screen_mut().move_cursor_to_top();
             Ok(())
@@ -1211,7 +1217,7 @@ impl OpTrait for MoveTop {
 
 pub(crate) struct MoveBottom;
 impl OpTrait for MoveBottom {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app, _term| {
             app.screen_mut().move_cursor_to_bottom();
             Ok(())

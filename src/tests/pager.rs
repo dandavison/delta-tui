@@ -705,17 +705,23 @@ fn a_piped_log_with_commit_records_is_navigable() {
          \x20   add firstfile\n"
     ));
 
-    let item = app.state.screens.last().unwrap().get_selected_item();
+    let screen = app.state.screens.last().unwrap();
+    let item = screen.get_selected_item();
     assert!(
         matches!(&item.data, crate::item_data::ItemData::Commit { oid: o, .. } if *o == oid),
         "got {:?}",
         item.data
     );
-    assert!(Op::Show.implementation().get_action(&item.data).is_some());
+    assert!(
+        Op::Show
+            .implementation()
+            .get_action(&item.data, screen)
+            .is_some()
+    );
     assert!(
         Op::CopyHash
             .implementation()
-            .get_action(&item.data)
+            .get_action(&item.data, screen)
             .is_some()
     );
 }
@@ -1111,13 +1117,14 @@ fn selected_hunk_line(app: &App) -> Option<usize> {
 }
 
 fn offers(app: &App, op: Op) -> bool {
-    let item = app.state.screens.last().unwrap().get_selected_item();
+    let screen = app.state.screens.last().unwrap();
+    let item = screen.get_selected_item();
     assert!(
         matches!(item.data, crate::item_data::ItemData::Hunk { .. }),
         "expected a hunk to be selected, got {:?}",
         item.data
     );
-    op.implementation().get_action(&item.data).is_some()
+    op.implementation().get_action(&item.data, screen).is_some()
 }
 
 /// A re-render can lay the same patch out in fewer rows: side-by-side fuses a

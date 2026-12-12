@@ -36,7 +36,7 @@ pub(crate) fn init_args() -> Vec<Arg> {
 
 pub(crate) struct RebaseContinue;
 impl OpTrait for RebaseContinue {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let mut cmd = Command::new("git");
             cmd.args(["rebase", "--continue"]);
@@ -52,7 +52,7 @@ impl OpTrait for RebaseContinue {
 
 pub(crate) struct RebaseAbort;
 impl OpTrait for RebaseAbort {
-    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         Some(Rc::new(|app: &mut App, term: &mut Term| {
             let mut cmd = Command::new("git");
             cmd.args(["rebase", "--abort"]);
@@ -68,7 +68,7 @@ impl OpTrait for RebaseAbort {
 
 pub(crate) struct RebaseElsewhere;
 impl OpTrait for RebaseElsewhere {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let default_ref = if let ItemData::Reference { kind, .. } = target {
             Some(kind.clone())
         } else {
@@ -116,7 +116,7 @@ fn rebase_elsewhere(
 
 pub(crate) struct RebaseInteractive;
 impl OpTrait for RebaseInteractive {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         // Rebasing starts at the commit under the cursor; with nothing to point
         // at (a status view, a file) the log view asks which one.
         let selected = commit_rev(target);
@@ -187,7 +187,7 @@ fn parent(reference: &OsStr) -> OsString {
 
 pub(crate) struct RebaseAutosquash;
 impl OpTrait for RebaseAutosquash {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let action = match target {
             ItemData::Commit { oid, .. }
             | ItemData::Reference {

@@ -10,7 +10,7 @@ use std::{process::Command, rc::Rc};
 
 pub(crate) struct Reverse;
 impl OpTrait for Reverse {
-    fn get_action(&self, target: &ItemData) -> Option<Action> {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
         let action = match target {
             target if super::is_patch_of_merge_conflict(target, true) => {
                 super::refuse_patch_of_merge_conflict()

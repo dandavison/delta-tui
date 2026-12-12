@@ -79,7 +79,8 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
     }
 
     let config = &state.config;
-    let item = state.screens.last().unwrap().get_selected_item();
+    let screen = state.screens.last().unwrap();
+    let item = screen.get_selected_item();
     let style = &config.style;
 
     let arg_binds = config.bindings.arg_list(pending).collect::<Vec<_>>();
@@ -104,7 +105,7 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
                 .op
                 .clone()
                 .implementation()
-                .get_action(&item.data)
+                .get_action(&item.data, screen)
                 .is_some()
         })
         .filter(|keybind| !is_pr_only_op(&keybind.op) || is_pr)
@@ -123,6 +124,14 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
         .partition(|keybind| is_review_op(&keybind.op, &item.data));
     let (menu_binds, non_menu_binds): (Vec<_>, Vec<_>) = non_target_binds
         .into_iter()
+        .filter(|keybind| {
+            keybind
+                .op
+                .clone()
+                .implementation()
+                .get_action(&item.data, screen)
+                .is_some()
+        })
         .filter(|keybind| keybind.op != Op::PrToggleWalkthrough || has_walkthrough)
         .chunk_by(|bind| &bind.op)
         .into_iter()
