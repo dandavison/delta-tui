@@ -188,7 +188,8 @@ agent_prompts = {}
 
 # Shell commands, by a fenced code block's language, that turn the block into an
 # image drawn in its place in a markdown file's view, when `inline_images` is on
-# and `toggle_image` is pressed on the block (pressed again, it draws the code).
+# and `toggle_image` is pressed on the block (pressed again, it draws the code),
+# or when the image is in the cache below.
 # The command runs under `sh -c` in the markdown file's directory, with the
 # block's text on stdin, and prints the path of an image file (PNG, JPEG, GIF,
 # ...); a relative path is relative to that directory. A command that fails, or

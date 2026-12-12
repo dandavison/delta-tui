@@ -217,7 +217,7 @@ fn blocks(
 }
 
 /// The images in the markdown `lines`, each with the first and last line it takes the place of:
-/// the files linked alone on their lines, and the code blocks that `I` asked to draw as images.
+/// the files linked alone on their lines, and the code blocks drawn as images (see [`shown`]).
 fn sources(lines: &[&str], config: &crate::config::Config) -> Vec<(usize, usize, Source)> {
     let mut sources: Vec<_> = lines
         .iter()
@@ -231,7 +231,7 @@ fn sources(lines: &[&str], config: &crate::config::Config) -> Vec<(usize, usize,
                 let Source::Block { command, code } = source else {
                     return false;
                 };
-                WANTED.with(|wanted| wanted.borrow().contains(&(command.clone(), code.clone())))
+                shown(command, code)
             }),
     );
     sources.sort_by_key(|(first, ..)| *first);
@@ -256,30 +256,36 @@ pub(crate) fn toggle_block(
     else {
         return Err("Not in a code block whose language has an image-command".to_owned());
     };
+    let show = !shown(&command, &code);
     let key = (command, code);
-    WANTED.with(|wanted| {
-        let mut wanted = wanted.borrow_mut();
-        if !wanted.remove(&key) {
-            // A command that failed is run again.
-            MADE.with(|made| {
-                let mut made = made.borrow_mut();
-                if made.get(&key).is_some_and(|m| m.is_err()) {
-                    made.remove(&key);
-                }
-            });
-            wanted.insert(key);
-        }
-    });
+    if show {
+        // A command that failed is run again.
+        MADE.with(|made| {
+            let mut made = made.borrow_mut();
+            if made.get(&key).is_some_and(|m| m.is_err()) {
+                made.remove(&key);
+            }
+        });
+    }
+    SHOWN.with(|shown| shown.borrow_mut().insert(key, show));
     Ok(())
+}
+
+/// Whether the code block `code`, with image command `command`, is drawn as an image: as `I`
+/// last set it, or else if its image is in the cache.
+fn shown(command: &str, code: &str) -> bool {
+    let key = (command.to_owned(), code.to_owned());
+    SHOWN
+        .with(|shown| shown.borrow().get(&key).copied())
+        .unwrap_or_else(|| cache_dir().is_ok_and(|cache| in_cache(&cache, command, code).is_some()))
 }
 
 thread_local! {
     /// The heights in rows that `+` and `-` gave images, by file. An image with a height here is
     /// scaled up as well as down to fit it.
     static HEIGHTS: RefCell<HashMap<PathBuf, u16>> = RefCell::new(HashMap::new());
-    /// The code blocks, by command and text, that `I` asked to draw as images.
-    static WANTED: RefCell<std::collections::HashSet<(String, String)>> =
-        RefCell::new(std::collections::HashSet::new());
+    /// Whether `I` asked to draw each code block, by command and text, as an image or as code.
+    static SHOWN: RefCell<HashMap<(String, String), bool>> = RefCell::new(HashMap::new());
     /// The image files that image commands made, by command and code block, as running them
     /// again on each rebuild of the rows would be slow.
     static MADE: RefCell<HashMap<(String, String), Result<PathBuf, String>>> =
@@ -343,19 +349,8 @@ const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 
 /// same code, which is untrue of a command whose output depends on other files, such as a d2
 /// import.
 fn cached_image(command: &str, code: &str, dir: &Path) -> Result<PathBuf, String> {
-    use sha2::{Digest, Sha256};
     let cache = cache_dir()?;
-    let hash: String = Sha256::digest(format!("{command}\0{code}").as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    let cached = std::fs::read_dir(&cache).ok().and_then(|entries| {
-        entries
-            .filter_map(Result::ok)
-            .map(|entry| entry.path())
-            .find(|path| path.file_stem().is_some_and(|stem| *stem == *hash))
-    });
-    if let Some(path) = cached {
+    if let Some(path) = in_cache(&cache, command, code) {
         // An image drawn is kept for another `CACHE_TTL`.
         let _ = std::fs::File::options()
             .write(true)
@@ -364,6 +359,7 @@ fn cached_image(command: &str, code: &str, dir: &Path) -> Result<PathBuf, String
         return Ok(path);
     }
     let made = run_image_command(command, code, dir)?;
+    let hash = cache_key(command, code);
     std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
     let path = match made.extension() {
         Some(ext) => cache.join(format!("{hash}.{}", ext.to_string_lossy())),
@@ -372,6 +368,24 @@ fn cached_image(command: &str, code: &str, dir: &Path) -> Result<PathBuf, String
     std::fs::copy(&made, &path).map_err(|e| format!("{}: {e}", made.display()))?;
     evict(&cache);
     Ok(path)
+}
+
+fn cache_key(command: &str, code: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(format!("{command}\0{code}").as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The image in `cache` that `command` made from `code`.
+fn in_cache(cache: &Path, command: &str, code: &str) -> Option<PathBuf> {
+    let hash = cache_key(command, code);
+    std::fs::read_dir(cache)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.file_stem().is_some_and(|stem| *stem == *hash))
 }
 
 /// Delete the images in `cache` not drawn for `CACHE_TTL`.
