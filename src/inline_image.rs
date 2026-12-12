@@ -153,10 +153,108 @@ fn load(path: &Path, cell: (u16, u16), cols: u16, rows: u16) -> Result<Rc<Image>
     Ok(image)
 }
 
-/// `items`, a markdown file drawn whole from `text`, with blank rows for each image alone on its
-/// line below the line (and below the rest of the line, drawn on rows nested under it), or a row
-/// saying why the image can't be drawn. An image's path is relative to `dir`. It fits in `size`
-/// cells.
+/// Where an image comes from: a file linked alone on its line, or a fenced code block that a
+/// command in `image_commands` turns into an image file.
+enum Source {
+    Link(String),
+    Block { command: String, code: String },
+}
+
+/// The images in the markdown `lines`, each with the first and last line it takes the place of.
+fn sources(lines: &[&str], config: &crate::config::Config) -> Vec<(usize, usize, Source)> {
+    let commands = &config.general.image_commands;
+    let mut sources = vec![];
+    let mut i = 0;
+    while i < lines.len() {
+        let Some(line) = lines[i].strip_prefix(' ') else {
+            i += 1;
+            continue;
+        };
+        if let Some(link) = image_link(line) {
+            sources.push((i, i, Source::Link(link)));
+        } else if let Some(info) = line.trim_start().strip_prefix("```")
+            && let Some(command) = info.split_whitespace().next().and_then(|l| commands.get(l))
+            && let Some(close) = (i + 1..lines.len()).find(|&j| {
+                lines[j].strip_prefix(' ').is_some_and(|l| {
+                    l.trim_start().trim_start_matches('`').trim().is_empty()
+                        && l.trim_start().starts_with("```")
+                })
+            })
+        {
+            let code = lines[i + 1..close]
+                .iter()
+                .map(|l| l.strip_prefix(' ').unwrap_or(l))
+                .collect::<Vec<_>>()
+                .join("\n");
+            sources.push((
+                i,
+                close,
+                Source::Block {
+                    command: command.clone(),
+                    code: code + "\n",
+                },
+            ));
+            i = close;
+        }
+        i += 1;
+    }
+    sources
+}
+
+thread_local! {
+    /// The image files that image commands made, by command and code block, as running them
+    /// again on each rebuild of the rows would be slow.
+    static MADE: RefCell<HashMap<(String, String), PathBuf>> = RefCell::new(HashMap::new());
+}
+
+/// The path of the image file that `command`, run in `dir` with `code` on stdin, prints.
+fn made_image(command: &str, code: &str, dir: &Path) -> Result<PathBuf, String> {
+    let key = (command.to_owned(), code.to_owned());
+    if let Some(path) = MADE.with(|made| made.borrow().get(&key).cloned()) {
+        return Ok(path);
+    }
+    let mut child = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(command)
+        .current_dir(dir)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("image-command: {e}"))?;
+    let mut stdin = child.stdin.take().expect("stdin is piped");
+    let input = code.to_owned();
+    let writer =
+        std::thread::spawn(move || std::io::Write::write_all(&mut stdin, input.as_bytes()));
+    let output = child
+        .wait_with_output()
+        .map_err(|e| format!("image-command: {e}"))?;
+    let _ = writer.join();
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let last = stderr
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("");
+        return Err(format!("image-command failed ({}): {last}", output.status));
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let printed = stdout.trim();
+    if printed.is_empty() {
+        return Err("image-command printed no image path".to_owned());
+    }
+    let path = dir.join(printed);
+    MADE.with(|made| made.borrow_mut().insert(key, path.clone()));
+    Ok(path)
+}
+
+/// `items`, a markdown file drawn whole from `text`, with blank rows for each image below the line
+/// that links to it alone (and below the rest of the line, drawn on rows nested under it), or a
+/// row saying why the image can't be drawn. A fenced code block whose language has a command in
+/// `image_commands` is drawn as the image the command makes, in place of the block's lines; if
+/// that fails, the block is drawn as code, under a row saying why. A path is relative to `dir`.
+/// An image fits in `size` cells.
 pub(crate) fn with_images(
     items: Vec<Item>,
     text: &str,
@@ -165,12 +263,8 @@ pub(crate) fn with_images(
     config: &crate::config::Config,
 ) -> crate::Res<Vec<Item>> {
     let lines: Vec<&str> = text.lines().collect();
-    let images: HashMap<usize, String> = lines
-        .iter()
-        .enumerate()
-        .filter_map(|(i, line)| Some((i, image_link(line.strip_prefix(' ')?)?)))
-        .collect();
-    if images.is_empty() {
+    let sources = sources(&lines, config);
+    if sources.is_empty() {
         return Ok(items);
     }
     let Some(cell) = cell_pixels() else {
@@ -193,6 +287,16 @@ pub(crate) fn with_images(
         .min(size.1.saturating_sub(2))
         .max(1);
 
+    // Each line's image, by its index in `sources`.
+    let mut source_of = vec![None; lines.len()];
+    for (s, (first, last, _)) in sources.iter().enumerate() {
+        for slot in &mut source_of[*first..=*last] {
+            *slot = Some(s);
+        }
+    }
+    let mut placed = vec![false; sources.len()];
+    let mut loaded: Vec<Option<Result<Rc<Image>, String>>> = sources.iter().map(|_| None).collect();
+
     let mut out = Vec::with_capacity(items.len());
     // The rows to put after the line being drawn, and its depth.
     let mut pending: Option<(Vec<Item>, usize)> = None;
@@ -202,12 +306,43 @@ pub(crate) fn with_images(
         {
             out.extend(pending.take().unwrap().0);
         }
-        if let crate::item_data::ItemData::HunkLine { line_i, .. } = &item.data
-            && let Some(link) = images.get(line_i)
-        {
-            let depth = item.depth;
-            let below = match load(&dir.join(link), cell, cols, rows) {
-                Ok(image) => (0..image.rows)
+        let source = match &item.data {
+            crate::item_data::ItemData::HunkLine { line_i, .. } => {
+                source_of.get(*line_i).copied().flatten()
+            }
+            _ => None,
+        };
+        let Some(s) = source else {
+            out.push(item);
+            continue;
+        };
+        let (_, _, source) = &sources[s];
+        let image = loaded[s]
+            .get_or_insert_with(|| match source {
+                Source::Link(link) => {
+                    load(&dir.join(link), cell, cols, rows).map_err(|e| format!("{link}: {e}"))
+                }
+                Source::Block { command, code } => {
+                    made_image(command, code, dir).and_then(|path| {
+                        load(&path, cell, cols, rows)
+                            .map_err(|e| format!("{}: {e}", path.display()))
+                    })
+                }
+            })
+            .clone();
+        let block = matches!(source, Source::Block { .. });
+        if placed[s] {
+            // A block's later lines are drawn as code only if its image failed.
+            if block && image.is_err() {
+                out.push(item);
+            }
+            continue;
+        }
+        placed[s] = true;
+        let depth = item.depth;
+        match image {
+            Ok(image) => {
+                let below = (0..image.rows)
                     .map(|row| Item {
                         id: item.id,
                         depth: depth + 1,
@@ -219,28 +354,33 @@ pub(crate) fn with_images(
                         }),
                         ..Default::default()
                     })
-                    .collect(),
-                Err(e) => vec![Item {
-                    id: item.id,
-                    depth: depth + 1,
-                    ..crate::items::error_row(config, format!("{link}: {e}"))
-                }],
-            };
-            // The image shows in place of its alt text and path; the line stays, blank, for the
-            // cursor to stop on.
-            let item = if below.iter().any(|row| row.image.is_some()) {
-                Item {
+                    .collect();
+                // The image shows in place of its source; the first line stays, blank, for the
+                // cursor to stop on.
+                out.push(Item {
                     rendered: Some(Rc::new(RenderedRow::new())),
                     ..item
-                }
-            } else {
-                item
-            };
-            out.push(item);
-            pending = Some((below, depth));
-            continue;
+                });
+                pending = Some((below, depth));
+            }
+            Err(e) if block => {
+                out.push(Item {
+                    id: item.id,
+                    depth,
+                    ..crate::items::error_row(config, e)
+                });
+                out.push(item);
+            }
+            Err(e) => {
+                let below = vec![Item {
+                    id: item.id,
+                    depth: depth + 1,
+                    ..crate::items::error_row(config, e)
+                }];
+                out.push(item);
+                pending = Some((below, depth));
+            }
         }
-        out.push(item);
     }
     if let Some((below, _)) = pending {
         out.extend(below);

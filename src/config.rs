@@ -162,6 +162,10 @@ pub struct GeneralConfig {
     /// with `@` reads the prompt from that file path at send time.
     #[serde(default)]
     pub agent_prompts: BTreeMap<String, String>,
+    /// Shell commands, by a fenced code block's language, that print the path of an image drawn
+    /// in place of the block in a markdown file's view (see [`crate::inline_image`]).
+    #[serde(default)]
+    pub image_commands: BTreeMap<String, String>,
 }
 
 /// Whether gitu runs commands that change the repository (stage, commit,

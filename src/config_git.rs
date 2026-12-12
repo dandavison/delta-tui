@@ -47,6 +47,9 @@ pub(crate) const VIEWS: &str = "general.views";
 /// Where canned agent prompts are in gitu's config.
 pub(crate) const AGENT_PROMPTS: &str = "general.agent_prompts";
 
+/// Where image commands are in gitu's config.
+pub(crate) const IMAGE_COMMANDS: &str = "general.image_commands";
+
 /// The setting a feature key is in git config.
 pub(crate) const FEATURE_KEY: &str = "feature-key";
 
@@ -116,6 +119,7 @@ fn general_settings(dict: &Dict, path: &mut Vec<String>, settings: &mut Vec<Sett
             (COMMANDS, "command"),
             (VIEWS, "view"),
             (AGENT_PROMPTS, "agent-prompt"),
+            (IMAGE_COMMANDS, "image-command"),
             (FEATURE_KEYS, FEATURE_KEY),
         ];
         if let Some((_, name)) = tables.iter().find(|(at, _)| *at == path.join(".")) {

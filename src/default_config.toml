@@ -186,6 +186,17 @@ commands = {}
 views = {}
 agent_prompts = {}
 
+# Shell commands, by a fenced code block's language, that turn the block into an
+# image drawn in its place in a markdown file's view, when `inline_images` is on.
+# The command runs under `sh -c` in the markdown file's directory, with the
+# block's text on stdin, and prints the path of an image file (PNG, JPEG, GIF,
+# ...); a relative path is relative to that directory. A command that fails, or
+# an image that can't be read, leaves the block drawn as code under a row saying
+# why. Its output is kept for the session, by the block's text. In git config:
+#   [delta]
+#       image-command = d2 f=$(mktemp -d)/d.png && d2 - "$f" >&2 && echo "$f"
+image_commands = {}
+
 # An editor that alt+enter opens a file, hunk or line in, besides the one enter
 # opens it in (GITU_SHOW_EDITOR, VISUAL, EDITOR or GIT_EDITOR). It is to open
 # the file in a window of its own, such as a GUI editor: it runs as a command
