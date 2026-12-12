@@ -322,9 +322,74 @@ fn made_image(command: &str, code: &str, dir: &Path) -> Result<PathBuf, String> 
     if let Some(made) = MADE.with(|made| made.borrow().get(&key).cloned()) {
         return made;
     }
-    let made = run_image_command(command, code, dir);
+    let made = cached_image(command, code, dir);
     MADE.with(|m| m.borrow_mut().insert(key, made.clone()));
     made
+}
+
+/// Where images that image commands made are kept.
+fn cache_dir() -> Result<PathBuf, String> {
+    use etcetera::BaseStrategy;
+    etcetera::choose_base_strategy()
+        .map(|dirs| dirs.cache_dir().join("delta").join("images"))
+        .map_err(|e| format!("No cache directory for images: {e}"))
+}
+
+/// How long an image that is not drawn stays in the cache.
+const CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30 * 24 * 60 * 60);
+
+/// The image `command` makes from `code`, from the cache if it made it before, else run in `dir`
+/// and copied into the cache. The cache assumes that a command makes the same image from the
+/// same code, which is untrue of a command whose output depends on other files, such as a d2
+/// import.
+fn cached_image(command: &str, code: &str, dir: &Path) -> Result<PathBuf, String> {
+    use sha2::{Digest, Sha256};
+    let cache = cache_dir()?;
+    let hash: String = Sha256::digest(format!("{command}\0{code}").as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    let cached = std::fs::read_dir(&cache).ok().and_then(|entries| {
+        entries
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.file_stem().is_some_and(|stem| *stem == *hash))
+    });
+    if let Some(path) = cached {
+        // An image drawn is kept for another `CACHE_TTL`.
+        let _ = std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .and_then(|file| file.set_modified(SystemTime::now()));
+        return Ok(path);
+    }
+    let made = run_image_command(command, code, dir)?;
+    std::fs::create_dir_all(&cache).map_err(|e| format!("{}: {e}", cache.display()))?;
+    let path = match made.extension() {
+        Some(ext) => cache.join(format!("{hash}.{}", ext.to_string_lossy())),
+        None => cache.join(&hash),
+    };
+    std::fs::copy(&made, &path).map_err(|e| format!("{}: {e}", made.display()))?;
+    evict(&cache);
+    Ok(path)
+}
+
+/// Delete the images in `cache` not drawn for `CACHE_TTL`.
+fn evict(cache: &Path) {
+    let Ok(entries) = std::fs::read_dir(cache) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|modified| modified.elapsed().ok())
+            .is_some_and(|age| age > CACHE_TTL);
+        if stale {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 fn run_image_command(command: &str, code: &str, dir: &Path) -> Result<PathBuf, String> {

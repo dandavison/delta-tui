@@ -37,3 +37,23 @@ impl OpTrait for ToggleImage {
         "Draw as image or code".into()
     }
 }
+
+/// Draw the image under the cursor taller, or shorter.
+pub(crate) struct Resize(pub(crate) bool);
+impl OpTrait for Resize {
+    fn get_action(&self, _target: &ItemData) -> Option<Action> {
+        let taller = self.0;
+        Some(Rc::new(move |app, _term| {
+            let Some(image) = crate::inline_image::under_cursor(app.screen()) else {
+                app.display_error("No image under the cursor");
+                return Ok(());
+            };
+            crate::inline_image::resize(&image, taller);
+            app.screen_mut().refresh()
+        }))
+    }
+
+    fn display(&self, _state: &State) -> String {
+        if self.0 { "Taller" } else { "Shorter" }.into()
+    }
+}

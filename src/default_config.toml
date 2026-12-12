@@ -193,7 +193,10 @@ agent_prompts = {}
 # block's text on stdin, and prints the path of an image file (PNG, JPEG, GIF,
 # ...); a relative path is relative to that directory. A command that fails, or
 # an image that can't be read, leaves the block drawn as code under a row saying
-# why. Its output is kept for the session, by the block's text. In git config:
+# why. The image is kept, by the command and the block's text, in delta's cache
+# directory (`~/.cache/delta/images` or `$XDG_CACHE_HOME/delta/images`), so the
+# command is not run again for the same block; images not drawn for 30 days are
+# deleted from it. In git config:
 #   [delta]
 #       image-command = d2 f=$(mktemp -d)/d.png && d2 - "$f" >&2 && echo "$f"
 image_commands = {}
@@ -339,7 +342,6 @@ root.toggle_section = ["tab"]
 root.toggle_all_sections = ["shift+tab"]
 root.diff_context = ["U"]
 # Widen or narrow the context by a power of two: from git's 3, to 4, 8, 16, ...
-# On the line an image is drawn under, these make the image taller or shorter.
 root.wider_diff_context = ["+"]
 root.narrower_diff_context = ["-"]
 # Edit the git command the view is the output of, and ask it again.
@@ -391,6 +393,9 @@ root.toggle_stage = []
 root.apply = ["a"]
 root.reverse = ["v"]
 root.copy_hash = ["y"]
+# On the line an image is drawn under, these come before the top-level keys.
+image.image_taller = ["+"]
+image.image_shorter = ["-"]
 root.toggle_image = ["I"]
 root.blame = ["B"]
 # In a PR opened from the PR menu.

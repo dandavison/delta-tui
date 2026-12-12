@@ -899,6 +899,18 @@ impl App {
         self.state.pending_keys.push((key.modifiers, key.code));
 
         let bindings = &self.state.config.bindings;
+        // On the line an image is drawn under, the image's keys come first.
+        let menu = if self.state.pending_menu.is_none()
+            && crate::inline_image::under_cursor(self.screen()).is_some()
+            && bindings
+                .match_bindings(&Menu::Image, &self.state.pending_keys)
+                .next()
+                .is_some()
+        {
+            Menu::Image
+        } else {
+            menu
+        };
         let mut matching_bindings = bindings
             .match_bindings(&menu, &self.state.pending_keys)
             .collect::<Vec<_>>();

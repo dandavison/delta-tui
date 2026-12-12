@@ -187,6 +187,8 @@ pub(crate) enum Op {
     Reverse,
     CopyHash,
     ToggleImage,
+    ImageTaller,
+    ImageShorter,
     Blame,
 
     ToggleSection,
@@ -336,6 +338,7 @@ impl Op {
             Op::Reverse => "Reversing",
             Op::CopyHash => "Copying the commit's hash",
             Op::ToggleImage => "Drawing the code block",
+            Op::ImageTaller | Op::ImageShorter => "Resizing the image",
             Op::Blame => "Blaming the file",
             Op::ToggleSection | Op::ToggleAllSections => "Folding or unfolding",
             Op::DiffContext | Op::WiderDiffContext | Op::NarrowerDiffContext => {
@@ -489,6 +492,8 @@ impl Op {
             Op::Reverse => "Reverse the file, hunk or line",
             Op::CopyHash => "Copy the commit's hash",
             Op::ToggleImage => "Draw a code block as an image, or as code",
+            Op::ImageTaller => "Make the image taller",
+            Op::ImageShorter => "Make the image shorter",
             Op::Blame => "Blame the file of the diff line under the cursor",
             Op::ToggleSection => "Fold or unfold",
             Op::ToggleAllSections => "Fold every file; again, unfold everything",
@@ -731,6 +736,8 @@ impl Op {
             Op::Reverse => Box::new(reverse::Reverse),
             Op::CopyHash => Box::new(copy_hash::CopyHash),
             Op::ToggleImage => Box::new(image::ToggleImage),
+            Op::ImageTaller => Box::new(image::Resize(true)),
+            Op::ImageShorter => Box::new(image::Resize(false)),
             Op::Blame => Box::new(blame::Blame),
 
             Op::AddRemote => Box::new(remote::AddRemote),
@@ -760,6 +767,7 @@ impl Display for Menu {
             Menu::Push => "Push",
             Menu::Pr => "Review",
             Menu::CommentEditor => "Comment editor",
+            Menu::Image => "Image",
             Menu::Rebase => "Rebase",
             Menu::RebaseTodo => "Rebase todo",
             Menu::Reset => "Reset",
