@@ -1,0 +1,39 @@
+use super::{Action, OpTrait};
+use crate::{app::State, item_data::ItemData};
+use std::rc::Rc;
+
+/// Draw the code block under the cursor in a markdown file's view as the image its
+/// `image-command` makes, or as code again.
+pub(crate) struct ToggleImage;
+impl OpTrait for ToggleImage {
+    fn get_action(&self, target: &ItemData) -> Option<Action> {
+        let ItemData::HunkLine {
+            diff,
+            file_i,
+            hunk_i,
+            line_i,
+            ..
+        } = target
+        else {
+            return None;
+        };
+        let (diff, file_i, hunk_i, line_i) = (Rc::clone(diff), *file_i, *hunk_i, *line_i);
+        Some(Rc::new(move |app, _term| {
+            let text = diff.hunk_content(file_i, hunk_i);
+            match crate::inline_image::toggle_block(text, line_i, &app.state.config) {
+                Ok(()) => app.screen_mut().refresh(),
+                Err(e) => {
+                    app.display_error(e);
+                    Ok(())
+                }
+            }
+        }))
+    }
+    fn is_target_op(&self) -> bool {
+        true
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "Draw as image or code".into()
+    }
+}

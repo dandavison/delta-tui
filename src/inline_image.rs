@@ -38,6 +38,8 @@ mod sixel;
 
 /// An image decoded and scaled to the cells it is drawn in.
 pub(crate) struct Image {
+    /// The file it was read from.
+    path: PathBuf,
     pixels: sixel::Indexed,
     /// The height of a cell in pixels, when the image was scaled.
     cell_height: usize,
@@ -101,7 +103,7 @@ fn percent_decoded(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-type CacheKey = (PathBuf, Option<SystemTime>, (u16, u16), u16, u16);
+type CacheKey = (PathBuf, Option<SystemTime>, (u16, u16), u16, u16, bool);
 
 thread_local! {
     /// Images decoded, as the rows are built again and again: as they arrive, on each refresh,
@@ -109,12 +111,19 @@ thread_local! {
     static IMAGES: RefCell<HashMap<CacheKey, Rc<Image>>> = RefCell::new(HashMap::new());
 }
 
-/// The image at `path`, scaled down to fit `cols` by `rows` cells of `cell` pixels.
-fn load(path: &Path, cell: (u16, u16), cols: u16, rows: u16) -> Result<Rc<Image>, String> {
+/// The image at `path`, scaled to fit `cols` by `rows` cells of `cell` pixels: only ever down,
+/// unless `upscale`.
+fn load(
+    path: &Path,
+    cell: (u16, u16),
+    cols: u16,
+    rows: u16,
+    upscale: bool,
+) -> Result<Rc<Image>, String> {
     let modified = std::fs::metadata(path)
         .and_then(|m| m.modified())
         .map_err(|e| e.to_string())?;
-    let key = (path.to_owned(), Some(modified), cell, cols, rows);
+    let key = (path.to_owned(), Some(modified), cell, cols, rows, upscale);
     if let Some(image) = IMAGES.with(|images| images.borrow().get(&key).cloned()) {
         return Ok(image);
     }
@@ -125,10 +134,9 @@ fn load(path: &Path, cell: (u16, u16), cols: u16, rows: u16) -> Result<Rc<Image>
     if w == 0 || h == 0 {
         return Err("the image is empty".to_owned());
     }
-    let scale = (max_w as f64 / w as f64)
-        .min(max_h as f64 / h as f64)
-        .min(1.0);
-    let pixels = if scale < 1.0 {
+    let scale = (max_w as f64 / w as f64).min(max_h as f64 / h as f64);
+    let scale = if upscale { scale } else { scale.min(1.0) };
+    let pixels = if scale != 1.0 {
         let (w, h) = (
             ((w as f64 * scale) as u32).max(1),
             ((h as f64 * scale) as u32).max(1),
@@ -138,6 +146,7 @@ fn load(path: &Path, cell: (u16, u16), cols: u16, rows: u16) -> Result<Rc<Image>
         decoded
     };
     let image = Rc::new(Image {
+        path: path.to_owned(),
         rows: pixels.height().div_ceil(cell_h) as u16,
         cell_height: cell_h as usize,
         pixels: sixel::Indexed::new(&pixels),
@@ -160,59 +169,165 @@ enum Source {
     Block { command: String, code: String },
 }
 
-/// The images in the markdown `lines`, each with the first and last line it takes the place of.
-fn sources(lines: &[&str], config: &crate::config::Config) -> Vec<(usize, usize, Source)> {
-    let commands = &config.general.image_commands;
-    let mut sources = vec![];
+/// The fenced code blocks in the markdown `lines` whose language has a command in
+/// `image_commands`: each block's fence lines, its command and its text.
+fn blocks(
+    lines: &[&str],
+    commands: &std::collections::BTreeMap<String, String>,
+) -> Vec<(usize, usize, Source)> {
+    let mut blocks = vec![];
     let mut i = 0;
     while i < lines.len() {
         let Some(line) = lines[i].strip_prefix(' ') else {
             i += 1;
             continue;
         };
-        if let Some(link) = image_link(line) {
-            sources.push((i, i, Source::Link(link)));
-        } else if let Some(info) = line.trim_start().strip_prefix("```")
-            && let Some(command) = info.split_whitespace().next().and_then(|l| commands.get(l))
+        if let Some(info) = line.trim_start().strip_prefix("```")
             && let Some(close) = (i + 1..lines.len()).find(|&j| {
                 lines[j].strip_prefix(' ').is_some_and(|l| {
-                    l.trim_start().trim_start_matches('`').trim().is_empty()
-                        && l.trim_start().starts_with("```")
+                    let l = l.trim();
+                    l.starts_with("```") && l.trim_start_matches('`').is_empty()
                 })
             })
         {
-            let code = lines[i + 1..close]
-                .iter()
-                .map(|l| l.strip_prefix(' ').unwrap_or(l))
-                .collect::<Vec<_>>()
-                .join("\n");
-            sources.push((
-                i,
-                close,
-                Source::Block {
-                    command: command.clone(),
-                    code: code + "\n",
-                },
-            ));
+            if let Some(command) = info
+                .split_whitespace()
+                .next()
+                .and_then(|lang| commands.get(lang))
+            {
+                let code = lines[i + 1..close]
+                    .iter()
+                    .map(|l| l.strip_prefix(' ').unwrap_or(l))
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                blocks.push((
+                    i,
+                    close,
+                    Source::Block {
+                        command: command.clone(),
+                        code: code + "\n",
+                    },
+                ));
+            }
             i = close;
         }
         i += 1;
     }
+    blocks
+}
+
+/// The images in the markdown `lines`, each with the first and last line it takes the place of:
+/// the files linked alone on their lines, and the code blocks that `I` asked to draw as images.
+fn sources(lines: &[&str], config: &crate::config::Config) -> Vec<(usize, usize, Source)> {
+    let mut sources: Vec<_> = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(i, line)| Some((i, i, Source::Link(image_link(line.strip_prefix(' ')?)?))))
+        .collect();
+    sources.extend(
+        blocks(lines, &config.general.image_commands)
+            .into_iter()
+            .filter(|(_, _, source)| {
+                let Source::Block { command, code } = source else {
+                    return false;
+                };
+                WANTED.with(|wanted| wanted.borrow().contains(&(command.clone(), code.clone())))
+            }),
+    );
+    sources.sort_by_key(|(first, ..)| *first);
     sources
 }
 
+/// Draw the code block in the markdown `text` that line `line_i` is in as an image, or, if it is
+/// drawn as one, as code again. The image is made when the rows are next built.
+pub(crate) fn toggle_block(
+    text: &str,
+    line_i: usize,
+    config: &crate::config::Config,
+) -> Result<(), String> {
+    if config.general.inline_images != crate::config::InlineImages::Sixel {
+        return Err("Drawing a code block as an image needs inline-images = sixel".to_owned());
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let Some((_, _, Source::Block { command, code })) =
+        blocks(&lines, &config.general.image_commands)
+            .into_iter()
+            .find(|(first, last, _)| (*first..=*last).contains(&line_i))
+    else {
+        return Err("Not in a code block whose language has an image-command".to_owned());
+    };
+    let key = (command, code);
+    WANTED.with(|wanted| {
+        let mut wanted = wanted.borrow_mut();
+        if !wanted.remove(&key) {
+            // A command that failed is run again.
+            MADE.with(|made| {
+                let mut made = made.borrow_mut();
+                if made.get(&key).is_some_and(|m| m.is_err()) {
+                    made.remove(&key);
+                }
+            });
+            wanted.insert(key);
+        }
+    });
+    Ok(())
+}
+
 thread_local! {
+    /// The heights in rows that `+` and `-` gave images, by file. An image with a height here is
+    /// scaled up as well as down to fit it.
+    static HEIGHTS: RefCell<HashMap<PathBuf, u16>> = RefCell::new(HashMap::new());
+    /// The code blocks, by command and text, that `I` asked to draw as images.
+    static WANTED: RefCell<std::collections::HashSet<(String, String)>> =
+        RefCell::new(std::collections::HashSet::new());
     /// The image files that image commands made, by command and code block, as running them
     /// again on each rebuild of the rows would be slow.
-    static MADE: RefCell<HashMap<(String, String), PathBuf>> = RefCell::new(HashMap::new());
+    static MADE: RefCell<HashMap<(String, String), Result<PathBuf, String>>> =
+        RefCell::new(HashMap::new());
+}
+
+/// The image drawn below the line under the cursor of `screen`, which is blank for it.
+pub(crate) fn under_cursor(screen: &crate::screen::Screen) -> Option<Rc<Image>> {
+    let row = screen.items().get(screen.cursor + 1)?.image.as_ref()?;
+    (row.row == 0).then(|| Rc::clone(&row.image))
+}
+
+/// Draw `image` taller, or shorter, from when the rows are next built.
+pub(crate) fn resize(image: &Image, taller: bool) {
+    let rows = resized(image.rows, taller);
+    HEIGHTS.with(|heights| heights.borrow_mut().insert(image.path.clone(), rows));
+}
+
+/// The height in rows a step taller, or shorter, than `rows`.
+fn resized(rows: u16, taller: bool) -> u16 {
+    let step = (rows / 4).max(1);
+    if taller {
+        rows.saturating_add(step)
+    } else {
+        rows.saturating_sub(step).max(1)
+    }
+}
+
+/// The image at `path`, at the height `+` and `-` gave it, or else no taller than `rows`.
+fn load_sized(path: &Path, cell: (u16, u16), cols: u16, rows: u16) -> Result<Rc<Image>, String> {
+    match HEIGHTS.with(|heights| heights.borrow().get(path).copied()) {
+        Some(height) => load(path, cell, cols, height, true),
+        None => load(path, cell, cols, rows, false),
+    }
 }
 
 /// The path of the image file that `command`, run in `dir` with `code` on stdin, prints.
 fn made_image(command: &str, code: &str, dir: &Path) -> Result<PathBuf, String> {
     let key = (command.to_owned(), code.to_owned());
-    if let Some(path) = MADE.with(|made| made.borrow().get(&key).cloned()) {
-        return Ok(path);
+    if let Some(made) = MADE.with(|made| made.borrow().get(&key).cloned()) {
+        return made;
     }
+    let made = run_image_command(command, code, dir);
+    MADE.with(|m| m.borrow_mut().insert(key, made.clone()));
+    made
+}
+
+fn run_image_command(command: &str, code: &str, dir: &Path) -> Result<PathBuf, String> {
     let mut child = std::process::Command::new("sh")
         .arg("-c")
         .arg(command)
@@ -244,15 +359,13 @@ fn made_image(command: &str, code: &str, dir: &Path) -> Result<PathBuf, String> 
     if printed.is_empty() {
         return Err("image-command printed no image path".to_owned());
     }
-    let path = dir.join(printed);
-    MADE.with(|made| made.borrow_mut().insert(key, path.clone()));
-    Ok(path)
+    Ok(dir.join(printed))
 }
 
 /// `items`, a markdown file drawn whole from `text`, with blank rows for each image below the line
 /// that links to it alone (and below the rest of the line, drawn on rows nested under it), or a
-/// row saying why the image can't be drawn. A fenced code block whose language has a command in
-/// `image_commands` is drawn as the image the command makes, in place of the block's lines; if
+/// row saying why the image can't be drawn. A fenced code block that `I` asked to draw is drawn as
+/// the image its command in `image_commands` makes, in place of the block's lines; if
 /// that fails, the block is drawn as code, under a row saying why. A path is relative to `dir`.
 /// An image fits in `size` cells.
 pub(crate) fn with_images(
@@ -319,12 +432,11 @@ pub(crate) fn with_images(
         let (_, _, source) = &sources[s];
         let image = loaded[s]
             .get_or_insert_with(|| match source {
-                Source::Link(link) => {
-                    load(&dir.join(link), cell, cols, rows).map_err(|e| format!("{link}: {e}"))
-                }
+                Source::Link(link) => load_sized(&dir.join(link), cell, cols, rows)
+                    .map_err(|e| format!("{link}: {e}")),
                 Source::Block { command, code } => {
                     made_image(command, code, dir).and_then(|path| {
-                        load(&path, cell, cols, rows)
+                        load_sized(&path, cell, cols, rows)
                             .map_err(|e| format!("{}: {e}", path.display()))
                     })
                 }
@@ -458,5 +570,72 @@ mod tests {
         assert_eq!(image_link("![a](x.png) and more"), None);
         assert_eq!(image_link("![a](https://example.com/x.png)"), None);
         assert_eq!(image_link("[a](x.png)"), None);
+    }
+
+    fn patch_lines(markdown: &str) -> Vec<String> {
+        markdown.lines().map(|l| format!(" {l}")).collect()
+    }
+
+    #[test]
+    fn a_code_block_is_one_whose_language_has_an_image_command() {
+        let commands = [("d2".to_owned(), "render".to_owned())].into();
+        let lines = patch_lines(
+            "# Title\n```d2\na -> b\nb -> c\n```\n```rust\nfn f() {}\n```\n```d2 {title}\nx\n```",
+        );
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let found: Vec<(usize, usize, String)> = blocks(&lines, &commands)
+            .into_iter()
+            .map(|(first, last, source)| match source {
+                Source::Block { command, code } => {
+                    assert_eq!(command, "render");
+                    (first, last, code)
+                }
+                Source::Link(_) => panic!("a link is not a block"),
+            })
+            .collect();
+        assert_eq!(
+            found,
+            vec![
+                (1, 4, "a -> b\nb -> c\n".to_owned()),
+                (8, 10, "x\n".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_code_block_with_no_closing_fence_is_not_drawn() {
+        let commands = [("d2".to_owned(), "render".to_owned())].into();
+        let lines = patch_lines("```d2\na -> b");
+        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        assert!(blocks(&lines, &commands).is_empty());
+    }
+
+    #[test]
+    fn an_image_command_reads_the_block_and_prints_a_path_relative_to_the_file() {
+        let dir = temp_dir::TempDir::new().unwrap();
+        let path =
+            run_image_command("cat > block.txt && echo out.png", "a -> b\n", dir.path()).unwrap();
+        assert_eq!(path, dir.path().join("out.png"));
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("block.txt")).unwrap(),
+            "a -> b\n"
+        );
+    }
+
+    #[test]
+    fn an_image_command_that_fails_says_why() {
+        let dir = temp_dir::TempDir::new().unwrap();
+        let err = run_image_command("echo 'bad syntax' >&2; exit 2", "", dir.path()).unwrap_err();
+        assert!(err.ends_with(": bad syntax"), "{err}");
+        let err = run_image_command("true", "", dir.path()).unwrap_err();
+        assert_eq!(err, "image-command printed no image path");
+    }
+
+    #[test]
+    fn plus_and_minus_step_an_image_height_by_a_quarter_and_at_least_one_row() {
+        assert_eq!(resized(8, true), 10);
+        assert_eq!(resized(8, false), 6);
+        assert_eq!(resized(2, true), 3);
+        assert_eq!(resized(1, false), 1);
     }
 }

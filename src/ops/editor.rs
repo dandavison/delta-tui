@@ -275,6 +275,10 @@ impl OpTrait for StepDiffContext {
     fn get_action(&self, _target: &ItemData) -> Option<Action> {
         let wider = self.0;
         Some(Rc::new(move |app: &mut App, term: &mut Term| {
+            if let Some(image) = crate::inline_image::under_cursor(app.screen()) {
+                crate::inline_image::resize(&image, wider);
+                return app.screen_mut().refresh();
+            }
             let from = match app.state.context.as_deref() {
                 Some("-W") => {
                     app.display_error("The context is the whole function; U sets a number");

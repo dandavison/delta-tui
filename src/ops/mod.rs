@@ -20,6 +20,7 @@ pub(crate) mod copy_hash;
 pub(crate) mod discard;
 pub(crate) mod editor;
 pub(crate) mod fetch;
+pub(crate) mod image;
 pub(crate) mod log;
 pub(crate) mod merge;
 pub(crate) mod pr;
@@ -185,6 +186,7 @@ pub(crate) enum Op {
     Apply,
     Reverse,
     CopyHash,
+    ToggleImage,
     Blame,
 
     ToggleSection,
@@ -333,6 +335,7 @@ impl Op {
             Op::Apply => "Applying",
             Op::Reverse => "Reversing",
             Op::CopyHash => "Copying the commit's hash",
+            Op::ToggleImage => "Drawing the code block",
             Op::Blame => "Blaming the file",
             Op::ToggleSection | Op::ToggleAllSections => "Folding or unfolding",
             Op::DiffContext | Op::WiderDiffContext | Op::NarrowerDiffContext => {
@@ -485,6 +488,7 @@ impl Op {
             Op::Apply => "Apply the file, hunk or line",
             Op::Reverse => "Reverse the file, hunk or line",
             Op::CopyHash => "Copy the commit's hash",
+            Op::ToggleImage => "Draw a code block as an image, or as code",
             Op::Blame => "Blame the file of the diff line under the cursor",
             Op::ToggleSection => "Fold or unfold",
             Op::ToggleAllSections => "Fold every file; again, unfold everything",
@@ -726,6 +730,7 @@ impl Op {
             Op::Apply => Box::new(apply::Apply),
             Op::Reverse => Box::new(reverse::Reverse),
             Op::CopyHash => Box::new(copy_hash::CopyHash),
+            Op::ToggleImage => Box::new(image::ToggleImage),
             Op::Blame => Box::new(blame::Blame),
 
             Op::AddRemote => Box::new(remote::AddRemote),

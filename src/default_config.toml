@@ -187,7 +187,8 @@ views = {}
 agent_prompts = {}
 
 # Shell commands, by a fenced code block's language, that turn the block into an
-# image drawn in its place in a markdown file's view, when `inline_images` is on.
+# image drawn in its place in a markdown file's view, when `inline_images` is on
+# and `toggle_image` is pressed on the block (pressed again, it draws the code).
 # The command runs under `sh -c` in the markdown file's directory, with the
 # block's text on stdin, and prints the path of an image file (PNG, JPEG, GIF,
 # ...); a relative path is relative to that directory. A command that fails, or
@@ -338,6 +339,7 @@ root.toggle_section = ["tab"]
 root.toggle_all_sections = ["shift+tab"]
 root.diff_context = ["U"]
 # Widen or narrow the context by a power of two: from git's 3, to 4, 8, 16, ...
+# On the line an image is drawn under, these make the image taller or shorter.
 root.wider_diff_context = ["+"]
 root.narrower_diff_context = ["-"]
 # Edit the git command the view is the output of, and ask it again.
@@ -389,6 +391,7 @@ root.toggle_stage = []
 root.apply = ["a"]
 root.reverse = ["v"]
 root.copy_hash = ["y"]
+root.toggle_image = ["I"]
 root.blame = ["B"]
 # In a PR opened from the PR menu.
 root.toggle_viewed = ["x"]
