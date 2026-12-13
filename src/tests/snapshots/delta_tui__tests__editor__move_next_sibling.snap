@@ -3,7 +3,7 @@ source: src/tests/editor.rs
 expression: ctx.redact_buffer()
 ---
                                                                                 |
-▌file-2                                                                         |
+▌ file-2 | 20 ++++++++++++++++++++                                              |
 ▌@@ -0,0 +1,20 @@                                                               |
 ▌+line 1 (file-2)                                                               |
 ▌+line 2 (file-2)                                                               |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
 ▌+line 15 (file-2)                                                              |
 ▌+line 16 (file-2)                                                              |
 ▌+line 17 (file-2)                                                              |
-styles_hash: 1fff9d5867ad70c0
+styles_hash: 65778e42aa8f5931

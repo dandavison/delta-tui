@@ -77,10 +77,10 @@ fn line(name: &str, value: Option<&str>) -> String {
     };
     let named = |setting: &str| format!("{setting} = {}", quoted(&format!("{variable} {value}")));
     match subsection.as_deref() {
-        None if variable == "file-header" && value == "stat" => "file-style = diffstat".to_owned(),
-        None if variable == "file-header" => {
+        None if variable == "file-header" && value == "stat" => {
             format!("# {name} = {value} is the default, so it is left out.")
         }
+        None if variable == "file-header" => "file-folded-style = file-style".to_owned(),
         None => format!("{variable} = {}", quoted(value)),
         Some("general-commands") => named("command"),
         Some("general-views") => named("view"),
@@ -243,16 +243,17 @@ mod tests {
         assert!(lines[0].contains("hunk_header"), "{lines:?}");
     }
 
-    /// The old `file-header = stat` is now the word `diffstat` in delta's `file-style`.
+    /// The old `file-header = stat` is now the default `file-folded-style`, and
+    /// `file-header = delta` is `file-folded-style = file-style`.
     #[test]
-    fn a_stat_file_header_becomes_diffstat_in_file_style() {
+    fn a_file_header_becomes_file_folded_style() {
+        let stat = lines(&[entry("delta-tui.file-header", "stat")]);
+        assert_eq!(stat.len(), 1);
+        assert!(stat[0].starts_with("# "), "{stat:?}");
         assert_eq!(
-            lines(&[entry("delta-tui.file-header", "stat")]),
-            ["file-style = diffstat"]
+            lines(&[entry("delta-tui.file-header", "delta")]),
+            ["file-folded-style = file-style"]
         );
-        let lines = lines(&[entry("delta-tui.file-header", "delta")]);
-        assert_eq!(lines.len(), 1);
-        assert!(lines[0].starts_with("# "), "{lines:?}");
     }
 
     #[test]
@@ -313,9 +314,12 @@ mod tests {
         let config = configured("", &migrated(&entries(&git).unwrap()));
 
         let general = &config.general;
-        assert_eq!(general.file_header, crate::config::FileHeader::Stat);
+        assert_eq!(
+            general.file_folded_style,
+            crate::config::FileFoldedStyle::Diffstat
+        );
         assert_eq!(general.log_args, ["--stat", "--pretty=commit-format"]);
-        assert!(general.start_folded);
+        assert_eq!(general.start_folded, crate::config::StartFolded::On);
         assert_eq!(general.diff_renderer.builtin_themes, ["diff-so-fancy"]);
         assert_eq!(general.views["diff"], "git diff {commit}...");
         assert_eq!(

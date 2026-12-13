@@ -6,7 +6,7 @@ expression: ctx.redact_buffer()
 ▌Your branch is ahead of 'origin/main' by 1 commit(s).                          |
                                                                                 |
  Unstaged changes (1)                                                           |
- crlf.txt                                                                       |
+  crlf.txt | 2 +-                                                               |
  @@ -1,2 +1,2 @@                                                                |
   unchanged                                                                     |
  -unchanged                                                                     |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
                                                                                 |
                                                                                 |
                                                                                 |
-styles_hash: 522e17f015cc5f24
+styles_hash: 3e74ab6563a3e8e4

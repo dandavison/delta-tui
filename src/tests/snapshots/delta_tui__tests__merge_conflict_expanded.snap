@@ -5,7 +5,7 @@ expression: ctx.redact_buffer()
  Merging other-branch                                                           |
                                                                                 |
  Unstaged changes (1)                                                           |
-▌new-file                                                                       |
+▌ new-file | 5 ++++-                                                            |
 ▌@@@ -1,5 -1,4 +1,8 @@@                                                         |
 ▌  a                                                                            |
 ▌- b                                                                            |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
 ▌▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲▲ |
 ▌  z                                                                            |
                                                                                 |
-styles_hash: ae538aa1fc61f65f
+styles_hash: 1ec3e719fb979d82

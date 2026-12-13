@@ -5,10 +5,10 @@ expression: ctx.redact_buffer()
 ▌Reverting 57409cb                                                              |
                                                                                 |
  Unstaged changes (1)                                                           |
- unmerged   new-file                                                            |
+  new-file | 0                                                                  |
                                                                                 |
  Staged changes (1)                                                             |
- unmerged   new-file                                                            |
+  new-file | 0                                                                  |
                                                                                 |
  Recent commits                                                                 |
  7294ba4 main modify new-file                                    Author Name __ |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
                                                                                 |
                                                                                 |
                                                                                 |
-styles_hash: 10ac5ca57578e4aa
+styles_hash: 226e85825ea88a30

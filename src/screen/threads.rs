@@ -2347,7 +2347,7 @@ pub(crate) fn build_walkthrough_items(
         errors: vec![],
     };
     let summary_style = Style::from(&config.style.pr_summary);
-    let start_folded = config.general.start_folded;
+    let start_folded = config.general.start_folded == crate::config::StartFolded::On;
     let box_panel = Panel {
         column: 0,
         width: params.width().min(MAX_WALKTHROUGH_BOX_WIDTH),

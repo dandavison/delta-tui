@@ -1591,8 +1591,8 @@ fn a_comments_time_is_shown_in_the_timestamp_format() {
 /// `diffstat` in `file-style` and `start-folded` show them, and the PR adding
 /// `big.txt`, whose line of the diffstat takes the whole width.
 fn setup_folded_to_stat(ctx: &mut TestContext) -> Arc<FakeGitHub> {
-    ctx.config().general.file_header = crate::config::FileHeader::Stat;
-    ctx.config().general.start_folded = true;
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
     let github = setup(ctx);
     run(&ctx.dir, &["git", "checkout", "feature"]);
     let lines = (1..=200).map(|i| format!("{i}\n")).collect::<String>();

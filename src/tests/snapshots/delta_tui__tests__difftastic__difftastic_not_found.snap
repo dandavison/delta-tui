@@ -6,7 +6,7 @@ expression: ctx.redact_buffer()
 ▌Your branch is ahead of 'origin/main' by 1 commit(s).                          |
                                                                                 |
  Unstaged changes (1)                                                           |
- src.rs…                                                                        |
+  src.rs | 12 ++++++++----                                                      |
                                                                                 |
  Recent commits                                                                 |
  02c2893 main add src.rs                                         Author Name __ |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
                                                                                 |
 ────────────────────────────────────────────────────────────────────────────────|
 ! difftastic could not be started as no-such-difftastic: program not found      |
-styles_hash: ce47c384630bca23
+styles_hash: 9f0b430b3f62437f

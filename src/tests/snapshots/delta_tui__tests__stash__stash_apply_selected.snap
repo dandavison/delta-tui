@@ -6,8 +6,8 @@ expression: out
  Your branch is ahead of 'origin/main' by 2 commit(s).                          |
                                                                                 |
  Unstaged changes (2)                                                           |
- file1.txt…                                                                     |
- file2.txt…                                                                     |
+  file1.txt | 4 +++-                                                            |
+  file2.txt | 1 +                                                               |
                                                                                 |
  Stashes                                                                        |
 ▌stash@0 On main: apply-stash                                                   |
@@ -22,7 +22,7 @@ expression: out
                                                                                 |
 ────────────────────────────────────────────────────────────────────────────────|
 $ git stash apply -q stash@{0}                                                  |
-styles_hash: ec674f0a2ae16240
+styles_hash: 909ac4169b2917cc
 
 [files before]
 --- file1.txt ---

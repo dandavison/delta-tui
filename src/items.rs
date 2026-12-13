@@ -1,5 +1,5 @@
 use crate::Res;
-use crate::config::{Config, FileHeader};
+use crate::config::{Config, FileFoldedStyle};
 use crate::error::Error;
 use crate::git::diff::{Diff, DiffType};
 use crate::gitu_diff;
@@ -135,15 +135,15 @@ pub(crate) fn create_diff_items(
         .collect()
 }
 
-/// A diff's items with each file headed as `general.file_header` says.
+/// A diff's items with each file folded to the row `general.file_folded_style` says.
 pub(crate) fn headed_as_configured(
     config: &Config,
     params: &RenderParams,
     items: Vec<Item>,
 ) -> Vec<Item> {
-    match config.general.file_header {
-        FileHeader::Delta => items,
-        FileHeader::Stat => headed_by_counted_stat(items, params.width(), false),
+    match config.general.file_folded_style {
+        FileFoldedStyle::FileStyle => items,
+        FileFoldedStyle::Diffstat => headed_by_counted_stat(items, params.width(), false),
     }
 }
 
@@ -326,12 +326,14 @@ pub(crate) fn headed_by_counted_stat(
     };
     if summarised {
         let summary = stat_summary(stats.iter().map(|(_, stat)| stat));
-        // At the files' depth, so that it folds away with what they are under.
+        // At the files' depth, so that it folds away with what they are under,
+        // and with no row of its own, so that it is shown only while the files
+        // are headed by their stat rows.
         let depth = items[stats[0].0].depth;
         items.push(Item {
             depth,
             unselectable: true,
-            rendered: Some(Rc::new(vec![(summary, Style::new())])),
+            header: Some(Rc::new(vec![(summary, Style::new())])),
             ..Default::default()
         });
     }

@@ -6,13 +6,13 @@ expression: ctx.redact_buffer()
  Your branch is ahead of 'origin/main' by 1 commit(s).                          |
                                                                                 |
  Unstaged changes (1)                                                           |
- firstfile                                                                      |
+  firstfile | 1 +                                                               |
 ▌@@ -1 +1,2 @@                                                                  |
 ▌+weehooo                                                                       |
 ▌ blrergh                                                                       |
                                                                                 |
  Staged changes (1)                                                             |
- firstfile                                                                      |
+  firstfile | 3 +--                                                             |
  @@ -1,2 +1 @@                                                                  |
  -testing                                                                       |
  -testtest                                                                      |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
  223428c main add firstfile                                      Author Name __ |
 ────────────────────────────────────────────────────────────────────────────────|
 $ git apply --cached --reverse --recount                                        |
-styles_hash: a64ed0acb59c321b
+styles_hash: 6043667d08e3c629

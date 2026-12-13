@@ -19,7 +19,7 @@ expression: ctx.redact_buffer()
  +line 19 (file-1)                                                              |
  +line 20 (file-1)                                                              |
                                                                                 |
- file-2                                                                         |
+  file-2 | 20 ++++++++++++++++++++                                              |
  @@ -0,0 +1,20 @@                                                               |
  +line 1 (file-2)                                                               |
-styles_hash: 58a39647d4cea585
+styles_hash: a3d9c837d3855feb

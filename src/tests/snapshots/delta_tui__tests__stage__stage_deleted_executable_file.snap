@@ -6,7 +6,7 @@ expression: ctx.redact_buffer()
  Your branch is ahead of 'origin/main' by 2 commit(s).                          |
                                                                                 |
  Staged changes (1)                                                             |
-▌removed: script.sh…                                                            |
+▌ script.sh | 2 --                                                              |
                                                                                 |
  Recent commits                                                                 |
  af83421 main add executable script                              Author Name __ |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
                                                                                 |
 ────────────────────────────────────────────────────────────────────────────────|
 $ git add -- script.sh                                                          |
-styles_hash: 1e122799dc73b366
+styles_hash: a071414a04091479

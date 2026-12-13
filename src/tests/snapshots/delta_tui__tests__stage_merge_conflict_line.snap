@@ -5,7 +5,7 @@ expression: ctx.redact_buffer()
  Merging other-branch                                                           |
                                                                                 |
  Unstaged changes (1)                                                           |
- new-file                                                                       |
+  new-file | 4 ++++                                                             |
  @@@ -1,1 -1,1 +1,5 @@@                                                         |
  ▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼▼ |
  ────┐                                                                          |
@@ -18,8 +18,8 @@ expression: ctx.redact_buffer()
  +hey                                                                           |
                                                                                 |
  Staged changes (1)                                                             |
- unmerged   new-file                                                            |
+  new-file | 0                                                                  |
                                                                                 |
 ────────────────────────────────────────────────────────────────────────────────|
 ! Git cannot apply a merge conflict's diff: edit the file, then stage it        |
-styles_hash: 12282ae3d3bafb0b
+styles_hash: a90dff31ff33fa37

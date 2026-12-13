@@ -6,14 +6,14 @@ expression: ctx.redact_buffer()
  Your branch is up to date with 'origin/main'.                                  |
                                                                                 |
  Unstaged changes (1)                                                           |
- testfile                                                                       |
+  testfile | 2 +-                                                               |
  @@ -1,2 +1,2 @@                                                                |
   test                                                                          |
  -testtest                                                                      |
 ▌+moretest                                                                      |
                                                                                 |
  Staged changes (1)                                                             |
- added: testfile…                                                               |
+  testfile | 2 ++                                                               |
                                                                                 |
  Recent commits                                                                 |
  b66a0bf main origin/main add initial-file                       Author Name __ |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
                                                                                 |
                                                                                 |
                                                                                 |
-styles_hash: 3c9f496bd6c72f42
+styles_hash: 29bff0a56c30d62e

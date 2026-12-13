@@ -352,7 +352,7 @@ fn folded_diff_prefetches_difftastic_in_background_without_blocking_open() {
     fs::write(ctx.dir.join("b.rs"), new).unwrap();
 
     let log = ctx.dir.join(".git/difft.log");
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
     ctx.config().general.difftastic.command =
         slow_logging_difftastic("optional-field", &log, "0.5");
     ctx.config().general.diff_renderer.enabled_features =
@@ -408,7 +408,7 @@ fn folded_show_prefetches_difftastic_in_background_without_blocking_open() {
     run(&ctx.dir, &["git", "commit", "-m", "update both"]);
 
     let log = ctx.dir.join(".git/difft.log");
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
     ctx.config().general.difftastic.command =
         slow_logging_difftastic("optional-field", &log, "0.5");
     ctx.config().general.diff_renderer.enabled_features =
@@ -493,7 +493,7 @@ fn unfolding_before_background_difftastic_finishes_blocks_and_shows_difftastic()
     fs::write(ctx.dir.join("a.rs"), new).unwrap();
 
     let log = ctx.dir.join(".git/difft.log");
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
     ctx.config().general.difftastic.command =
         slow_logging_difftastic("optional-field", &log, "0.5");
     ctx.config().general.diff_renderer.enabled_features =
@@ -532,7 +532,7 @@ fn unfolding_all_files_runs_difftastic_for_all_of_them() {
     fs::write(ctx.dir.join("b.rs"), new).unwrap();
 
     let log = ctx.dir.join(".git/difft.log");
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
     ctx.config().general.difftastic.command = logging_difftastic("optional-field", &log);
     ctx.config().general.diff_renderer.enabled_features =
         crate::config::EnabledFeatures::new(|_| vec!["difftastic".to_owned()]);

@@ -6,7 +6,7 @@ expression: ctx.redact_buffer()
  Your branch is ahead of 'origin/main' by 1 commit(s).                          |
                                                                                 |
  Unstaged changes (1)                                                           |
-▌testfile                                                                       |
+▌ testfile | 2 +-                                                               |
 ▌@@ -1,2 +1,2 @@                                                                |
 ▌-testing                                                                       |
 ▌+test                                                                          |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
                                                                                 |
                                                                                 |
                                                                                 |
-styles_hash: aa2e4f702b84dc6f
+styles_hash: 560d1d017d6e81af

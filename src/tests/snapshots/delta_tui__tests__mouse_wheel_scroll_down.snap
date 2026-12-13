@@ -3,23 +3,23 @@ source: src/tests/mod.rs
 expression: ctx.redact_buffer()
 ---
  Unstaged changes (30)                                                          |
- file01…                                                                        |
- file02…                                                                        |
- file03…                                                                        |
- file04…                                                                        |
- file05…                                                                        |
- file06…                                                                        |
- file07…                                                                        |
- file08…                                                                        |
- file09…                                                                        |
- file10…                                                                        |
- file11…                                                                        |
- file12…                                                                        |
- file13…                                                                        |
- file14…                                                                        |
- file15…                                                                        |
- file16…                                                                        |
- file17…                                                                        |
- file18…                                                                        |
- file19…                                                                        |
-styles_hash: f62b2ac2b5caa5c5
+  file01 | 6 +-----                                                             |
+  file02 | 6 +-----                                                             |
+  file03 | 6 +-----                                                             |
+  file04 | 6 +-----                                                             |
+  file05 | 6 +-----                                                             |
+  file06 | 6 +-----                                                             |
+  file07 | 6 +-----                                                             |
+  file08 | 6 +-----                                                             |
+  file09 | 6 +-----                                                             |
+  file10 | 6 +-----                                                             |
+  file11 | 6 +-----                                                             |
+  file12 | 6 +-----                                                             |
+  file13 | 6 +-----                                                             |
+  file14 | 6 +-----                                                             |
+  file15 | 6 +-----                                                             |
+  file16 | 6 +-----                                                             |
+  file17 | 6 +-----                                                             |
+  file18 | 6 +-----                                                             |
+  file19 | 6 +-----                                                             |
+styles_hash: 5417bfbf25775aba

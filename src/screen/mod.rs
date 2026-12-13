@@ -257,6 +257,8 @@ pub(crate) struct Screen {
     /// [`Item::header`]s: chosen by folding or unfolding everything at once,
     /// and until then, see [`Self::renderer_headers`].
     renderer_headers: Option<bool>,
+    /// Whether the screen's files started unfolded, which they all do or none.
+    files_start_unfolded: bool,
     /// The cursor a page turn left, with the row of the viewport the turn kept
     /// it on. Stepping off a row with nothing to select moves the cursor to
     /// another row, so a turn back starts from the row kept, not that one.
@@ -355,6 +357,7 @@ impl Screen {
             cursor: 0,
             anchor: None,
             renderer_headers: None,
+            files_start_unfolded: false,
             page_turned: None,
             menu: None,
             show_menu: false,
@@ -1671,6 +1674,12 @@ impl Screen {
             .collect();
         self.unfolded.extend(unfolded);
         self.seen.extend(items.iter().map(|item| item.id));
+        let is_file = |item: &Item| matches!(item.data, ItemData::Delta { .. });
+        if !self.items.iter().any(is_file)
+            && let Some(file) = items.iter().find(|item| is_file(item))
+        {
+            self.files_start_unfolded = !file.default_collapsed;
+        }
         self.empty = items.is_empty();
         self.items = fill_empty(items);
     }
@@ -2011,17 +2020,17 @@ impl Screen {
         self.folded_row(item).or_else(|| {
             item.header
                 .as_deref()
-                .filter(|_| !self.renderer_headers(item) && !self.is_collapsed(item))
+                .filter(|_| !self.renderer_headers() && !self.is_collapsed(item))
         })
     }
 
-    /// Whether `item` is headed by its own row rather than by its
-    /// [`Item::header`]. Until everything is folded or unfolded at once, it is
-    /// if it starts unfolded, as if everything had been unfolded, unless the
-    /// command asked git for a diffstat with the patch.
-    fn renderer_headers(&self, item: &Item) -> bool {
+    /// Whether items are headed by their own rows rather than by their
+    /// [`Item::header`]s. Until everything is folded or unfolded at once, they
+    /// are if the files started unfolded, as if everything had been unfolded,
+    /// unless the command asked git for a diffstat with the patch.
+    fn renderer_headers(&self) -> bool {
         self.renderer_headers.unwrap_or_else(|| {
-            !item.default_collapsed
+            self.files_start_unfolded
                 && !self.git_command.as_ref().is_some_and(|git| {
                     git.borrow().stat() == crate::calling_process::Stat::WithPatch
                 })
@@ -2029,7 +2038,7 @@ impl Screen {
     }
 
     /// Whether `item_i` is decoration of an item showing a row in place of its
-    /// own.
+    /// own, or has no row of its own and is not showing its header.
     fn folded_away(&self, item_i: usize) -> bool {
         let item = &self.items[item_i];
         let decorated = if item.decorates_next {
@@ -2045,6 +2054,9 @@ impl Screen {
             None
         };
         decorated.is_some_and(|item| self.standing_in_row(item).is_some())
+            || (item.rendered.is_none()
+                && item.header.is_some()
+                && self.standing_in_row(item).is_none())
     }
 
     /// Whether the screen has no items of its own (ignoring `fill_empty`'s placeholder).

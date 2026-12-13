@@ -143,8 +143,16 @@ difftastic.command = ["difft"]
 read_only = "auto"
 
 # Whether a patch starts with its files folded, in every view of one: `git
-# diff`, `git show`, `git log -p`, and a commit opened from the log.
-start_folded = false
+# diff`, `git show`, `git log -p`, and a commit opened from the log. "auto"
+# folds a patch that has more than one file and does not fit on the screen, and
+# always folds `git log -p`; otherwise true or false.
+start_folded = "auto"
+
+# The row a folded file shows: "diffstat", its line of a diffstat, or
+# "file-style", the renderer's row with its name, styled by delta's
+# `file-style`. It also heads a file unfolded on its own, until everything is
+# unfolded at once.
+file_folded_style = "diffstat"
 
 # Turn on features still being built. No feature is behind it now.
 experimental = false

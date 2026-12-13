@@ -1,19 +1,18 @@
 ---
 source: src/tests/discard.rs
-assertion_line: 72
 expression: ctx.redact_buffer()
 ---
  Branch: main                                                                   |
  Your branch is up to date with 'origin/main'.                                  |
                                                                                 |
  Unstaged changes (1)                                                           |
- initial-file                                                                   |
+  initial-file | 2 +-                                                           |
  @@ -1 +1 @@                                                                    |
  -added                                                                         |
  +modified                                                                      |
                                                                                 |
  Staged changes (1)                                                             |
- initial-file                                                                   |
+  initial-file | 2 +-                                                           |
 ▌@@ -1 +1 @@                                                                    |
 ▌-hello                                                                         |
 ────────────────────────────────────────────────────────────────────────────────|
@@ -23,4 +22,4 @@ error: initial-file: does not match index                                       
   exit code: 1                                                                  |
   stderr:                                                                       |
   error: initial-file: does not match index                                     |
-styles_hash: 78da2eabb174daff
+styles_hash: cf72e49338bec72c

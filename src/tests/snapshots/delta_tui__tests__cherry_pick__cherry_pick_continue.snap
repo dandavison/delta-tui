@@ -5,10 +5,10 @@ expression: ctx.redact_buffer()
 ▌Cherry-picking other-branch                                                    |
                                                                                 |
  Unstaged changes (1)                                                           |
- conflict-file…                                                                 |
+  conflict-file | 6 +++++-                                                      |
                                                                                 |
  Staged changes (1)                                                             |
- unmerged   conflict-file                                                       |
+  conflict-file | 0                                                             |
 ────────────────────────────────────────────────────────────────────────────────|
 $ git cherry-pick --continue                                                    |
 error: Committing is not possible because you have unmerged files.              |
@@ -22,4 +22,4 @@ fatal: Exiting because of an unresolved conflict.                               
   hint: Fix them up in the work tree, and then use 'git add/rm <file>'          |
   hint: as appropriate to mark resolution and make a commit.                    |
   fatal: Exiting because of an unresolved conflict.                             |
-styles_hash: 9bf01bd5d0000270
+styles_hash: 745954e684482846

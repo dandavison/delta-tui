@@ -6,7 +6,7 @@ expression: ctx.redact_buffer()
  Your branch is ahead of 'origin/main' by 1 commit(s).                          |
                                                                                 |
  Unstaged changes (1)                                                           |
-▌src.rs                                                                         |
+▌ src.rs | 12 ++++++++----                                                      |
 ▌@@ -1,8 +1,12 @@                                                               |
 ▌ impl StateMachine {                                                           |
 ▌     fn test_submodule_short_line(&self) -> bool {                             |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
 commit "),                                                                      |
 ▌-                && self.line.starts_with("+Subproject commit ")               |
 ▌+            _ => false,                                                       |
-styles_hash: eaa5b6a8ff6e8869
+styles_hash: f159b1c4e50a39ce

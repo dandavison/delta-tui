@@ -371,7 +371,7 @@ fn selected_summary(app: &crate::app::App) -> String {
 #[test]
 fn a_log_of_patches_heads_each_file_with_its_stat_row() {
     let mut ctx = setup_clone!();
-    ctx.config().general.file_header = crate::config::FileHeader::Stat;
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
     let mut app = log_of_patches(&mut ctx);
     let buffer = ctx.redact_buffer();
     assert!(!buffer.contains(" a.rs | 2 +-"), "{buffer}");
@@ -386,7 +386,7 @@ fn a_log_of_patches_heads_each_file_with_its_stat_row() {
 #[test]
 fn a_log_stat_with_the_context_asked_for_has_one_stat_row_per_file() {
     let mut ctx = setup_clone!();
-    ctx.config().general.file_header = crate::config::FileHeader::Stat;
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
     commit(&ctx.dir, "a.rs", "alpha\n");
     commit(&ctx.dir, "b.rs", "beta\n");
     commit(&ctx.dir, "a.rs", "alpha changed\n");
@@ -404,7 +404,7 @@ fn a_log_stat_with_the_context_asked_for_has_one_stat_row_per_file() {
 #[test]
 fn a_log_of_patches_with_their_stats_has_one_stat_row_per_file() {
     let mut ctx = setup_clone!();
-    ctx.config().general.file_header = crate::config::FileHeader::Stat;
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
     commit(&ctx.dir, "a.rs", "alpha\n");
     commit(&ctx.dir, "b.rs", "beta\n");
     commit(&ctx.dir, "a.rs", "alpha changed\n");
@@ -419,6 +419,18 @@ fn a_log_of_patches_with_their_stats_has_one_stat_row_per_file() {
 
 /// Three commits, the newest changing a file the oldest added, paged through
 /// a renderer that marks commits and annotates diff lines, as delta does.
+/// With `start-folded = auto`, `git log -p` starts with its files folded, however
+/// few and small they are.
+#[test]
+fn auto_folds_a_log_of_patches() {
+    let mut ctx = setup_clone!();
+    ctx.config().general.start_folded = crate::config::StartFolded::Auto;
+    log_of_patches(&mut ctx);
+    let buffer = ctx.redact_buffer();
+    assert!(!buffer.contains("+alpha changed"), "{buffer}");
+    assert!(buffer.contains("a.rs | 2 +-"), "{buffer}");
+}
+
 fn log_of_patches(ctx: &mut TestContext) -> crate::app::App {
     commit(&ctx.dir, "a.rs", "alpha\n");
     commit(&ctx.dir, "b.rs", "beta\n");

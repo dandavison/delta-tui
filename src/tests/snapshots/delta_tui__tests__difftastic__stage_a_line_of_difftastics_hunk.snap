@@ -6,7 +6,7 @@ expression: ctx.redact_buffer()
  Your branch is ahead of 'origin/main' by 1 commit(s).                          |
                                                                                 |
  Unstaged changes (1)                                                           |
- src.rs                                                                         |
+  src.rs | 11 +++++++----                                                       |
  @@ -1,9 +1,12 @@                                                               |
   impl StateMachine {                                                           |
       fn test_submodule_short_line(&self) -> bool {                             |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
                                                                                 |
 ────────────────────────────────────────────────────────────────────────────────|
 $ git apply --cached --recount                                                  |
-styles_hash: 228b622e5422198f
+styles_hash: b5acd7d7876845f7

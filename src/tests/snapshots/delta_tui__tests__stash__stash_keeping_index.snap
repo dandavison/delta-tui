@@ -6,7 +6,7 @@ expression: ctx.redact_buffer()
 ▌Your branch is up to date with 'origin/main'.                                  |
                                                                                 |
  Staged changes (1)                                                             |
- added: file-one…                                                               |
+  file-one | 1 +                                                                |
                                                                                 |
  Stashes                                                                        |
  stash@0 On main: test                                                          |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
 ────────────────────────────────────────────────────────────────────────────────|
 $ git stash push --keep-index --include-untracked --message test                |
 Saved working directory and index state On main: test                           |
-styles_hash: 635477239f204f33
+styles_hash: 6b76556981a5ccfc

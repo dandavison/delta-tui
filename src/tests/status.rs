@@ -181,7 +181,7 @@ fn files_headed_by_stat_rows_have_no_summary_row() {
     let mut ctx = setup_clone!();
     commit(&ctx.dir, "a.rs", "alpha\n");
     fs::write(ctx.dir.join("a.rs"), "alpha changed\n").unwrap();
-    ctx.config().general.file_header = crate::config::FileHeader::Stat;
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
     let _app = ctx.init_app();
 
     let buffer = ctx.redact_buffer();
@@ -239,7 +239,7 @@ fn status_is_drawn_before_the_renderer_finishes() {
 fn status_with_stat_rows_is_drawn_before_the_renderer_reaches_its_files() {
     let mut ctx = setup_clone!();
     super::pager::changed_files_and_a_renderer_stopping_after_two(&mut ctx, 12);
-    ctx.config().general.file_header = crate::config::FileHeader::Stat;
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
 
     let started = Instant::now();
     ctx.init_app_streaming_with_args(Default::default());

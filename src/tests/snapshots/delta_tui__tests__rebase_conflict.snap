@@ -5,10 +5,10 @@ expression: ctx.redact_buffer()
 ▌Rebasing other-branch onto main                                                |
                                                                                 |
  Unstaged changes (1)                                                           |
- new-file…                                                                      |
+  new-file | 6 +++++-                                                           |
                                                                                 |
  Staged changes (1)                                                             |
- unmerged   new-file                                                            |
+  new-file | 0                                                                  |
                                                                                 |
  Recent commits                                                                 |
  ed5ed59 main modify new-file                                    Author Name __ |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
                                                                                 |
                                                                                 |
                                                                                 |
-styles_hash: 428236ca82c92b98
+styles_hash: 9df0388a8eed222c

@@ -117,15 +117,14 @@ pub struct GeneralConfig {
     /// Arguments passed to `git log` for recent commits in status.
     #[serde(default)]
     pub status_log_args: Vec<String>,
-    /// What heads each file of a patch: the file's diffstat row when the word `diffstat` is in
-    /// delta's `file-style`, in `[delta]` or in any feature in force (see
-    /// [`config_git::file_header`]). Set by [`Config::resolved`].
-    #[serde(skip)]
-    pub file_header: FileHeader,
+    /// The row each file of a patch is folded to, which also heads the file
+    /// unfolded until everything is unfolded at once.
+    #[serde(default)]
+    pub file_folded_style: FileFoldedStyle,
     /// Whether a patch starts with its files folded: `git diff`, `git show`,
     /// `git log -p`, and a commit opened from the log.
     #[serde(default)]
-    pub start_folded: bool,
+    pub start_folded: StartFolded,
     /// Whether features still being built are on. No feature is behind it now.
     #[serde(default)]
     pub experimental: bool,
@@ -217,16 +216,66 @@ impl<'de> Deserialize<'de> for ReadOnly {
     }
 }
 
-/// What heads each file of a patch, folded or not.
+/// The row each file of a patch is folded to.
 #[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
-pub enum FileHeader {
-    /// The renderer's file header.
-    #[default]
-    Delta,
+pub enum FileFoldedStyle {
     /// The file's line of a diffstat. gitu counts it from the patch rather than asking git for
     /// one, which would delay the first screen of a large diff. Its columns are laid out to fit
     /// the files drawn so far, so they can shift once the rest of a long diff has arrived.
-    Stat,
+    #[default]
+    Diffstat,
+    /// The row of the renderer's file header that has the file's name, styled by delta's
+    /// `file-style`.
+    FileStyle,
+}
+
+impl<'de> Deserialize<'de> for FileFoldedStyle {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        match value.as_str() {
+            "diffstat" => Ok(FileFoldedStyle::Diffstat),
+            "file-style" => Ok(FileFoldedStyle::FileStyle),
+            _ => Err(serde::de::Error::custom(format!(
+                "file-folded-style: '{value}' is neither diffstat nor file-style"
+            ))),
+        }
+    }
+}
+
+/// Whether a patch starts with its files folded.
+#[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
+pub enum StartFolded {
+    /// Folded if it has more than one file and does not fit on the screen, and
+    /// always for a log of patches.
+    #[default]
+    Auto,
+    On,
+    Off,
+}
+
+/// A boolean, or `auto`. Git config gives a boolean as a string, written as
+/// git accepts one.
+impl<'de> Deserialize<'de> for StartFolded {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Bool(bool),
+            Str(String),
+        }
+        match Raw::deserialize(deserializer)? {
+            Raw::Bool(true) => Ok(StartFolded::On),
+            Raw::Bool(false) => Ok(StartFolded::Off),
+            Raw::Str(value) => match value.to_lowercase().as_str() {
+                "auto" => Ok(StartFolded::Auto),
+                "true" | "yes" | "on" | "1" | "" => Ok(StartFolded::On),
+                "false" | "no" | "off" | "0" => Ok(StartFolded::Off),
+                _ => Err(serde::de::Error::custom(format!(
+                    "start-folded: '{value}' is neither a boolean nor auto"
+                ))),
+            },
+        }
+    }
 }
 
 #[derive(Default, Debug, Deserialize)]
@@ -816,7 +865,7 @@ impl Config {
         let defaults = Figment::from(Toml::string(DEFAULT_CONFIG));
         let git = config_git::read(&renderer.options, dir, features, &defaults)?;
         let mut config = build(self.file.clone(), Figment::from(Serialized::defaults(git)))?;
-        config.general.file_header = config_git::file_header(&renderer.options, dir, features);
+        config_git::refuse_diffstat_in_file_style(&renderer.options, dir, features)?;
         let DiffRendererConfig {
             command,
             cat_command,
@@ -932,6 +981,9 @@ pub(crate) fn init_test_config() -> Res<Config> {
     general.refresh_on_file_change.enabled = false;
     general.status_cursor_on_changes = false;
     general.diff_renderer.command = crate::tests::helpers::ui::renderer();
+    // Tests of other things expect a patch's files unfolded, as they start in a
+    // small diff.
+    general.start_folded = StartFolded::Off;
 
     style.search_match = StyleConfigEntry {
         fg: None,
@@ -1113,38 +1165,56 @@ mod tests {
              \tstart-folded = true\n\
              \tstash-list-limit = 3\n",
         );
-        assert!(config.general.start_folded);
+        assert_eq!(config.general.start_folded, super::StartFolded::On);
         assert_eq!(config.general.stash_list_limit, 3);
     }
 
-    /// The word `diffstat` in delta's `file-style` heads each file with its stat row.
+    /// A patch starts folded when it has more than one file and does not fit, unless
+    /// `start-folded` says always or never.
     #[test]
-    fn diffstat_in_file_style_heads_each_file_with_its_stat_row() {
-        let config = configured("", "[delta]\n\tfile-style = diffstat bold blue\n");
-        assert_eq!(config.general.file_header, super::FileHeader::Stat);
-        let config = configured("", "[delta]\n\tfile-style = bold blue\n");
-        assert_eq!(config.general.file_header, super::FileHeader::Delta);
+    fn start_folded_is_auto_or_a_boolean() {
+        assert_eq!(
+            configured("", "").general.start_folded,
+            super::StartFolded::Auto
+        );
+        let start_folded = |value: &str| {
+            configured("", &format!("[delta]\n\tstart-folded = {value}\n"))
+                .general
+                .start_folded
+        };
+        assert_eq!(start_folded("auto"), super::StartFolded::Auto);
+        assert_eq!(start_folded("true"), super::StartFolded::On);
+        assert_eq!(start_folded("false"), super::StartFolded::Off);
     }
 
-    /// A theme sets `file-style`, and wins over an earlier feature's, but `diffstat` in any
-    /// feature in force still heads each file with its stat row.
+    /// Files fold to their stat rows, unless `file-folded-style` says the
+    /// renderer's row with the file's name.
     #[test]
-    fn diffstat_in_a_features_file_style_survives_a_theme() {
-        let config = configured_with(
-            "",
-            "[delta]\n\tfeatures = tui\n\
-             [delta \"tui\"]\n\tfile-style = diffstat\n\
-             [delta \"my-theme\"]\n\tfile-style = magenta\n",
-            Some("+my-theme"),
-        )
-        .unwrap();
-        assert_eq!(config.general.file_header, super::FileHeader::Stat);
+    fn file_folded_style_is_diffstat_or_file_style() {
+        assert_eq!(
+            configured("", "").general.file_folded_style,
+            super::FileFoldedStyle::Diffstat
+        );
+        let config = configured("", "[delta]\n\tfile-folded-style = file-style\n");
+        assert_eq!(
+            config.general.file_folded_style,
+            super::FileFoldedStyle::FileStyle
+        );
+        let error = config_error("[delta]\n\tfile-folded-style = bold\n");
+        assert!(error.contains("file-folded-style"), "{error}");
+        assert!(error.contains("diffstat"), "{error}");
     }
 
-    /// What heads each file is set by delta's `file-style`, not by a setting of gitu's own.
+    /// `diffstat` is a value of `file-folded-style`, not a word of delta's
+    /// `file-style`, in `[delta]` or in a feature.
     #[test]
-    fn file_header_is_not_a_setting() {
-        assert!(!super::delta_option_names().contains(&"file-header".to_owned()));
+    fn diffstat_in_file_style_is_refused() {
+        let error = config_error("[delta]\n\tfile-style = diffstat bold blue\n");
+        assert!(error.contains("file-folded-style"), "{error}");
+        let error =
+            config_error("[delta]\n\tfeatures = tui\n[delta \"tui\"]\n\tfile-style = diffstat\n");
+        assert!(error.contains("file-folded-style"), "{error}");
+        configured("", "[delta]\n\tfile-style = bold blue\n");
     }
 
     /// As git reads booleans and integers.
@@ -1157,7 +1227,7 @@ mod tests {
              \tvisit-context-lines = no\n\
              \tmax-input-bytes = 4m\n",
         );
-        assert!(config.general.start_folded);
+        assert_eq!(config.general.start_folded, super::StartFolded::On);
         assert!(!config.general.visit_context_lines);
         assert_eq!(config.general.max_input_bytes, 4 * 1024 * 1024);
     }
@@ -1182,7 +1252,7 @@ mod tests {
             "[general]\nstart_folded = true\nstash_list_limit = 3\n",
             "[delta]\n\tstart-folded = false\n",
         );
-        assert!(!config.general.start_folded);
+        assert_eq!(config.general.start_folded, super::StartFolded::Off);
         assert_eq!(config.general.stash_list_limit, 3);
     }
 
@@ -1371,14 +1441,16 @@ mod tests {
     #[test]
     fn a_feature_in_force_sets_a_setting() {
         let gitconfig = "[delta]\n\tfeatures = tui\n[delta \"tui\"]\n\tstart-folded = true\n";
-        assert!(configured("", gitconfig).general.start_folded);
+        let on = super::StartFolded::On;
+        assert_eq!(configured("", gitconfig).general.start_folded, on);
         let off = "[delta \"tui\"]\n\tstart-folded = true\n";
-        assert!(!configured("", off).general.start_folded);
-        assert!(
+        assert_ne!(configured("", off).general.start_folded, on);
+        assert_eq!(
             configured_with("", off, Some("+tui"))
                 .unwrap()
                 .general
-                .start_folded
+                .start_folded,
+            on
         );
     }
 

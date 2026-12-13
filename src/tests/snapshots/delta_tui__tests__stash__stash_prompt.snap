@@ -9,7 +9,7 @@ expression: ctx.redact_buffer()
  file-two                                                                       |
                                                                                 |
  Staged changes (1)                                                             |
- added: file-one…                                                               |
+  file-one | 1 +                                                                |
                                                                                 |
  Recent commits                                                                 |
  b66a0bf main origin/main add initial-file                       Author Name __ |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
                                                                                 |
 ────────────────────────────────────────────────────────────────────────────────|
 Stash message: █                                                                |
-styles_hash: 9f0df59b94853999
+styles_hash: 1bc875d763b950b8

@@ -12,7 +12,7 @@ use crate::style::{Modifier, Style};
 use crate::{
     Res,
     calling_process::{GitCommand, Stat},
-    config::{Config, FileHeader},
+    config::{Config, FileFoldedStyle, StartFolded},
     error::Error,
     git::diff::{Diff, DiffType, Display},
     gitu_diff,
@@ -145,7 +145,7 @@ fn of_source(
         screen.set_decorate(decorate);
     }
     screen.git_command = git_command;
-    let lazy_difftastic = config.general.start_folded
+    let lazy_difftastic = config.general.start_folded == StartFolded::On
         || screen
             .git_command
             .as_ref()
@@ -438,7 +438,7 @@ impl Source {
                 command.current_dir(workdir.join(git.prefix()));
                 let difftastic = if params.difftastic
                     && stat == Stat::No
-                    && (!config.general.start_folded || params.difftastic_all)
+                    && (config.general.start_folded != StartFolded::On || params.difftastic_all)
                 {
                     Some(crate::difftastic::Options {
                         repo_path: repo.path().to_owned(),
@@ -669,13 +669,16 @@ fn built(
         } => {
             let mut items = Vec::new();
             let headed_by_stat = !whole_file
-                && (stat.is_counted() || config.general.file_header == FileHeader::Stat);
+                && (stat.is_counted()
+                    || config.general.file_folded_style == FileFoldedStyle::Diffstat);
+            let start_folded = config.general.start_folded;
             // Files folded to stat rows are shown before the renderer reaches
             // them; other files are not, and only what the renderer has taken
-            // need be parsed.
+            // need be parsed. Whether `auto` folds depends on every file there
+            // is so far.
             let stat_folded =
-                *stat == Stat::Folded || (config.general.start_folded && headed_by_stat);
-            let input = if snapshot.done || stat_folded {
+                *stat == Stat::Folded || (start_folded == StartFolded::On && headed_by_stat);
+            let input = if snapshot.done || stat_folded || start_folded == StartFolded::Auto {
                 &snapshot.text
             } else {
                 snapshot.taken()
@@ -689,10 +692,23 @@ fn built(
             // What came back has no diff in it: a log, a blame, a grep, a man
             // page. gitu has no structure of its own to impose, so the renderer
             // draws it.
-            // `git diff --stat` is the patch with its files folded, as every
-            // patch is with `start_folded`.
-            let fold = *stat == Stat::Folded || (config.general.start_folded && !whole_file);
             let patches = items::patches_of(&text, &file_diffs);
+            // `git diff --stat` is the patch with its files folded, as a patch
+            // is with `start_folded`: always, or with `auto`, a log of patches,
+            // or a patch of more than one file that does not fit on the screen.
+            // One that has not all arrived is taken not to fit.
+            let fold = *stat == Stat::Folded
+                || (!whole_file
+                    && match start_folded {
+                        StartFolded::On => true,
+                        StartFolded::Off => false,
+                        StartFolded::Auto => {
+                            patches.len() > 1
+                                || (file_diffs.len() > 1
+                                    && (!snapshot.done
+                                        || drawn.lines().count() > params.size.1 as usize))
+                        }
+                    });
             if file_diffs.is_empty() {
                 items.extend(rows(repo, drawn));
             } else if patches.len() > 1 {

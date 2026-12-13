@@ -6,7 +6,7 @@ expression: ctx.redact_buffer()
 ▌Your branch is ahead of 'origin/main' by 1 commit(s).                          |
                                                                                 |
  Unstaged changes (1)                                                           |
- removed: new-file…                                                             |
+  new-file | 2 --                                                               |
                                                                                 |
  Recent commits                                                                 |
  b00a756 main add new-file                                       Author Name __ |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
                                                                                 |
                                                                                 |
                                                                                 |
-styles_hash: d691b7be8e370f74
+styles_hash: 500ddea778637a4d

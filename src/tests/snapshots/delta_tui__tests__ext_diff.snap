@@ -6,12 +6,12 @@ expression: ctx.redact_buffer()
 ▌Your branch is up to date with 'origin/main'.                                  |
                                                                                 |
  Unstaged changes (1)                                                           |
- added: unstaged.txt                                                            |
+  unstaged.txt | 1 +                                                            |
  @@ -0,0 +1 @@                                                                  |
  +unstaged                                                                      |
                                                                                 |
  Staged changes (1)                                                             |
- added: staged.txt                                                              |
+  staged.txt | 1 +                                                              |
  @@ -0,0 +1 @@                                                                  |
  +staged                                                                        |
                                                                                 |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
                                                                                 |
                                                                                 |
                                                                                 |
-styles_hash: 9a1311a44b8771fc
+styles_hash: 2bf9e0367629ae49

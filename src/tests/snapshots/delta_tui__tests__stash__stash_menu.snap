@@ -9,7 +9,7 @@ expression: ctx.redact_buffer()
  file-two                                                                       |
                                                                                 |
  Staged changes (1)                                                             |
- added: file-one…                                                               |
+  file-one | 1 +                                                                |
                                                                                 |
  Recent commits                                                                 |
 ────────────────────────────────────────────────────────────────────────────────|
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
  p          pop                                                                 |
  K          drop                                                                |
  q/esc/left Quit/Close                                                          |
-styles_hash: 8d5f89eb203e6c0d
+styles_hash: 293e1f327243cb25

@@ -1430,6 +1430,7 @@ fn the_renderers_file_header_folds_and_stages_its_file() {
     commit(&ctx.dir, "firstfile", "testing\ntesttest\n");
     fs::write(ctx.dir.join("firstfile"), "changed\ntesttest\n").unwrap();
     ctx.config().general.diff_renderer.command = file_header_renderer();
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::FileStyle;
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
     let buffer = ctx.redact_buffer();
@@ -1453,15 +1454,15 @@ fn the_renderers_file_header_folds_and_stages_its_file() {
 #[test]
 fn a_patch_asked_for_with_its_stat_has_one_stat_row_per_file() {
     for file_header in [
-        crate::config::FileHeader::Delta,
-        crate::config::FileHeader::Stat,
+        crate::config::FileFoldedStyle::FileStyle,
+        crate::config::FileFoldedStyle::Diffstat,
     ] {
         for argv in [
             ["git", "diff", "-p", "--stat"],
             ["git", "diff", "--patch-with-stat", "-U3"],
         ] {
             let mut ctx = setup_clone!();
-            ctx.config().general.file_header = file_header;
+            ctx.config().general.file_folded_style = file_header;
             commit(&ctx.dir, "firstfile", "testing\ntesttest\n");
             fs::write(ctx.dir.join("firstfile"), "changed\ntesttest\n").unwrap();
             ctx.config().general.diff_renderer.command = file_header_renderer();
@@ -1944,7 +1945,7 @@ fn a_replaced_line_and_three_added(ctx: &TestContext) {
 }
 
 fn folded_to_stat_rows(ctx: &mut TestContext) -> String {
-    ctx.config().general.file_header = crate::config::FileHeader::Stat;
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
     ctx.update(&mut app, keys("<backtab>"));
     ctx.redact_buffer()
@@ -2024,10 +2025,13 @@ fn a_deleted_files_stat_row_shows_its_path() {
     assert!(!buffer.contains("/dev/null"), "{buffer}");
 }
 
+/// With `file-folded-style = file-style`, a folded file shows the row of the
+/// renderer's header with its name.
 #[test]
-fn a_folded_file_shows_the_renderers_header_by_default() {
+fn a_folded_file_shows_the_renderers_header_with_file_style() {
     let mut ctx = setup_clone!();
     a_replaced_line_and_three_added(&ctx);
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::FileStyle;
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
 
     ctx.update(&mut app, keys("<backtab>"));
@@ -2043,7 +2047,7 @@ fn files_start_folded_when_asked() {
     let mut ctx = setup_clone!();
     two_changed_files(&ctx);
     taller_than_the_screen(&ctx);
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
 
     ctx.init_app_as_pager_of(&["git", "diff"]);
 
@@ -2067,7 +2071,7 @@ fn files_starting_folded_fill_the_first_screen() {
         commit(&ctx.dir, &format!("f{i:02}.rs"), &lines(""));
         fs::write(ctx.dir.join(format!("f{i:02}.rs")), lines(" changed")).unwrap();
     }
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
     // Draws two files, then all but the last, then the last.
     ctx.config().general.diff_renderer.command = annotating_renderer()
         .into_iter()
@@ -2132,7 +2136,7 @@ fn a_commit_opened_from_the_log_starts_folded_when_asked() {
     fs::write(ctx.dir.join("secondfile"), tall).unwrap();
     run(&ctx.dir, &["git", "add", "secondfile"]);
     commit(&ctx.dir, "firstfile", "This should be folded\n");
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
     let mut app = ctx.init_app();
 
     ctx.update(&mut app, keys("ll<enter>"));
@@ -2147,8 +2151,8 @@ fn files_start_folded_to_their_stat_rows() {
     let mut ctx = setup_clone!();
     a_replaced_line_and_three_added(&ctx);
     taller_than_the_screen(&ctx);
-    ctx.config().general.start_folded = true;
-    ctx.config().general.file_header = crate::config::FileHeader::Stat;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
 
     ctx.init_app_as_pager_of(&["git", "diff"]);
 
@@ -2165,7 +2169,7 @@ fn unfolding_everything_heads_the_files_with_the_renderers_headers() {
     commit(&ctx.dir, "firstfile", "testing\ntesttest\n");
     fs::write(ctx.dir.join("firstfile"), "changed\ntesttest\n").unwrap();
     ctx.config().general.diff_renderer.command = file_header_renderer();
-    ctx.config().general.file_header = crate::config::FileHeader::Stat;
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
 
     ctx.update(&mut app, keys("<backtab><backtab>"));
@@ -2188,7 +2192,7 @@ fn files_starting_unfolded_are_headed_by_the_renderers_headers() {
     commit(&ctx.dir, "firstfile", "testing\ntesttest\n");
     fs::write(ctx.dir.join("firstfile"), "changed\ntesttest\n").unwrap();
     ctx.config().general.diff_renderer.command = file_header_renderer();
-    ctx.config().general.file_header = crate::config::FileHeader::Stat;
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
 
     let buffer = ctx.redact_buffer();
@@ -2226,7 +2230,7 @@ fn an_unfolded_file_stays_unfolded_through_a_slow_rerender() {
     let mut ctx = setup_clone!();
     two_changed_files(&ctx);
     taller_than_the_screen(&ctx);
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
     let renderer = &mut ctx.config().general.diff_renderer;
     renderer.features = vec!["line-numbers".into()];
     renderer.command = annotating_renderer()
@@ -2255,7 +2259,7 @@ fn a_file_new_to_a_rebuild_starts_folded() {
     commit(&ctx.dir, "b.rs", "beta\n");
     fs::write(ctx.dir.join("a.rs"), "alpha changed\n").unwrap();
     taller_than_the_screen(&ctx);
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
 
     fs::write(ctx.dir.join("b.rs"), "beta changed\n").unwrap();
@@ -2278,8 +2282,8 @@ fn a_diffstat_is_the_diff_folded_to_stat_rows() {
         ctx.init_app_as_pager_of(&["git", "diff", "--stat"]);
         ctx.redact_buffer()
     };
-    ctx.config().general.start_folded = true;
-    ctx.config().general.file_header = crate::config::FileHeader::Stat;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
 
     ctx.init_app_as_pager_of(&["git", "diff"]);
 
@@ -2346,7 +2350,7 @@ fn a_patch_of_one_file_starts_folded_when_asked() {
     let mut ctx = setup_clone!();
     commit(&ctx.dir, "a.rs", "alpha\n");
     fs::write(ctx.dir.join("a.rs"), "alpha changed\n").unwrap();
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
 
     ctx.init_app_as_pager_of(&["git", "diff"]);
 
@@ -2360,7 +2364,7 @@ fn a_patch_of_one_file_starts_folded_when_asked() {
 fn a_patch_that_fits_on_one_screen_starts_folded_when_asked() {
     let mut ctx = setup_clone!();
     two_changed_files(&ctx);
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
 
     ctx.init_app_as_pager_of(&["git", "diff"]);
 
@@ -2379,7 +2383,7 @@ fn a_view_opening_folded_starts_on_its_first_file() {
     fs::write(ctx.dir.join("secondfile"), tall).unwrap();
     run(&ctx.dir, &["git", "add", "secondfile"]);
     commit(&ctx.dir, "firstfile", "first\n");
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
     let mut app = ctx.init_app();
 
     ctx.update(&mut app, keys("ll<enter>"));
@@ -2766,4 +2770,49 @@ fn piped_unstructured_text_works_without_a_git_repo() {
     // Pressing refresh or quitting shouldn't panic without a repo.
     ctx.update(&mut app, keys("q"));
     assert!(app.state.quit);
+}
+
+/// With `start-folded = auto`, a patch of more than one file that does not fit
+/// on the screen starts with its files folded to their stat rows.
+#[test]
+fn auto_folds_a_patch_of_several_files_that_does_not_fit() {
+    let mut ctx = setup_clone!();
+    two_changed_files(&ctx);
+    taller_than_the_screen(&ctx);
+    ctx.config().general.start_folded = crate::config::StartFolded::Auto;
+
+    ctx.init_app_as_pager_of(&["git", "diff"]);
+
+    let buffer = ctx.redact_buffer();
+    assert!(!buffer.contains("alpha changed"), "{buffer}");
+    assert!(buffer.contains("tall.rs   | 60"), "{buffer}");
+}
+
+/// With `start-folded = auto`, a patch of more than one file that fits on the
+/// screen starts unfolded.
+#[test]
+fn auto_leaves_a_patch_of_several_files_that_fits_unfolded() {
+    let mut ctx = setup_clone!();
+    two_changed_files(&ctx);
+    ctx.config().general.start_folded = crate::config::StartFolded::Auto;
+
+    ctx.init_app_as_pager_of(&["git", "diff"]);
+
+    let buffer = ctx.redact_buffer();
+    assert!(buffer.contains("alpha changed"), "{buffer}");
+    assert!(buffer.contains("beta changed"), "{buffer}");
+}
+
+/// With `start-folded = auto`, a patch of one file starts unfolded however
+/// tall it is: folded, it would be one row with nothing to choose between.
+#[test]
+fn auto_leaves_a_patch_of_one_file_unfolded() {
+    let mut ctx = setup_clone!();
+    taller_than_the_screen(&ctx);
+    ctx.config().general.start_folded = crate::config::StartFolded::Auto;
+
+    ctx.init_app_as_pager_of(&["git", "diff"]);
+
+    let buffer = ctx.redact_buffer();
+    assert!(buffer.contains("@@ -1,30 +1,30 @@"), "{buffer}");
 }

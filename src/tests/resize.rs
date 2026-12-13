@@ -54,6 +54,7 @@ fn a_resize_renders_the_pager_view_again_at_the_new_width() {
 #[test]
 fn a_resize_renders_the_status_view_again_at_the_new_width() {
     let mut ctx = with_a_change(setup_clone!(), None);
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::FileStyle;
     let mut app = ctx.init_app();
     let before = ctx.redact_buffer();
     assert!(before.contains("firstfile @78"), "{before}");

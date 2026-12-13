@@ -2,7 +2,7 @@ use super::{Screen, streamed_items};
 use crate::items::RenderParams;
 use crate::{
     Res,
-    config::{Config, FileHeader},
+    config::{Config, FileFoldedStyle},
     error::Error,
     git::{
         self,
@@ -485,7 +485,7 @@ fn create_status_section_items(
         SectionID::StagedChanges => ItemData::AllStaged(diff.file_diffs.len()),
         _ => unreachable!("no other status section should be created"),
     };
-    let folded_to_stat_rows = config.general.file_header == FileHeader::Stat;
+    let folded_to_stat_rows = config.general.file_folded_style == FileFoldedStyle::Diffstat;
     let diff = if snapshot.stands_for.is_empty() {
         Rc::clone(diff)
     } else {

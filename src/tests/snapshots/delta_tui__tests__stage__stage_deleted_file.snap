@@ -6,7 +6,7 @@ expression: ctx.redact_buffer()
  Your branch is ahead of 'origin/main' by 1 commit(s).                          |
                                                                                 |
  Staged changes (1)                                                             |
-▌removed: to-delete…                                                            |
+▌ to-delete | 2 --                                                              |
                                                                                 |
  Recent commits                                                                 |
  0341425 main add to-delete                                      Author Name __ |
@@ -22,4 +22,4 @@ expression: ctx.redact_buffer()
                                                                                 |
 ────────────────────────────────────────────────────────────────────────────────|
 $ git add -- to-delete                                                          |
-styles_hash: ccaba7a4912422b0
+styles_hash: d66d694f6d0dcd08

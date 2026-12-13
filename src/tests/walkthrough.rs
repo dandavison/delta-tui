@@ -695,7 +695,7 @@ fn walkthrough_does_not_duplicate_summary_and_wraps_prose_to_readable_width() {
 fn walkthrough_respects_start_folded_and_shift_tab_toggles_step_outline() {
     let mut ctx = setup_clone!();
     local_pr::setup(&mut ctx);
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
 
     let manifest = r#"{
         "summary": "Two-step overview.",
@@ -763,8 +763,8 @@ fn walkthrough_respects_start_folded_and_shift_tab_toggles_step_outline() {
 fn files_inside_walkthrough_steps_honor_start_folded_diffstat_and_left_right() {
     let mut ctx = setup_clone!();
     local_pr::setup(&mut ctx);
-    ctx.config().general.start_folded = true;
-    ctx.config().general.file_header = crate::config::FileHeader::Stat;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
+    ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
 
     let manifest = r#"{
         "summary": "Overview.",
@@ -1110,7 +1110,7 @@ fn commenting_on_walkthrough_chapter_and_step_interacts_with_agent() {
 fn split_file_in_walkthrough_shows_comment_count_only_on_span_holding_the_comment() {
     let mut ctx = setup_clone!();
     local_pr::setup(&mut ctx);
-    ctx.config().general.start_folded = true;
+    ctx.config().general.start_folded = crate::config::StartFolded::On;
     run(&ctx.dir, &["git", "checkout", "main"]);
     commit(
         &ctx.dir,

@@ -6,10 +6,10 @@ expression: out
  Your branch is ahead of 'origin/main' by 1 commit(s).                          |
                                                                                 |
  Unstaged changes (1)                                                           |
- file-one…                                                                      |
+  file-one | 2 +-                                                               |
                                                                                 |
  Staged changes (1)                                                             |
-▌file-one…                                                                      |
+▌ file-one | 2 +-                                                               |
                                                                                 |
  Recent commits                                                                 |
  9f4a45e main add file-one                                       Author Name __ |
@@ -22,7 +22,7 @@ expression: out
                                                                                 |
 ────────────────────────────────────────────────────────────────────────────────|
 $ git apply --reverse                                                           |
-styles_hash: a221d25137b674f7
+styles_hash: c265f5e69a4caa08
 
 [file before]
 blahonga
