@@ -2198,6 +2198,28 @@ fn unfolding_everything_heads_the_files_with_the_renderers_headers() {
     assert!(!buffer.contains("~ firstfile ~"), "{buffer}");
 }
 
+/// Files that start unfolded are headed by the renderer's headers, as after
+/// unfolding everything, until everything is folded.
+#[test]
+fn files_starting_unfolded_are_headed_by_the_renderers_headers() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", "testing\ntesttest\n");
+    fs::write(ctx.dir.join("firstfile"), "changed\ntesttest\n").unwrap();
+    ctx.config().general.diff_renderer.command = file_header_renderer();
+    ctx.config().general.file_header = crate::config::FileHeader::Stat;
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
+
+    let buffer = ctx.redact_buffer();
+    assert!(buffer.contains("~ firstfile ~"), "{buffer}");
+    assert!(buffer.contains("changed"), "{buffer}");
+    assert!(!buffer.contains("firstfile | 2 +-"), "{buffer}");
+
+    ctx.update(&mut app, keys("<backtab>"));
+    let buffer = ctx.redact_buffer();
+    assert!(buffer.contains("firstfile | 2 +-"), "{buffer}");
+    assert!(!buffer.contains("~ firstfile ~"), "{buffer}");
+}
+
 #[test]
 fn unfolding_everything_from_a_diffstat_heads_the_files_with_the_renderers_headers() {
     let mut ctx = setup_clone!();
