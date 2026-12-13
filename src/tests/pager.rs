@@ -2013,6 +2013,26 @@ fn stat_rows_are_laid_out_as_git_lays_them_out() {
     }
 }
 
+/// A stat row writes a path as git's `--stat` does: quoted, with escapes, where
+/// git quotes it.
+#[test]
+fn stat_rows_write_paths_as_git_writes_them() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "back\\slash", "a\n");
+    commit(&ctx.dir, "\"quoted\"", "a\n");
+    commit(&ctx.dir, "ünïcödé", "a\n");
+    for name in ["back\\slash", "\"quoted\"", "ünïcödé"] {
+        fs::write(ctx.dir.join(name), "b\n").unwrap();
+    }
+
+    let buffer = folded_to_stat_rows(&mut ctx);
+
+    let git = run(&ctx.dir, &["sh", "-c", "COLUMNS=78 git diff --stat"]);
+    for line in git.lines() {
+        assert!(buffer.contains(line), "{line:?} not in\n{buffer}");
+    }
+}
+
 #[test]
 fn a_deleted_files_stat_row_shows_its_path() {
     let mut ctx = setup_clone!();
