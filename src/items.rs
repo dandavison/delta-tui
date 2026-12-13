@@ -16,7 +16,6 @@ use std::collections::{HashMap, HashSet};
 use std::hash::DefaultHasher;
 use std::hash::Hash;
 use std::hash::Hasher;
-use std::iter;
 use std::ops::Range;
 use std::process::Command;
 use std::rc::Rc;
@@ -1824,9 +1823,9 @@ fn row_item(id: ItemId, depth: usize, row: &Rc<RenderedRow>) -> Item {
 }
 
 /// Build the interactive rebase todo view: each entry's commit is drawn with the
-/// rows the log command gave it (so it looks like the log view), prefixed with
-/// the action git will take. Entries that aren't commits (`exec`, `break`, …)
-/// show their instruction verbatim.
+/// rows the log command gave it, as in the log view, with the action git will
+/// take in front of its first row unless it is `pick`. Entries that
+/// aren't commits (`exec`, `break`, …) show their instruction verbatim.
 pub(crate) fn rebase_todo_items(
     config: &Config,
     repo: &Repository,
@@ -1866,38 +1865,32 @@ pub(crate) fn rebase_todo_items(
     items
 }
 
-/// The anchor row with the entry's action in front of it, so the instruction
-/// reads as part of the commit's own line.
+/// The anchor row with the entry's action in front of it, pushing the row to
+/// the right, so that a commit to be picked is drawn as in the log view, and
+/// an instruction reads as part of its commit's row.
 fn action_prefixed(
     config: &Config,
     action: Option<TodoAction>,
     row: &Rc<RenderedRow>,
 ) -> RenderedRow {
-    let Some(action) = action else {
-        return row.as_ref().clone();
-    };
-
     // `pick` is what a rebase does with a commit anyway, so only the departures
-    // from that are named — in a column, so the commits still line up.
+    // from that are shown.
     let styles = &config.style.rebase_todo;
-    let style = Style::from(match action {
-        TodoAction::Pick => return blank_prefixed(row),
-        TodoAction::Reword => &styles.reword,
-        TodoAction::Edit => &styles.edit,
-        TodoAction::Squash => &styles.squash,
-        TodoAction::Fixup => &styles.fixup,
-        TodoAction::Drop => &styles.drop,
-    });
-
-    iter::once((format!("{:<7}", action.keyword()), style))
-        .chain(row.iter().cloned())
-        .collect()
-}
-
-fn blank_prefixed(row: &Rc<RenderedRow>) -> RenderedRow {
-    iter::once((" ".repeat(7), Style::new()))
-        .chain(row.iter().cloned())
-        .collect()
+    let (action, style) = match action {
+        None | Some(TodoAction::Pick) => return row.as_ref().clone(),
+        Some(action @ TodoAction::Reword) => (action, &styles.reword),
+        Some(action @ TodoAction::Edit) => (action, &styles.edit),
+        Some(action @ TodoAction::Squash) => (action, &styles.squash),
+        Some(action @ TodoAction::Fixup) => (action, &styles.fixup),
+        Some(action @ TodoAction::Drop) => (action, &styles.drop),
+    };
+    [
+        (action.keyword().to_owned(), Style::from(style)),
+        (" ".to_owned(), Style::new()),
+    ]
+    .into_iter()
+    .chain(row.iter().cloned())
+    .collect()
 }
 
 /// A commit as gitu would show it in the built-in log, for when no log command

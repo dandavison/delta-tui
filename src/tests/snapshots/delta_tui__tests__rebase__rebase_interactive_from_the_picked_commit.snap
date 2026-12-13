@@ -2,8 +2,8 @@
 source: src/tests/rebase.rs
 expression: ctx.redact_buffer()
 ---
-▌       ▸ 132f122 add third-file                                                |
-        ▸ bc73029 add second-file                                               |
+▌▸ 132f122 add third-file                                                       |
+ ▸ bc73029 add second-file                                                      |
                                                                                 |
                                                                                 |
                                                                                 |
