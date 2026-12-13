@@ -310,11 +310,11 @@ selection_area = {}
 hash = { fg = "yellow" }
 
 # What the interactive rebase will do with each commit, where that isn't just
-# picking it.
-rebase_todo.reword = { fg = "blue", mods = "BOLD" }
-rebase_todo.edit = { fg = "magenta", mods = "BOLD" }
-rebase_todo.squash = { fg = "cyan", mods = "BOLD" }
-rebase_todo.fixup = { fg = "yellow", mods = "BOLD" }
+# picking it. All in red, as each rewrites history.
+rebase_todo.reword = { fg = "red", mods = "BOLD" }
+rebase_todo.edit = { fg = "red", mods = "BOLD" }
+rebase_todo.squash = { fg = "red", mods = "BOLD" }
+rebase_todo.fixup = { fg = "red", mods = "BOLD" }
 rebase_todo.drop = { fg = "red", mods = "BOLD" }
 
 # A branch's name.
