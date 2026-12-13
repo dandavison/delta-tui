@@ -1777,7 +1777,7 @@ fn a_comments_author_and_time_head_its_text() {
 }
 
 /// The cell at `column` of the screen's row that shows `text`.
-fn cell_at(ctx: &TestContext, text: &str, column: usize) -> crate::term::TestCell {
+pub(super) fn cell_at(ctx: &TestContext, text: &str, column: usize) -> crate::term::TestCell {
     let crate::term::TermBackend::Test { buffer, .. } = &ctx.term else {
         unreachable!();
     };
@@ -1833,6 +1833,30 @@ fn comments_have_a_background_by_default() {
         cell(&ctx, "Why new?", 'W').bg,
         crate::style::Color::Rgb(0xf6, 0xf8, 0xfa)
     );
+}
+
+/// Without a comment-decoration-style of the user's, a thread is drawn in a box, whatever
+/// background delta renders for.
+#[test]
+fn threads_are_boxed_by_default() {
+    use crate::config::ColorMode;
+    for mode in [None, Some(ColorMode::Light), Some(ColorMode::Dark)] {
+        let mut ctx = setup_clone!();
+        ctx.config().general.diff_renderer.color_mode = mode;
+        let github = setup(&ctx);
+        *github.threads.borrow_mut() = vec![thread(
+            "t1",
+            Some((Side::New, 2)),
+            false,
+            &[("alice", "Why new?")],
+        )];
+        let mut app = init_app(&mut ctx, &github);
+        ctx.update(&mut app, keys("RR"));
+
+        let screen = ctx.redact_buffer();
+        let top = line_before(&ctx, ALICE);
+        assert!(top.contains('┌') && top.contains('┐'), "{mode:?}\n{screen}");
+    }
 }
 
 /// Each comment's time links to the comment on GitHub.

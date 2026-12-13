@@ -4087,6 +4087,32 @@ fn a_thread_pulses_while_an_agent_works_on_a_message_about_it() {
     assert_eq!(bar_color(&ctx, "hello"), Color::Blue);
 }
 
+/// Without comment options of the user's, a thread's decoration pulses to another color, whatever
+/// background delta renders for.
+#[test]
+fn a_thread_pulses_to_another_color_by_default() {
+    use crate::config::ColorMode;
+    for mode in [None, Some(ColorMode::Light), Some(ColorMode::Dark)] {
+        let mut ctx = setup_clone!();
+        setup(&mut ctx);
+        ctx.config().general.diff_renderer.color_mode = mode;
+        let mut app = init_app(&mut ctx);
+        ctx.update(
+            &mut app,
+            keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+        );
+        review_cli(&ctx.dir, &["listen"]);
+        ctx.update(&mut app, keys("gr"));
+        let since = delivered_at(&ctx, 0);
+
+        draw_at(&mut ctx, &mut app, since);
+        let pulsed = super::pr::cell_at(&ctx, "hello", 3).fg;
+        draw_at(&mut ctx, &mut app, since + chrono::Duration::seconds(1));
+        let unpulsed = super::pr::cell_at(&ctx, "hello", 3).fg;
+        assert_ne!(pulsed, unpulsed, "{mode:?}");
+    }
+}
+
 /// Scrolling through a PR while a thread is pulsing does not redecorate the whole PR on each
 /// keypress; the pulse advances on idle ticks instead.
 #[test]
