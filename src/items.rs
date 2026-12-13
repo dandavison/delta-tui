@@ -764,8 +764,8 @@ fn rendered_diff_items_with_markdown(
     // Per file and per hunk: the renderer's own header rows (`f`, `h`) to display
     // in place of gitu's, and per hunk the content-line items. The blank row with
     // no record just above a hunk's header (delta's spacing) is kept above that
-    // header; other blank rows, including those above a file's header, are
-    // dropped.
+    // header, and the one above a file's header ends the file before it, so it
+    // shows only while that file is unfolded. Other blank rows are dropped.
     //
     // Rows with no record between two rows of a hunk are the renderer's
     // decoration of the hunk's lines, such as delta's naming each side of a merge
@@ -789,9 +789,10 @@ fn rendered_diff_items_with_markdown(
     let mut last_hunk: Option<(usize, usize)> = None;
     let mut decoration: Vec<RenderedRow> = Vec::new();
     // The previous row, if it was blank with no record, and the one kept above
-    // each hunk's header.
+    // each hunk's and each file's header.
     let mut blank: Option<RenderedRow> = None;
     let mut blank_by_hunk: HashMap<(usize, usize), RenderedRow> = HashMap::new();
+    let mut blank_by_file: HashMap<usize, RenderedRow> = HashMap::new();
 
     for line in lines {
         let previous_file_header = file_header.take();
@@ -824,6 +825,9 @@ fn rendered_diff_items_with_markdown(
                     continue;
                 };
                 next_file = file_i + 1;
+                if let Some(row) = blank_above {
+                    blank_by_file.entry(file_i).or_insert(row);
+                }
                 file_header = Some((file_i, &first.file));
                 if !line.text.trim().is_empty() {
                     headers_by_file
@@ -1032,6 +1036,21 @@ fn rendered_diff_items_with_markdown(
     let mut items = Vec::new();
     for (file_i, file_diff) in diff.file_diffs.iter().enumerate() {
         let file_hash = file_id(diff, file_i);
+        if let Some(previous) = file_i.checked_sub(1)
+            && let Some(row) = blank_by_file.remove(&file_i)
+            && items.last().is_some_and(|item: &Item| item.depth > depth)
+        {
+            // Under the file before, if it has rows under it, with its id
+            // rather than a hunk's, so that replacing that file's hunks keeps
+            // it.
+            items.push(Item {
+                id: file_id(diff, previous),
+                depth: depth + 1,
+                unselectable: true,
+                rendered: Some(Rc::new(row)),
+                ..Default::default()
+            });
+        }
         // The renderer's file header, if it drew one: the row naming the file
         // is the selectable, collapsible File anchor. Decoration above it (a
         // box's top, an overline) stays above it, and the rest nests under it,

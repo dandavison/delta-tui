@@ -2149,6 +2149,7 @@ fn e_on_my_comment_edits_it_in_its_place_in_the_threads_box() {
     mine.comments[1].editable = true;
     *github.threads.borrow_mut() = vec![mine];
     let mut app = init_app(&mut ctx, &github);
+    ctx.resize(&mut app, &[(80, 40)]);
     ctx.update(&mut app, keys("RR/Because<enter>"));
 
     ctx.update(&mut app, keys("e"));
@@ -3885,6 +3886,7 @@ fn pr_body_and_comments_render_through_markdown_renderer_when_configured() {
     )];
     ctx.config().general.markdown_renderer = super::markdown::fake_markdown_renderer();
     let mut app = init_app(&mut ctx, &github);
+    ctx.resize(&mut app, &[(80, 40)]);
 
     ctx.update(&mut app, keys("RR"));
     let screen = screen_text(&ctx);
@@ -4012,6 +4014,7 @@ fn pr_body_and_comment_markdown_render_whether_or_not_render_markdown_is_enabled
     )];
     ctx.config().general.markdown_renderer = super::markdown::fake_markdown_renderer();
     let mut app = init_app(&mut ctx, &github);
+    ctx.resize(&mut app, &[(80, 40)]);
 
     ctx.update(&mut app, keys("RR"));
     let off = screen_text(&ctx);

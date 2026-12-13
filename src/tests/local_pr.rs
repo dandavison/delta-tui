@@ -1869,6 +1869,7 @@ fn each_comment_is_drawn_in_the_style_of_where_it_is() {
     ];
     let mut app = init_app(&mut ctx);
     app.state.github = Arc::clone(&github) as Arc<dyn GitHub>;
+    ctx.resize(&mut app, &[(80, 40)]);
 
     ctx.update(&mut app, keys("RRgr"));
 

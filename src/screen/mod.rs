@@ -2695,8 +2695,10 @@ fn splice_difftastic_files(items: &mut Vec<Item>, files: &HashMap<ItemId, Option
         {
             hunks_start += 1;
         }
+        // The file's hunks end at a row that isn't nested under it, or that is
+        // the file's own, as the blank row ending it is.
         let mut end = hunks_start;
-        while end < items.len() && items[end].depth > delta_depth {
+        while end < items.len() && items[end].depth > delta_depth && items[end].id != items[i].id {
             end += 1;
         }
         items.splice(hunks_start..end, hunk_items.iter().cloned());
