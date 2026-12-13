@@ -1423,6 +1423,23 @@ mod tests {
         assert_eq!(config.style.cursor.fg, Some(Color::Red));
     }
 
+    /// Every action that rewrites a commit is drawn in the rebase todo in the same
+    /// red, to warn that it changes history.
+    #[test]
+    fn rebase_todo_actions_are_bold_red_by_default() {
+        let styles = configured("", "").style.rebase_todo;
+        for style in [
+            &styles.reword,
+            &styles.edit,
+            &styles.squash,
+            &styles.fixup,
+            &styles.drop,
+        ] {
+            assert_eq!(style.fg, Some(Color::Red));
+            assert_eq!(style.mods, Some(Modifier::BOLD));
+        }
+    }
+
     #[test]
     fn a_git_config_style_inside_a_group_of_styles() {
         let config = configured("", "[delta]\n\tmenu-key-style = green\n");
