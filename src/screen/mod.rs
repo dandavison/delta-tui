@@ -3324,4 +3324,48 @@ mod tests {
 
         assert_eq!(screen.shown_row_texts(), ["a | 1 +", "───", "b", "+line"]);
     }
+
+    /// Splicing in a file's difftastic hunks keeps the blank row that ends
+    /// the file, which is the file's and not its hunks'.
+    #[test]
+    fn splicing_difftastic_hunks_keeps_the_row_ending_the_file() {
+        let diff = Rc::new(Diff {
+            text: DIFF.to_string(),
+            diff_type: DiffType::WorkdirToIndex,
+            file_diffs: crate::gitu_diff::Parser::new(DIFF).parse_diff().unwrap(),
+            commit: None,
+            display: None,
+        });
+        let row = |depth, text: &str| Item {
+            id: if text.is_empty() { 1 } else { 2 },
+            depth,
+            unselectable: true,
+            rendered: Some(Rc::new(vec![(text.to_string(), Style::new())])),
+            ..Default::default()
+        };
+        let mut items = vec![
+            Item {
+                id: 1,
+                depth: 0,
+                data: ItemData::Delta {
+                    diff: Rc::clone(&diff),
+                    file_i: 0,
+                    commit: None,
+                },
+                ..Default::default()
+            },
+            row(1, "delta"),
+            row(1, ""),
+        ];
+        let files = HashMap::from([(1, Some(vec![row(1, "difftastic")]))]);
+
+        splice_difftastic_files(&mut items, &files);
+
+        let texts: Vec<String> = items
+            .iter()
+            .skip(1)
+            .flat_map(|item| item.rendered.iter().map(|row| row[0].0.clone()))
+            .collect();
+        assert_eq!(texts, ["difftastic", ""]);
+    }
 }

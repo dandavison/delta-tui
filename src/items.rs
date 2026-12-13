@@ -2091,7 +2091,8 @@ mod tests {
 
     /// The blank row delta draws above each hunk header is kept above it, as in
     /// delta's own output, and folds with the file. The one above each file
-    /// header is dropped, so that file headers are not spaced apart.
+    /// header but the first ends the file before it, so it shows while that
+    /// file is unfolded, and folded files are not spaced apart.
     #[test]
     fn blank_rows_above_headers_stay_above_them() {
         let diff = diff_from(
@@ -2160,6 +2161,7 @@ mod tests {
                 row(1, true, "@@ 11"),
                 row(2, false, " keep"),
                 row(2, true, "+again"),
+                row(1, false, ""),
                 row(0, true, "g.rs"),
                 row(1, false, ""),
                 row(1, true, "@@ 1"),
