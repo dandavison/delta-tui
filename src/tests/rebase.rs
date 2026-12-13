@@ -248,6 +248,49 @@ fn rebase_todo_shows_the_rendered_log_rows() {
     );
 }
 
+/// A commit is drawn in the todo as in the log view, so that the todo reads as
+/// the log being edited.
+#[test]
+fn rebase_todo_draws_a_commit_as_the_log_view_does() {
+    let mut ctx = with_log_args(setup_todo(setup_clone!()), MULTI_ROW_LOG_ARGS);
+    let mut app = ctx.init_app();
+    // Each row without the column the cursor is marked in.
+    let rows = |ctx: &TestContext, text: &str| -> Vec<String> {
+        let buffer = ctx.redact_buffer();
+        let lines: Vec<&str> = buffer.lines().collect();
+        let at = lines.iter().position(|line| line.contains(text)).unwrap();
+        lines[at..=at + 1]
+            .iter()
+            .map(|line| line.chars().skip(1).collect())
+            .collect()
+    };
+
+    ctx.update(&mut app, keys("ll"));
+    let in_log = rows(&ctx, "f5149db");
+    ctx.update(&mut app, keys("jjri"));
+
+    assert_eq!(rows(&ctx, "f5149db"), in_log, "{}", ctx.redact_buffer());
+}
+
+/// An action other than `pick` is shown in front of its commit's row, pushing
+/// the row to the right.
+#[test]
+fn rebase_todo_shows_an_action_in_front_of_its_commits_row() {
+    let mut ctx = with_log_args(setup_todo(setup_clone!()), MULTI_ROW_LOG_ARGS);
+    let mut app = ctx.init_app();
+
+    ctx.update(&mut app, keys(&format!("{OPEN_TODO}js")));
+
+    let buffer = ctx.redact_buffer();
+    let row = buffer
+        .lines()
+        .find(|line| line.contains("bc73029"))
+        .unwrap();
+    // Without the column the cursor is marked in.
+    let row: String = row.chars().skip(1).collect();
+    assert!(row.starts_with("squash ▸ bc73029"), "{buffer}");
+}
+
 /// A renderer names a commit as the format printed it, usually abbreviated; the
 /// todo's commits are still drawn with their rows.
 #[test]
