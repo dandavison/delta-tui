@@ -198,7 +198,7 @@ fn describe_key_says_what_a_key_does_here() {
     ctx.update(&mut app, keys("?k-"));
     let screen = ctx.redact_buffer();
     assert!(
-        screen.contains("-: image-smaller, narrower-diff-context (runs here)"),
+        screen.contains("-: image-smaller, narrower-diff-context*"),
         "{screen}"
     );
     // The key described is not run.

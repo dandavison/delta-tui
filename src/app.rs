@@ -1809,7 +1809,8 @@ impl App {
     /// The feature that `key` toggles, the command that it runs or the view
     /// that it opens, by name, if any.
     /// Say what the keys typed since `describe-key` do in `menu`, once they are a whole binding:
-    /// the actions bound to them, in the order they are tried, and which of them would run here.
+    /// the actions bound to them, in the order they are tried, with `*` on the one that would run
+    /// here.
     fn describe_key(&mut self, menu: Menu) -> Res<()> {
         let pending = self.state.pending_keys.clone();
         let bindings: Vec<&crate::bindings::Binding> = self
@@ -1839,7 +1840,7 @@ impl App {
                     .is_some();
                 if applies && !runs {
                     runs = true;
-                    format!("{name} (runs here)")
+                    format!("{name}*")
                 } else {
                     name.to_string()
                 }
