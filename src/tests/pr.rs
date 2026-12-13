@@ -944,9 +944,10 @@ fn a_thread_is_shown_under_its_added_line() {
 
     ctx.update(&mut app, keys("RR"));
 
-    let after = lines_after(&ctx, "+new", 2);
-    assert!(after[1].contains("Why new?"), "{}", ctx.redact_buffer());
-    assert!(after[0].contains(ALICE), "{}", ctx.redact_buffer());
+    // The thread's box, then the comment.
+    let after = lines_after(&ctx, "+new", 3);
+    assert!(after[2].contains("Why new?"), "{}", ctx.redact_buffer());
+    assert!(after[1].contains(ALICE), "{}", ctx.redact_buffer());
     assert!(
         !ctx.redact_buffer().contains("not the PR's head"),
         "{}",
@@ -968,9 +969,10 @@ fn a_thread_on_the_old_side_is_shown_under_its_removed_line() {
 
     ctx.update(&mut app, keys("RR"));
 
-    let after = lines_after(&ctx, "-old", 2);
-    assert!(after[1].contains("Why not old?"), "{}", ctx.redact_buffer());
-    assert!(after[0].contains(ALICE), "{}", ctx.redact_buffer());
+    // The thread's box, then the comment.
+    let after = lines_after(&ctx, "-old", 3);
+    assert!(after[2].contains("Why not old?"), "{}", ctx.redact_buffer());
+    assert!(after[1].contains(ALICE), "{}", ctx.redact_buffer());
 }
 
 #[test]
@@ -987,16 +989,17 @@ fn replies_are_shown_under_the_first_comment_after_a_blank_row() {
 
     ctx.update(&mut app, keys("RR"));
 
-    let after = lines_after(&ctx, "+new", 6);
+    // The thread's box, then the comments.
+    let after = lines_after(&ctx, "+new", 7);
     let screen = ctx.redact_buffer();
-    assert!(after[0].contains(ALICE), "{screen}");
-    assert!(after[1].contains("Why new?"), "{screen}");
-    // A blank row in the thread's box or bar, between one comment and the next.
-    let blank = after[2].trim_end_matches('|').trim_end();
+    assert!(after[1].contains(ALICE), "{screen}");
+    assert!(after[2].contains("Why new?"), "{screen}");
+    // A blank row in the thread's box, between one comment and the next.
+    let blank = after[3].trim_end_matches('|').trim_end();
     assert!(blank.chars().all(|c| c == ' ' || c == '│'), "{screen}");
-    assert!(after[3].contains(BOB), "{screen}");
-    assert!(after[4].contains("Because"), "{screen}");
-    assert!(after[5].contains("reasons"), "{screen}");
+    assert!(after[4].contains(BOB), "{screen}");
+    assert!(after[5].contains("Because"), "{screen}");
+    assert!(after[6].contains("reasons"), "{screen}");
 }
 
 #[test]
@@ -1038,9 +1041,10 @@ fn an_outdated_thread_is_shown_under_its_file() {
 
     ctx.update(&mut app, keys("RR"));
 
-    let after = lines_after(&ctx, "lines.txt", 1);
-    assert!(after[0].contains(ALICE), "{}", ctx.redact_buffer());
-    assert!(after[0].contains("outdated"), "{}", ctx.redact_buffer());
+    // The thread's box, then the comment.
+    let after = lines_after(&ctx, "lines.txt", 2);
+    assert!(after[1].contains(ALICE), "{}", ctx.redact_buffer());
+    assert!(after[1].contains("outdated"), "{}", ctx.redact_buffer());
 }
 
 #[test]
@@ -1224,7 +1228,7 @@ fn a_thread_goes_after_every_row_of_a_wrapped_line() {
     let row = |text: &str| {
         screen
             .lines()
-            .position(|line| line.trim_end_matches([' ', '|']).ends_with(text))
+            .position(|line| line.trim_end_matches([' ', '|', '│']).ends_with(text))
             .unwrap_or_else(|| panic!("no row ending {text}:\n{screen}"))
     };
     assert_eq!(row("+n") + 1, row("ew"), "{screen}");
@@ -1817,8 +1821,7 @@ fn a_comments_background_fills_its_rows() {
     assert_eq!(cell(&ctx, ALICE, 'a').bg, Color::Blue, "the author");
 }
 
-/// Without a comment-style of the user's, comments have GitHub's background
-/// for them, for the light or dark background delta renders for.
+/// Without comment options of the user's, comments have a background in delta's light mode.
 #[test]
 fn comments_have_a_background_by_default() {
     let mut ctx = setup_clone!();
@@ -1829,10 +1832,7 @@ fn comments_have_a_background_by_default() {
 
     ctx.update(&mut app, keys("RR"));
 
-    assert_eq!(
-        cell(&ctx, "Why new?", 'W').bg,
-        crate::style::Color::Rgb(0xf6, 0xf8, 0xfa)
-    );
+    assert_ne!(cell(&ctx, "Why new?", 'W').bg, crate::style::Color::Reset);
 }
 
 /// Without a comment-decoration-style of the user's, a thread is drawn in a box, whatever
@@ -2087,10 +2087,11 @@ fn i_on_a_diff_line_opens_a_comment_box_under_it() {
 
     ctx.update(&mut app, keys("ihello"));
 
-    let after = lines_after(&ctx, "+new", 2);
+    // The comment box, then what is written in it.
+    let after = lines_after(&ctx, "+new", 3);
     let screen = ctx.redact_buffer();
-    assert!(after[0].contains("New comment"), "{screen}");
-    assert!(after[1].contains("hello"), "{screen}");
+    assert!(after[1].contains("New comment"), "{screen}");
+    assert!(after[2].contains("hello"), "{screen}");
 }
 
 #[test]
@@ -2909,6 +2910,7 @@ fn cursor_rows(ctx: &TestContext) -> String {
 fn with_two_threads(ctx: &mut TestContext) -> App {
     let github = setup(ctx);
     let mut app = init_app(ctx, &github);
+    ctx.resize(&mut app, &[(80, 30)]);
     ctx.update(
         &mut app,
         keys("RR/new<enter>ion new<ctrl+s>/old<enter>ion old<ctrl+s>"),

@@ -643,7 +643,6 @@ fn missing_agent_prompt_file_reports_error_and_sends_nothing() {
 fn walkthrough_does_not_duplicate_summary_and_wraps_prose_to_readable_width() {
     let mut ctx = setup_clone!();
     local_pr::setup(&mut ctx);
-    ctx.size = (160, 30);
 
     let long_summary = "Adds async handoff for Standalone Activities so a worker can durably hand off a task to an external system while preserving timeouts and retry budgets across attempts.";
     let manifest = format!(
@@ -661,6 +660,7 @@ fn walkthrough_does_not_duplicate_summary_and_wraps_prose_to_readable_width() {
     review_cli(&ctx.dir, &["walkthrough", "set"], &manifest).unwrap();
 
     let mut app = local_pr::init_app(&mut ctx);
+    ctx.resize(&mut app, &[(160, 30)]);
     ctx.update(&mut app, keys("RR"));
     let screen = ctx.redact_buffer();
 

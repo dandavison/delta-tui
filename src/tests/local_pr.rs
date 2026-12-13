@@ -182,8 +182,9 @@ fn ctrl_z_in_the_comment_box_undoes_typing() {
     let screen = ctx.redact_buffer();
     let lines: Vec<&str> = screen.lines().collect();
     let new = lines.iter().position(|line| line.contains("+new")).unwrap();
-    assert!(lines[new + 1].contains("CI ["), "{screen}");
-    assert!(lines[new + 2].contains("hello"), "{screen}");
+    // The thread's box, then the comment.
+    assert!(lines[new + 2].contains("CI ["), "{screen}");
+    assert!(lines[new + 3].contains("hello"), "{screen}");
     assert!(!screen.contains("world"), "{screen}");
 }
 
@@ -200,8 +201,9 @@ fn a_comment_is_there_when_the_pr_is_opened_again() {
     let screen = ctx.redact_buffer();
     let lines: Vec<&str> = screen.lines().collect();
     let new = lines.iter().position(|line| line.contains("+new")).unwrap();
-    assert!(lines[new + 1].contains("CI ["), "{screen}");
-    assert!(lines[new + 2].contains("hello"), "{screen}");
+    // The thread's box, then the comment.
+    assert!(lines[new + 2].contains("CI ["), "{screen}");
+    assert!(lines[new + 3].contains("hello"), "{screen}");
 }
 
 #[test]
@@ -283,8 +285,9 @@ fn a_comment_on_a_removed_line_is_shown_under_it() {
     let screen = ctx.redact_buffer();
     let lines: Vec<&str> = screen.lines().collect();
     let old = lines.iter().position(|line| line.contains("-old")).unwrap();
-    assert!(lines[old + 1].contains("CI ["), "{screen}");
-    assert!(lines[old + 2].contains("gone"), "{screen}");
+    // The thread's box, then the comment.
+    assert!(lines[old + 2].contains("CI ["), "{screen}");
+    assert!(lines[old + 3].contains("gone"), "{screen}");
     assert_eq!(review_file(&ctx)["threads"][0]["anchor"]["side"], "old");
 }
 
@@ -394,8 +397,9 @@ fn deleting_a_reply_keeps_the_rest_of_the_thread() {
     assert_eq!(comments[0]["body"], "hello", "{file}");
 }
 
-/// The line of the screen after the `n`th, counting from 0, that shows `text`.
-fn line_after(ctx: &TestContext, text: &str, n: usize) -> String {
+/// The header row of a thread under the `n`th line of the screen, counting from 0, that shows
+/// `text`: the row under the top of the thread's box.
+fn header_after(ctx: &TestContext, text: &str, n: usize) -> String {
     let screen = ctx.redact_buffer();
     let lines: Vec<&str> = screen.lines().collect();
     let i = lines
@@ -405,7 +409,7 @@ fn line_after(ctx: &TestContext, text: &str, n: usize) -> String {
         .nth(n)
         .unwrap_or_else(|| panic!("no line {n} with {text}:\n{screen}"))
         .0;
-    lines[i + 1].to_owned()
+    lines[i + 2].to_owned()
 }
 
 #[test]
@@ -419,7 +423,7 @@ fn a_thread_follows_its_line_when_lines_are_added_above_it() {
     ctx.update(&mut app, keys("gr"));
 
     assert!(
-        line_after(&ctx, "+new", 0).contains("CI ["),
+        header_after(&ctx, "+new", 0).contains("CI ["),
         "{}",
         ctx.redact_buffer()
     );
@@ -440,7 +444,7 @@ fn a_thread_whose_line_has_gone_is_outdated() {
     commit(&ctx.dir, "lines.txt", "keep\nkeep\n");
     ctx.update(&mut app, keys("gr"));
 
-    let header = line_after(&ctx, "lines.txt", 0);
+    let header = header_after(&ctx, "lines.txt", 0);
     assert!(header.contains("CI ["), "{}", ctx.redact_buffer());
     assert!(header.contains("outdated"), "{}", ctx.redact_buffer());
 }
@@ -459,7 +463,7 @@ fn a_thread_whose_line_was_edited_stays_in_place_with_anchor_changed_and_posts_t
     ctx.update(&mut app, keys("gr"));
 
     let screen = ctx.redact_buffer();
-    let header = line_after(&ctx, "+newer", 0);
+    let header = header_after(&ctx, "+newer", 0);
     assert!(
         header.contains("anchor changed"),
         "expected thread under +newer with anchor changed:\n{screen}"
@@ -486,7 +490,7 @@ fn a_thread_on_a_repeated_line_follows_the_one_with_its_surrounding_lines() {
     let mut app = init_app(&mut ctx);
     ctx.update(&mut app, keys("RR/new<enter>nihello<ctrl+s>"));
     assert!(
-        line_after(&ctx, "+new", 1).contains("CI ["),
+        header_after(&ctx, "+new", 1).contains("CI ["),
         "{}",
         ctx.redact_buffer()
     );
@@ -499,12 +503,12 @@ fn a_thread_on_a_repeated_line_follows_the_one_with_its_surrounding_lines() {
     ctx.update(&mut app, keys("gr"));
 
     assert!(
-        line_after(&ctx, "+new", 1).contains("CI ["),
+        header_after(&ctx, "+new", 1).contains("CI ["),
         "{}",
         ctx.redact_buffer()
     );
     assert!(
-        !line_after(&ctx, "+new", 0).contains("CI ["),
+        !header_after(&ctx, "+new", 0).contains("CI ["),
         "{}",
         ctx.redact_buffer()
     );
@@ -988,7 +992,7 @@ fn review_comment_with_an_agent_starts_a_thread_in_my_draft_review() {
     let mut app = init_app(&mut ctx);
     ctx.update(&mut app, keys("RR"));
     assert!(
-        line_after(&ctx, "+new", 0).contains("claude ["),
+        header_after(&ctx, "+new", 0).contains("claude ["),
         "{}",
         ctx.redact_buffer()
     );

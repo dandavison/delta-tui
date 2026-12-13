@@ -11,7 +11,7 @@ use crate::{
     config_git::{self, Kind, parse_delta_style},
     config_migrate::quoted,
     error::Error,
-    screen::threads::{OPTION_NAMES, OPTIONS, comment_style_default},
+    screen::threads::{OPTION_NAMES, OPTIONS, option_default},
     term::styled,
 };
 use figment::{
@@ -87,13 +87,10 @@ pub(crate) fn settings(config: &Config, dir: &Path) -> Res<Vec<Shown>> {
     }
 
     let options = renderer.options.get(dir, None, &OPTION_NAMES);
-    for (option, value) in OPTIONS.iter().zip(options) {
-        let default = match option.name {
-            "comment-style" => Some(comment_style_default(renderer.color_mode)),
-            _ => option.default,
-        }
-        .filter(|default| !default.is_empty())
-        .map(str::to_owned);
+    for (i, (option, value)) in OPTIONS.iter().zip(options).enumerate() {
+        let default = Some(option_default(i, renderer.color_mode))
+            .filter(|default| !default.is_empty())
+            .map(str::to_owned);
         let style = if option.name.ends_with("-decoration-style") {
             Some(StyleKind::Decoration)
         } else if option.name.ends_with("-style") {

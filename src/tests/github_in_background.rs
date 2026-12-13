@@ -122,6 +122,7 @@ fn refreshing_a_pr_does_not_wait_for_github() {
     let github = opened_before(&mut ctx);
     let runs = ctx.dir.parent().unwrap().join("renderer-runs");
     let mut app = init_async_app(&mut ctx, &github, &runs);
+    ctx.resize(&mut app, &[(80, 40)]);
     ctx.update(&mut app, keys("RR"));
     wait_for(&mut ctx, &mut app, |screen| screen.contains("Second"));
     github.threads.borrow_mut().push(thread(

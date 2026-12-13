@@ -1027,8 +1027,9 @@ pub(crate) struct CommentOption {
 pub(crate) const OPTIONS: [CommentOption; 15] = [
     CommentOption {
         name: "comment-style",
-        description: "A comment: its text, and the background of the box around it. By default, \
-                      GitHub's background for comments, for delta's light or dark mode.",
+        description: "A comment: its text, and the background of the box around it. In delta's \
+                      light or dark mode, the comment options default to a light or a dark \
+                      theme, which --show-config shows.",
         default: None,
     },
     CommentOption {
@@ -1051,7 +1052,7 @@ pub(crate) const OPTIONS: [CommentOption; 15] = [
         description: "What is drawn around a thread, as one of delta's decoration styles: a box, \
                       or a line over or under it. Also the notes on its first row, such as that \
                       it is resolved.",
-        default: Some("blue"),
+        default: Some("blue box"),
     },
     CommentOption {
         name: "comment-timestamp-format",
@@ -1103,7 +1104,7 @@ pub(crate) const OPTIONS: [CommentOption; 15] = [
         description: "What is drawn around a thread pulses to this, and back, every 2 seconds, \
                       while an agent works on a message about the thread, drawn over \
                       comment-decoration-style. A #rrggbb color fades into another.",
-        default: Some("bold"),
+        default: Some("magenta"),
     },
     CommentOption {
         name: "comment-pulse-timeout",
@@ -1125,15 +1126,46 @@ pub(crate) const OPTION_NAMES: [&str; 15] = {
     names
 };
 
-/// comment-style's default: GitHub's background for comments, for a light or a dark background,
-/// or none when gitu is not run by delta.
-pub(crate) fn comment_style_default(color_mode: Option<ColorMode>) -> &'static str {
-    match color_mode {
-        Some(ColorMode::Light) => "normal #f6f8fa",
-        Some(ColorMode::Dark) => "normal #161b22",
-        None => "",
-    }
+/// The default of the option in [`OPTIONS`] at `i`: in delta's light or dark mode, its value in
+/// the light or the dark theme for comments, if the theme sets it, and otherwise, or when gitu is
+/// not run by delta, its own.
+pub(crate) fn option_default(i: usize, color_mode: Option<ColorMode>) -> &'static str {
+    let theme: &[(&str, &str)] = match color_mode {
+        Some(ColorMode::Light) => &LIGHT_THEME,
+        Some(ColorMode::Dark) => &DARK_THEME,
+        None => &[],
+    };
+    theme
+        .iter()
+        .find(|(name, _)| *name == OPTIONS[i].name)
+        .map_or(OPTIONS[i].default.unwrap_or_default(), |(_, value)| value)
 }
+
+/// The theme for comments in delta's light mode: GitHub's colors for a light background.
+const LIGHT_THEME: [(&str, &str); 9] = [
+    ("comment-style", "normal #eef3fb"),
+    ("comment-author-style", "bold #0550ae"),
+    ("comment-timestamp-style", "italic #6e7781"),
+    ("comment-count-style", "bold #0550ae"),
+    ("comment-decoration-style", "#0550ae box"),
+    ("comment-pending-style", "normal #dcf4f2"),
+    ("comment-submitted-style", "normal #dafbe1"),
+    ("comment-link-style", "ul #0969da"),
+    ("comment-pulse-style", "#dfffe0"),
+];
+
+/// The theme for comments in delta's dark mode: GitHub's colors for a dark background.
+const DARK_THEME: [(&str, &str); 9] = [
+    ("comment-style", "normal #161b22"),
+    ("comment-author-style", "bold #58a6ff"),
+    ("comment-timestamp-style", "italic #8b949e"),
+    ("comment-count-style", "bold #58a6ff"),
+    ("comment-decoration-style", "#388bfd box"),
+    ("comment-pending-style", "normal #112429"),
+    ("comment-submitted-style", "normal #12261e"),
+    ("comment-link-style", "ul #4493f8"),
+    ("comment-pulse-style", "#a371f7"),
+];
 
 /// How comments are drawn, from the delta options in [`OPTION_NAMES`].
 pub(crate) struct CommentOptions {
@@ -1192,8 +1224,8 @@ impl CommentOptions {
                 });
             parsed.unwrap_or_else(|| parse_delta_style(default, decoration).unwrap())
         };
-        let default = |i: usize| OPTIONS[i].default.unwrap_or_default();
-        let text = style(0, comment_style_default(color_mode), false).style;
+        let default = |i: usize| option_default(i, color_mode);
+        let text = style(0, default(0), false).style;
         let author = style(1, default(1), false).style;
         let timestamp = style(2, default(2), false).style;
         let count = style(3, default(3), false).style;
@@ -1201,7 +1233,11 @@ impl CommentOptions {
         let link = style(9, default(9), false).style;
         let pulse = style(13, default(13), false).style;
         let mut set_style = |i: usize, decoration: bool| {
-            let value = values.get(i).cloned().flatten()?;
+            let value = values
+                .get(i)
+                .cloned()
+                .flatten()
+                .or_else(|| Some(default(i).to_owned()).filter(|value| !value.is_empty()))?;
             parse_delta_style(&value, decoration)
                 .map_err(|error| errors.push(format!("{}: {error}", OPTION_NAMES[i])))
                 .ok()

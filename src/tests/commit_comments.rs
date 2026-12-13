@@ -694,6 +694,7 @@ fn show_view_supports_line_and_file_comments_isolated_from_workdir() {
     commit_file(&ctx.dir, "alpha.txt", "old line\n", "add alpha");
     commit_file(&ctx.dir, "alpha.txt", "new line\n", "update alpha");
     let mut app = init_app(&mut ctx);
+    ctx.resize(&mut app, &[(80, 40)]);
 
     // Open log view, select `update alpha`, and press enter to open show view.
     ctx.update(&mut app, keys("ll/update alpha<enter><enter>"));
