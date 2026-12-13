@@ -1989,24 +1989,6 @@ fn a_binary_files_stat_row_says_bin() {
     assert!(buffer.contains("image.png | Bin"), "{buffer}");
 }
 
-/// The stat row heads the file unfolded too, in place of the renderer's header.
-#[test]
-fn an_unfolded_file_is_headed_by_its_stat_row() {
-    let mut ctx = setup_clone!();
-    commit(&ctx.dir, "firstfile", "testing\ntesttest\n");
-    fs::write(ctx.dir.join("firstfile"), "changed\ntesttest\n").unwrap();
-    ctx.config().general.diff_renderer.command = file_header_renderer();
-    ctx.config().general.file_header = crate::config::FileHeader::Stat;
-
-    ctx.init_app_as_pager_of(&["git", "diff"]);
-
-    let buffer = ctx.redact_buffer();
-    assert!(buffer.contains("firstfile | 2 +-"), "{buffer}");
-    assert!(buffer.contains("changed"), "{buffer}");
-    assert!(!buffer.contains("~ firstfile ~"), "{buffer}");
-    assert!(!buffer.contains("==========="), "{buffer}");
-}
-
 /// Stat rows are laid out as git lays out `--stat` at the width they have:
 /// long names shortened from the left, bars scaled to fit, and a summary.
 #[test]

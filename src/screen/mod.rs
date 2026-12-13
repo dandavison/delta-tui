@@ -254,8 +254,9 @@ pub(crate) struct Screen {
     /// selection runs from here to the cursor, inclusive.
     anchor: Option<usize>,
     /// Whether items are headed by their own rows rather than by their
-    /// [`Item::header`]s, as unfolding everything at once asks.
-    renderer_headers: bool,
+    /// [`Item::header`]s: chosen by folding or unfolding everything at once,
+    /// and until then, see [`Self::renderer_headers`].
+    renderer_headers: Option<bool>,
     /// The cursor a page turn left, with the row of the viewport the turn kept
     /// it on. Stepping off a row with nothing to select moves the cursor to
     /// another row, so a turn back starts from the row kept, not that one.
@@ -353,7 +354,7 @@ impl Screen {
         let mut screen = Self {
             cursor: 0,
             anchor: None,
-            renderer_headers: false,
+            renderer_headers: None,
             page_turned: None,
             menu: None,
             show_menu: false,
@@ -835,14 +836,17 @@ impl Screen {
         } else {
             files
         };
-        self.renderer_headers = fold.is_empty();
+        self.renderer_headers = Some(fold.is_empty());
         self.collapsed.clear();
         self.collapsed.extend(fold);
         if let Some(heading) = self.hidden_by(self.cursor, 0) {
             self.cursor = heading;
         }
 
-        if self.renderer_headers && self.difftastic && self.lazy_difftastic && !self.difftastic_all
+        if self.renderer_headers == Some(true)
+            && self.difftastic
+            && self.lazy_difftastic
+            && !self.difftastic_all
         {
             if self.is_drawing() {
                 self.difftastic_all = true;
@@ -2007,7 +2011,20 @@ impl Screen {
         self.folded_row(item).or_else(|| {
             item.header
                 .as_deref()
-                .filter(|_| !self.renderer_headers && !self.is_collapsed(item))
+                .filter(|_| !self.renderer_headers(item) && !self.is_collapsed(item))
+        })
+    }
+
+    /// Whether `item` is headed by its own row rather than by its
+    /// [`Item::header`]. Until everything is folded or unfolded at once, it is
+    /// if it starts unfolded, as if everything had been unfolded, unless the
+    /// command asked git for a diffstat with the patch.
+    fn renderer_headers(&self, item: &Item) -> bool {
+        self.renderer_headers.unwrap_or_else(|| {
+            !item.default_collapsed
+                && !self.git_command.as_ref().is_some_and(|git| {
+                    git.borrow().stat() == crate::calling_process::Stat::WithPatch
+                })
         })
     }
 

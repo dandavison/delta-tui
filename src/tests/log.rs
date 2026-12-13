@@ -366,13 +366,17 @@ fn selected_summary(app: &crate::app::App) -> String {
     }
 }
 
-/// `diffstat` in `file-style` heads each file of `git log -p` with its stat row, as
-/// it heads each file of `git diff`.
+/// `diffstat` in `file-style` heads each file of `git log -p` with its stat row
+/// once its files are folded, as it heads each file of `git diff`.
 #[test]
 fn a_log_of_patches_heads_each_file_with_its_stat_row() {
     let mut ctx = setup_clone!();
     ctx.config().general.file_header = crate::config::FileHeader::Stat;
-    log_of_patches(&mut ctx);
+    let mut app = log_of_patches(&mut ctx);
+    let buffer = ctx.redact_buffer();
+    assert!(!buffer.contains(" a.rs | 2 +-"), "{buffer}");
+
+    ctx.update(&mut app, keys("<backtab>"));
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains(" a.rs | 2 +-"), "{buffer}");
 }
