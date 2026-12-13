@@ -2018,10 +2018,14 @@ fn stat_rows_are_laid_out_as_git_lays_them_out() {
 #[test]
 fn stat_rows_write_paths_as_git_writes_them() {
     let mut ctx = setup_clone!();
-    commit(&ctx.dir, "back\\slash", "a\n");
-    commit(&ctx.dir, "\"quoted\"", "a\n");
-    commit(&ctx.dir, "ünïcödé", "a\n");
-    for name in ["back\\slash", "\"quoted\"", "ünïcödé"] {
+    // Windows allows neither `\\` nor `"` in a file's name.
+    let names = ["back\\slash", "\"quoted\"", "ünïcödé"]
+        .into_iter()
+        .filter(|name| !cfg!(windows) || !name.contains(['\\', '"']));
+    for name in names.clone() {
+        commit(&ctx.dir, name, "a\n");
+    }
+    for name in names {
         fs::write(ctx.dir.join(name), "b\n").unwrap();
     }
 
