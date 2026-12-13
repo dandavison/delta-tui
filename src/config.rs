@@ -7,7 +7,7 @@ use std::{
 use crate::config_git::{self, FEATURE_KEYS};
 use crate::feature_key::FeatureKey;
 use crate::style::{Color, Modifier, Style};
-use crate::{Bindings, Res, error::Error, key_parser, menu::Menu, ops::Op};
+use crate::{Bindings, Res, error::Error, key_parser};
 use crossterm::event::{KeyCode, KeyModifiers};
 use etcetera::{BaseStrategy, choose_base_strategy};
 use figment::{
@@ -50,7 +50,8 @@ pub(crate) struct PickerBindingsConfig {
 #[derive(Default, Deserialize)]
 pub(crate) struct BindingsConfig {
     #[serde(flatten)]
-    pub menus: BTreeMap<Menu, BTreeMap<Op, Vec<String>>>,
+    /// Menus and actions by the names the user wrote, which [`Bindings::menus`] checks.
+    pub menus: BTreeMap<String, BTreeMap<String, Vec<String>>>,
     #[serde(default)]
     pub picker: PickerBindingsConfig,
 }
@@ -870,10 +871,11 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
     if let Some(feature_keys) = users_feature_keys(&git)?.or(users_feature_keys(&file)?) {
         general.diff_renderer.feature_keys = feature_keys;
     }
-    let menus = bindings_config.menus;
     let mut binding_errors = Vec::new();
+    let default_menus = Bindings::menus(default_bindings.menus, &mut binding_errors);
+    let menus = Bindings::menus(bindings_config.menus, &mut binding_errors);
     let mut bindings = Bindings::from_menus(menus, &mut binding_errors).set_by_user(
-        &default_bindings.menus,
+        &default_menus,
         |path| users(&format!("bindings.{path}")),
         &mut binding_errors,
     );
@@ -938,7 +940,8 @@ pub(crate) fn init_test_config() -> Res<Config> {
     };
 
     let mut binding_errors = Vec::new();
-    let bindings = Bindings::from_menus(bindings_config.menus, &mut binding_errors);
+    let menus = Bindings::menus(bindings_config.menus, &mut binding_errors);
+    let bindings = Bindings::from_menus(menus, &mut binding_errors);
     let picker_bindings = PickerBindings::from_config(bindings_config.picker, &mut binding_errors);
     assert!(binding_errors.is_empty(), "{binding_errors:?}");
     Ok(Config {

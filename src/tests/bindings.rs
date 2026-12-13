@@ -245,6 +245,36 @@ fn conflicting_user_bindings_are_an_error() {
     );
 }
 
+/// A binding in a menu that does not exist is a binding error, which does not prevent startup.
+#[test]
+fn a_binding_in_an_unknown_menu_is_a_binding_error() {
+    let config = crate::config::configured_with("", "[delta]\n\tbind = nope-menu.quit q\n", None)
+        .expect("a binding in an unknown menu should not prevent startup");
+    assert_eq!(
+        config.binding_errors.len(),
+        1,
+        "{:?}",
+        config.binding_errors
+    );
+    let error = &config.binding_errors[0];
+    assert!(
+        error.starts_with("- nope_menu.quit = q (no menu nope_menu; menus are root, branch_menu, ")
+            && error.contains(" comment_editor"),
+        "{error}"
+    );
+}
+
+/// A binding of an action that does not exist is a binding error.
+#[test]
+fn a_binding_of_an_unknown_action_is_a_binding_error() {
+    let config = crate::config::configured_with("", "[delta]\n\tbind = root.nope q\n", None)
+        .expect("a binding of an unknown action should not prevent startup");
+    assert_eq!(
+        config.binding_errors,
+        vec!["- root.nope = q (no action nope in root)"]
+    );
+}
+
 /// `root.toggle-stage` bound to `-` stages an unstaged file and unstages a staged one.
 #[test]
 fn toggle_stage_stages_unstaged_and_unstages_staged() {

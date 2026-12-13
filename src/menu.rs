@@ -9,7 +9,17 @@ use crate::ops;
 pub(crate) mod arg;
 
 #[derive(
-    Clone, Copy, PartialOrd, Ord, PartialEq, Eq, Debug, Serialize, Deserialize, strum::AsRefStr,
+    Clone,
+    Copy,
+    PartialOrd,
+    Ord,
+    PartialEq,
+    Eq,
+    Debug,
+    Serialize,
+    Deserialize,
+    strum::AsRefStr,
+    strum::VariantNames,
 )]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Menu {

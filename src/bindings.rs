@@ -28,6 +28,45 @@ pub(crate) struct Listed {
 // Used to parse the bindings coming out of `figment`. Invalid key strings are
 // recorded in `errors` and skipped rather than stopping startup.
 impl Bindings {
+    /// The menus and actions of bindings by the names the user wrote. A binding of a menu or an
+    /// action that does not exist is recorded in `errors` and skipped. An action that is not an
+    /// op is taken as a menu argument, such as `--all`, only when it starts with `-`.
+    pub(crate) fn menus(
+        value: BTreeMap<String, BTreeMap<String, Vec<String>>>,
+        errors: &mut Vec<String>,
+    ) -> BTreeMap<Menu, BTreeMap<Op, Vec<String>>> {
+        use serde::de::{Deserialize, value::StrDeserializer};
+        type De<'a> = StrDeserializer<'a, serde::de::value::Error>;
+        let mut menus = BTreeMap::new();
+        for (menu_name, ops) in value {
+            let Ok(menu) = Menu::deserialize(De::new(&menu_name)) else {
+                let reason = format!(
+                    "no menu {menu_name}; menus are {}",
+                    <Menu as strum::VariantNames>::VARIANTS.join(", ")
+                );
+                errors.extend(unknown(&menu_name, ops, &reason));
+                continue;
+            };
+            let entry: &mut BTreeMap<Op, Vec<String>> = menus.entry(menu).or_default();
+            for (op_name, binds) in ops {
+                let op = Op::deserialize(De::new(&op_name))
+                    .ok()
+                    .filter(|op| !matches!(op, Op::ToggleArg(arg) if !arg.starts_with('-')));
+                if let Some(op) = op {
+                    entry.insert(op, binds);
+                } else {
+                    let reason = format!("no action {op_name} in {menu_name}");
+                    errors.extend(unknown(
+                        &menu_name,
+                        BTreeMap::from([(op_name, binds)]),
+                        &reason,
+                    ));
+                }
+            }
+        }
+        menus
+    }
+
     pub(crate) fn from_menus(
         value: BTreeMap<Menu, BTreeMap<Op, Vec<String>>>,
         errors: &mut Vec<String>,
@@ -307,4 +346,18 @@ impl Binding {
 /// tried in turn.
 fn prefix_conflict(a: &[(KeyModifiers, KeyCode)], b: &[(KeyModifiers, KeyCode)]) -> bool {
     a != b && keys_conflict(a, b)
+}
+
+/// An error for each key bound to the actions `ops` of the menu `menu`, which are not bindings for
+/// `reason`.
+fn unknown<'a>(
+    menu: &'a str,
+    ops: BTreeMap<String, Vec<String>>,
+    reason: &'a str,
+) -> impl Iterator<Item = String> + 'a {
+    ops.into_iter().flat_map(move |(op, binds)| {
+        binds
+            .into_iter()
+            .map(move |keys| format!("- {menu}.{op} = {keys} ({reason})"))
+    })
 }
