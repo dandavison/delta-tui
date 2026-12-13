@@ -2,24 +2,24 @@
 source: src/tests/mod.rs
 expression: ctx.redact_buffer()
 ---
- file14…                                                                        |
- file15…                                                                        |
- file16…                                                                        |
-▌file17…                                                                        |
- file18…                                                                        |
- file19…                                                                        |
- file20…                                                                        |
- file21…                                                                        |
- file22…                                                                        |
- file23…                                                                        |
- file24…                                                                        |
- file25…                                                                        |
- file26…                                                                        |
- file27…                                                                        |
- file28…                                                                        |
- file29…                                                                        |
- file30…                                                                        |
+  file14 | 6 +-----                                                             |
+  file15 | 6 +-----                                                             |
+  file16 | 6 +-----                                                             |
+▌ file17 | 6 +-----                                                             |
+  file18 | 6 +-----                                                             |
+  file19 | 6 +-----                                                             |
+  file20 | 6 +-----                                                             |
+  file21 | 6 +-----                                                             |
+  file22 | 6 +-----                                                             |
+  file23 | 6 +-----                                                             |
+  file24 | 6 +-----                                                             |
+  file25 | 6 +-----                                                             |
+  file26 | 6 +-----                                                             |
+  file27 | 6 +-----                                                             |
+  file28 | 6 +-----                                                             |
+  file29 | 6 +-----                                                             |
+  file30 | 6 +-----                                                             |
                                                                                 |
  Recent commits                                                                 |
  ae744cc main add file30                                         Author Name __ |
-styles_hash: 1daa0a85e31ca67f
+styles_hash: 64ca93958ae211fd

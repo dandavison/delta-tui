@@ -70,6 +70,16 @@ impl FilePath {
         }
     }
 
+    /// The path as git wrote it in the patch: quoted, with escapes, if git
+    /// quoted it, as git's `--stat` writes it too.
+    pub fn as_git_writes<'a>(&'a self, input: &'a str) -> Cow<'a, str> {
+        if self.is_quoted {
+            Cow::Owned(format!("\"{}\"", &input[self.range.clone()]))
+        } else {
+            Cow::Borrowed(&input[self.range.clone()])
+        }
+    }
+
     /// The forms of the path that a diff renderer may label rows with: the path,
     /// and for a path git quoted (by default, one with non-ASCII characters), also
     /// the path as git wrote it between the quotes, escapes and all, which is what
