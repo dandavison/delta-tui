@@ -657,3 +657,23 @@ fn moving_down_to_the_last_commit_shows_its_stat() {
         "{screen}"
     );
 }
+
+/// `d` on a commit opens the diff from that commit to HEAD: the changes made
+/// since, not the commit's own.
+#[test]
+fn d_on_a_commit_diffs_from_it_to_head() {
+    let mut ctx = setup(setup_clone!());
+    let mut app = ctx.init_app();
+
+    ctx.update(&mut app, keys("llj"));
+    let ItemData::Commit { oid, .. } = &app.screen().get_selected_item().data else {
+        panic!("not on a commit: {}", ctx.redact_buffer());
+    };
+    let oid = oid.clone();
+    ctx.update(&mut app, keys("d"));
+
+    assert_eq!(git_command_of(&app), Some(format!("git diff {oid} HEAD")));
+    let buffer = ctx.redact_buffer();
+    assert!(buffer.contains("first commit"), "{buffer}");
+    assert!(!buffer.contains("second commit"), "{buffer}");
+}

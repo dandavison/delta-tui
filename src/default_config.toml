@@ -405,6 +405,7 @@ root.toggle_stage = []
 root.apply = ["a"]
 root.reverse = ["v"]
 root.copy_hash = ["y"]
+root.diff_to_head = ["d"]
 root.toggle_image = ["I"]
 root.blame = ["B"]
 # In a PR opened from the PR menu.

@@ -26,10 +26,10 @@ expression: ctx.redact_buffer()
 ▌ a                   apply                         Apply the file, hunk or line                                                                      |
 ▌ v                   reverse                       Reverse the file, hunk or line                                                                    |
 ▌ y                   copy-hash                     Copy the commit's hash                                                                            |
+▌ d                   diff-to-head                  Diff from the commit under the cursor to HEAD                                                     |
 ▌ I                   toggle-image                  Draw a code block as an image, or as code                                                         |
 ▌ +                   image-larger                  Make the image larger                                                                             |
 ▌ -                   image-smaller                 Make the image smaller                                                                            |
 ▌ B                   blame                         Blame the file of the diff line under the cursor                                                  |
 ▌ tab                 toggle-section                Fold or unfold                                                                                    |
-▌ shift+tab           toggle-all-sections           Fold every file; again, unfold everything                                                         |
 styles_hash: e7d09512e5145223

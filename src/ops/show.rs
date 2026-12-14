@@ -302,6 +302,35 @@ fn line_args(file: &str, maybe_line: Option<u32>, lower: String) -> Vec<String> 
     }
 }
 
+/// `git diff <commit> HEAD`: what has changed since the commit under the cursor.
+pub(crate) struct DiffToHead;
+impl OpTrait for DiffToHead {
+    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
+        let ItemData::Commit { oid, .. } = target else {
+            return None;
+        };
+        let git_argv = ["git", "diff", oid, "HEAD"].map(String::from).to_vec();
+        Some(Rc::new(move |app, term| {
+            let params = app.render_params(term.size().map_err(Error::Term)?);
+            let screen = screen::pager::live(
+                Arc::clone(&app.state.config),
+                app.state.repo()?,
+                params,
+                git_argv.clone(),
+            )?;
+            app.state.screens.push(screen);
+            Ok(())
+        }))
+    }
+    fn is_target_op(&self) -> bool {
+        true
+    }
+
+    fn display(&self, _state: &State) -> String {
+        "Diff to HEAD".into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::ffi::OsStr;
