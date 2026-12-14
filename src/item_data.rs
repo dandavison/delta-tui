@@ -168,6 +168,8 @@ impl ItemData {
                 // navigation steps commit-to-commit and folding hides the extra
                 // rows a rendered log gives it.
                 | ItemData::Commit { .. }
+                // A commit's run of lines in a blame, for the same reasons.
+                | ItemData::BlameHeader { .. }
                 | ItemData::RebaseTodo { .. }
                 | ItemData::ReviewThread { .. }
                 | ItemData::HunkLine { heading: Some(_), .. }

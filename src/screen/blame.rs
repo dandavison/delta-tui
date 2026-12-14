@@ -48,8 +48,9 @@ pub(crate) fn create(
 
             // As the renderer draws git blame, its rows in place of gitu's own,
             // with no header row per commit, since its rows show the commit. The
-            // first line of each commit's run stands in for the header, as the
-            // stop for moving between commits.
+            // first line of each commit's run stands in for the header: the run's
+            // other lines are its section, which folds and is a stop for moving
+            // between commits.
             if let Some(rendered) = rendered {
                 let mut previous = None::<String>;
                 let lines = blame_lines.into_iter().zip(rendered).map(|(line, row)| {
@@ -77,7 +78,7 @@ pub(crate) fn create(
                     };
                     Item {
                         id: hash(("blame_code", line.commit_hash.as_str(), line.line_num)),
-                        depth: 0,
+                        depth: if starts_run { 0 } else { 1 },
                         rendered: Some(row),
                         data,
                         ..Default::default()
@@ -116,7 +117,7 @@ pub(crate) fn create(
 
                     items.push(Item {
                         id: hash(("blame_code", line.commit_hash.as_str(), line.line_num)),
-                        depth: 0,
+                        depth: 1,
                         data: ItemData::BlameCodeLine {
                             line_num: line.line_num,
                             orig_line_num: line.orig_line_num,
