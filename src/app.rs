@@ -240,6 +240,17 @@ impl App {
         };
 
         let screens = match args.command {
+            // `git status` with gitu as its pager: the status screen, not git's text.
+            _ if let Some(paged) = &piped
+                && let Some(git_argv) = &paged.git_argv
+                && crate::calling_process::is_status(git_argv) =>
+            {
+                vec![screen::status::create(
+                    Arc::clone(&config),
+                    require_repo()?,
+                    params,
+                )?]
+            }
             // A patch piped to gitu: git's output is already in hand, with the command it ran.
             _ if let Some(paged) = piped => {
                 vec![screen::pager::create(

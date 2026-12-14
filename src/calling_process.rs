@@ -604,7 +604,8 @@ fn command_lines() -> ProcessRefreshKind {
     ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always)
 }
 
-/// The argv of `pid`, if it is a git command gitu can put again.
+/// The argv of `pid`, if it is a git command gitu can put again, or a plain
+/// `git status`, which gitu answers with its status screen.
 fn git_argv(system: &System, pid: Pid) -> Option<Vec<String>> {
     let argv: Vec<String> = system
         .process(pid)?
@@ -613,7 +614,18 @@ fn git_argv(system: &System, pid: Pid) -> Option<Vec<String>> {
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
 
-    GitCommand::of(expanded(argv)).map(|git| git.argv)
+    let argv = expanded(argv);
+    if is_status(&argv) {
+        return Some(argv);
+    }
+    GitCommand::of(argv).map(|git| git.argv)
+}
+
+/// Whether `argv` is `git status` with no arguments: what gitu's status screen
+/// shows. With arguments (`-s`, a pathspec), git's own output is paged, as the
+/// status screen would not show what they ask for.
+pub(crate) fn is_status(argv: &[String]) -> bool {
+    subcommand_at(argv).is_some_and(|at| argv[at] == "status" && at + 1 == argv.len())
 }
 
 /// `argv` with the alias it runs, if it runs one, replaced by what it stands
@@ -805,6 +817,17 @@ mod tests {
             GitCommand::of(["git", "status"].map(String::from).to_vec()),
             None
         );
+    }
+
+    #[test]
+    fn only_a_plain_git_status_is_answered_by_the_status_screen() {
+        let argv = |args: &[&str]| args.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        assert!(is_status(&argv(&["git", "status"])));
+        assert!(is_status(&argv(&["/usr/bin/git", "-C", "dir", "status"])));
+        assert!(!is_status(&argv(&["git", "status", "-s"])));
+        assert!(!is_status(&argv(&["git", "status", "--", "a"])));
+        assert!(!is_status(&argv(&["git", "diff"])));
+        assert!(!is_status(&argv(&["ls", "status"])));
     }
 
     /// Whether a patch is of the working tree, of the index, or of two trees is

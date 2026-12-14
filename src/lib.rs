@@ -322,7 +322,9 @@ fn paged(
     workdir: Option<&Path>,
     limit: u64,
 ) -> Res<Paged> {
-    if git_argv.clone().and_then(GitCommand::of).is_some() {
+    if git_argv.as_deref().is_some_and(|argv| {
+        calling_process::is_status(argv) || GitCommand::of(argv.to_vec()).is_some()
+    }) {
         return Ok(Paged {
             text: String::new(),
             truncated: false,
