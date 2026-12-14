@@ -456,6 +456,7 @@ impl Source {
                     truncated: false,
                     whole_file: false,
                     images_in: None,
+                    log: git.subcommand() == "log",
                 };
                 (Input::Command(command), shape, difftastic)
             }
@@ -468,6 +469,7 @@ impl Source {
                     truncated: *truncated,
                     whole_file: false,
                     images_in: None,
+                    log: false,
                 };
                 (Input::Text(text.clone()), shape, None)
             }
@@ -483,6 +485,7 @@ impl Source {
                     truncated: false,
                     whole_file: true,
                     images_in: None,
+                    log: false,
                 };
                 let raw = whole_file_content(disk_path, display_path)?;
                 let patch = whole_file_patch(display_path, &raw);
@@ -602,6 +605,8 @@ enum Shape {
         /// The directory a markdown file's images are in, for a file whole whose images are
         /// drawn (see [`crate::inline_image`]).
         images_in: Option<std::path::PathBuf>,
+        /// Whether it is a `git log`, whose commits the renderer is expected to mark.
+        log: bool,
     },
     /// Output with no diff in it, which the renderer draws.
     Rows { truncated: bool },
@@ -636,6 +641,7 @@ fn built(
             truncated: false,
             whole_file: false,
             images_in: None,
+            log: false,
         };
         let diff_items = built(config, Some(repo), params, &diff_shape, snapshot)?;
         let dir = repo.workdir().unwrap_or(repo.path());
@@ -666,6 +672,7 @@ fn built(
             truncated,
             whole_file,
             images_in,
+            log: _,
         } => {
             let mut items = Vec::new();
             let headed_by_stat = !whole_file
@@ -815,8 +822,24 @@ fn built(
     };
 
     items.extend(truncated_rows(truncated || snapshot.truncated, limit));
+    // A log the renderer drew without marking a commit has no commit to open.
+    let unmarked = matches!(shape, Shape::Diff { log: true, .. })
+        && snapshot.done
+        && snapshot.rendered.is_some()
+        && !items.is_empty()
+        && !items
+            .iter()
+            .any(|item| matches!(item.data, crate::item_data::ItemData::Commit { .. }));
     if let Some(failed) = failed {
         items.insert(0, items::error_row(config, failed));
+    } else if unmarked {
+        items.insert(
+            0,
+            items::error_row(
+                config,
+                format!("No commits found: {}", super::UNMARKED_COMMITS_HINT),
+            ),
+        );
     }
     Ok(items)
 }

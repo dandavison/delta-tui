@@ -35,6 +35,10 @@ pub(crate) mod threads;
 
 const BOTTOM_CONTEXT_LINES: usize = 2;
 
+/// What to set when the renderer marked no commit in a log.
+pub(crate) const UNMARKED_COMMITS_HINT: &str =
+    "when using a custom `git log`  or `git show` format, set delta.commit-regex to match each commit's first line";
+
 #[derive(Copy, Clone, Debug)]
 pub(crate) enum NavMode {
     Normal,
@@ -449,7 +453,7 @@ impl Screen {
                 .items
                 .iter()
                 .any(|item| matches!(item.data, ItemData::Commit { .. })))
-        .then_some("set delta.commit-regex to match each commit's first line")
+        .then_some(UNMARKED_COMMITS_HINT)
     }
 
     fn find_first_hunk(&mut self) -> Option<usize> {
