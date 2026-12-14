@@ -400,3 +400,20 @@ fn status_log_enables_tui_status_log_feature() {
     let screen = ctx.redact_buffer();
     assert!(screen.contains("tui-status-log"), "{screen}");
 }
+
+/// With `[pager] status = delta tui`, `git status` opens the status screen, as
+/// `delta tui` does, rather than paging git's text.
+#[test]
+fn git_status_paged_opens_the_status_screen() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", "testing\n");
+    fs::write(ctx.dir.join("firstfile"), "changed\n").unwrap();
+
+    let _app = ctx.init_app();
+    let status = ctx.redact_buffer();
+
+    let app = ctx.init_app_as_pager_of(&["git", "status"]);
+
+    assert_eq!(app.state.screens.len(), 1);
+    assert_eq!(ctx.redact_buffer(), status);
+}
