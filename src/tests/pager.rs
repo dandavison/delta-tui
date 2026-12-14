@@ -446,7 +446,7 @@ fn hiding_the_file_under_the_cursor_drops_it_from_the_view() {
     two_changed_files(&ctx);
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
-    ctx.update(&mut app, keys("kdj"));
+    ctx.update(&mut app, keys("k<backspace>j"));
 
     let buffer = ctx.redact_buffer();
     assert!(!buffer.contains("alpha"), "{buffer}");
@@ -454,15 +454,15 @@ fn hiding_the_file_under_the_cursor_drops_it_from_the_view() {
     assert!(offers(&app, Op::Stage));
 }
 
-/// Like `d` in the rebase list, `d` acts on the row under the cursor: within a
-/// file's hunks there is no file there to drop.
+/// Hiding a file acts on the row under the cursor: within a file's hunks there
+/// is no file there to drop.
 #[test]
 fn hiding_a_file_needs_the_cursor_on_its_header() {
     let mut ctx = setup_clone!();
     two_changed_files(&ctx);
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
-    ctx.update(&mut app, keys("d"));
+    ctx.update(&mut app, keys("<backspace>"));
 
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("alpha"), "{buffer}");
@@ -542,7 +542,7 @@ fn a_second_ampersand_asks_for_patterns() {
     assert_eq!(ctx.prompt_line(), "File filters: src|");
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
-    ctx.update(&mut app, keys("kd&&"));
+    ctx.update(&mut app, keys("k<backspace>&&"));
     assert_eq!(ctx.prompt_line(), "File filters: !a.rs|");
 }
 
@@ -554,7 +554,7 @@ fn the_files_asked_for_come_back_for_editing() {
     two_changed_files(&ctx);
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
-    ctx.update(&mut app, keys("kd&&"));
+    ctx.update(&mut app, keys("k<backspace>&&"));
     assert!(
         ctx.redact_buffer().contains("File filters: !a.rs"),
         "{}",
@@ -578,7 +578,7 @@ fn hiding_a_file_puts_the_command_in_the_history() {
     two_changed_files(&ctx);
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
-    ctx.update(&mut app, keys("kd"));
+    ctx.update(&mut app, keys("k<backspace>"));
     drop(app);
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
@@ -643,7 +643,7 @@ fn an_edited_command_is_not_shown_in_the_view() {
     two_changed_files(&ctx);
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
-    ctx.update(&mut app, keys("kd"));
+    ctx.update(&mut app, keys("k<backspace>"));
 
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("beta"), "{buffer}");
@@ -1836,7 +1836,7 @@ fn hiding_a_file_leaves_the_cursor_on_the_next_file() {
         ctx.update(&mut app, keys(to_second_file));
         assert_eq!(selected_file(&app).as_deref(), Some("b.rs"), "{args:?}");
 
-        ctx.update(&mut app, keys("d"));
+        ctx.update(&mut app, keys("<backspace>"));
 
         assert_eq!(
             selected_file(&app).as_deref(),
@@ -1889,7 +1889,7 @@ fn hiding_a_file_drawn_late_leaves_the_cursor_on_the_next_file() {
     ctx.update(&mut app, keys("jjjj"));
     assert_eq!(selected_file(&app).as_deref(), Some("e.rs"));
 
-    ctx.update(&mut app, keys("d"));
+    ctx.update(&mut app, keys("<backspace>"));
     finish_drawing(&mut ctx, &mut app);
 
     assert_eq!(selected_file(&app).as_deref(), Some("f.rs"));
@@ -1917,7 +1917,7 @@ fn hiding_the_last_file_leaves_the_cursor_on_the_file_above() {
     ctx.update(&mut app, keys("jjjjjjj"));
     assert_eq!(selected_file(&app).as_deref(), Some("h.rs"));
 
-    ctx.update(&mut app, keys("d"));
+    ctx.update(&mut app, keys("<backspace>"));
     finish_drawing(&mut ctx, &mut app);
 
     assert_eq!(selected_file(&app).as_deref(), Some("g.rs"));
