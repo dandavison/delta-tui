@@ -192,3 +192,61 @@ fn blame_moves_between_runs() {
         "{rows:#?}"
     );
 }
+
+/// `[pager] blame = delta tui`: `git blame` opens the blame screen, which asks
+/// git what the user asked, here only lines 4 and 5.
+#[test]
+fn paging_git_blame_opens_the_blame_screen_for_the_command() {
+    let mut ctx = setup_runs(setup_clone!());
+    let mut app = ctx.init_app_as_pager_of(&["git", "blame", "-L", "4,5", "file"]);
+    let rows: Vec<String> = ctx
+        .redact_buffer()
+        .lines()
+        .filter(|row| row.contains("(Author Name"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(rows.len(), 2, "{rows:#?}");
+    assert!(rows[0].contains(" b1"), "{rows:#?}");
+
+    // The rows are the blame screen's: enter opens the commit of the line.
+    ctx.update(&mut app, keys("<enter>"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("+b1"), "{screen}");
+}
+
+/// The file is named as the user named it, relative to where they ran git.
+#[test]
+fn paging_git_blame_in_a_subdirectory() {
+    let ctx = setup_clone!();
+    std::fs::create_dir(ctx.dir.join("sub")).unwrap();
+    commit(&ctx.dir, "sub/file", "in-sub\n");
+    let mut ctx = ctx;
+    let mut app = ctx.init_app_as_pager_of_in(ctx.dir.join("sub"), &["git", "blame", "file"]);
+    ctx.update(&mut app, keys("<enter>"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("+in-sub"), "{screen}");
+}
+
+/// Output meant for programs, not people, is paged as git wrote it.
+#[test]
+fn paging_git_blame_porcelain_shows_its_text() {
+    let mut ctx = setup_runs(setup_clone!());
+    ctx.init_app_as_pager_of(&["git", "blame", "--porcelain", "file"]);
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("author Author Name"), "{screen}");
+}
+
+/// Blaming again from a line last changed before the file was renamed blames
+/// the file by the name it had then.
+#[test]
+fn re_blame_from_a_line_older_than_a_rename() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "f", "a0\nx2\nx3\nx4\nx5\nx6\n");
+    commit(&ctx.dir, "f", "a1\nx2\nx3\nx4\nx5\nx6\n");
+    run(&ctx.dir, &["git", "mv", "f", "g"]);
+    commit(&ctx.dir, "g", "a1\nx2\nx3\nx4\nx5\nx6\nb1\n");
+    let mut app = ctx.init_app_as_pager_of(&["git", "blame", "g"]);
+    ctx.update(&mut app, keys("B"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains(") a0"), "{screen}");
+}
