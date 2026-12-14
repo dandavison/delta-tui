@@ -119,7 +119,11 @@ fn blaming_a_file_git_does_not_have_says_why() {
     let ctx = setup(setup_clone!());
     let repo = git2::Repository::open(&ctx.dir).unwrap();
 
-    let error = crate::git::blame(&repo, "no-such-file", None).unwrap_err();
+    let error = crate::git::blame(
+        &repo,
+        &crate::git::BlameCommand::of_file("no-such-file", None),
+    )
+    .unwrap_err();
 
     assert!(
         error.to_string().contains("no such path 'no-such-file'"),

@@ -10,8 +10,8 @@
 
 use crate::Res;
 use crate::error::Error;
-use crate::git::DEFAULT_PREFIXES;
 use crate::git::diff::DiffType;
+use crate::git::{BlameCommand, DEFAULT_PREFIXES};
 use std::iter;
 use std::path::Path;
 use std::process::Command;
@@ -615,10 +615,22 @@ fn git_argv(system: &System, pid: Pid) -> Option<Vec<String>> {
         .collect();
 
     let argv = expanded(argv);
-    if is_status(&argv) {
+    if is_status(&argv) || blame(&argv, String::new()).is_some() {
         return Some(argv);
     }
     GitCommand::of(argv).map(|git| git.argv)
+}
+
+/// The `git blame` that `argv` runs, run in `prefix`, unless it asks for
+/// output meant for programs, which is paged as git wrote it.
+pub(crate) fn blame(argv: &[String], prefix: String) -> Option<BlameCommand> {
+    let at = subcommand_at(argv)?;
+    let for_programs = ["-p", "--porcelain", "--line-porcelain", "--incremental"];
+    (argv[at] == "blame"
+        && !argv[at + 1..]
+            .iter()
+            .any(|arg| for_programs.contains(&arg.as_str())))
+    .then(|| BlameCommand::of_argv(argv, at, prefix))
 }
 
 /// Whether `argv` is `git status` with no arguments: what gitu's status screen
@@ -641,7 +653,7 @@ fn expanded(argv: Vec<String>) -> Vec<String> {
         let Some(at) = subcommand_at(&expanding) else {
             return argv;
         };
-        if SUBCOMMANDS.contains(&expanding[at].as_str()) {
+        if SUBCOMMANDS.contains(&expanding[at].as_str()) || expanding[at] == "blame" {
             return expanding;
         }
         let Some(words) = alias(&expanding[..at], &expanding[at]) else {

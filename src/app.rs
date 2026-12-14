@@ -251,6 +251,20 @@ impl App {
                     params,
                 )?]
             }
+            // `git blame` with gitu as its pager: the blame screen, asking what git was asked.
+            _ if let Some(paged) = &piped
+                && let Some(git_argv) = &paged.git_argv
+                && let Some(blame) =
+                    crate::calling_process::blame(git_argv, paged.prefix.clone()) =>
+            {
+                vec![screen::blame::create(
+                    Arc::clone(&config),
+                    require_repo()?,
+                    params.clone(),
+                    blame,
+                    None,
+                )?]
+            }
             // A patch piped to gitu: git's output is already in hand, with the command it ran.
             _ if let Some(paged) = piped => {
                 vec![screen::pager::create(
@@ -288,8 +302,7 @@ impl App {
                     Arc::clone(&config),
                     require_repo()?,
                     params.clone(),
-                    file.clone(),
-                    rev.clone(),
+                    crate::git::BlameCommand::of_file(file, rev.as_deref()),
                     None,
                 )?]
             }
