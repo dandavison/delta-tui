@@ -26,6 +26,12 @@ fn setup_shifted(ctx: TestContext) -> TestContext {
     ctx
 }
 
+fn setup_runs(ctx: TestContext) -> TestContext {
+    commit(&ctx.dir, "file", "a1\na2\na3\n");
+    commit(&ctx.dir, "file", "a1\na2\na3\nb1\nb2\n");
+    ctx
+}
+
 /// `ctx` with the usual test renderer, which draws diffs, made to draw no blame.
 fn drawing_no_blame(mut ctx: TestContext) -> TestContext {
     let awk = crate::tests::pager::annotating_renderer()[1].clone();
@@ -146,4 +152,43 @@ fn a_renderer_that_fails_to_draw_blame_says_why() {
         "{buffer}"
     );
     assert!(buffer.contains("SELECT-THIS-LINE"), "{buffer}");
+}
+
+/// The rows of the blame, without the screen's blank rows.
+fn blame_rows(ctx: &mut TestContext, input: &str) -> Vec<String> {
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys(input));
+    ctx.redact_buffer()
+        .lines()
+        .filter(|row| row.contains("(Author Name"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The lines a commit last changed form a run, which folds as one.
+#[test]
+fn blame_run_folds() {
+    let mut ctx = setup_runs(setup_clone!());
+    let rows = blame_rows(&mut ctx, "ll<enter>B<tab>");
+    assert_eq!(rows.len(), 4, "{rows:#?}");
+    assert!(
+        rows[3].starts_with("▌") && rows[3].contains(" b1"),
+        "{rows:#?}"
+    );
+}
+
+/// alt+k and alt+j move from one commit's run of lines to the next.
+#[test]
+fn blame_moves_between_runs() {
+    let mut ctx = setup_runs(setup_clone!());
+    let rows = blame_rows(&mut ctx, "ll<enter>B<alt+k>");
+    assert!(
+        rows[0].starts_with("▌") && rows[0].contains(" a1 "),
+        "{rows:#?}"
+    );
+    let rows = blame_rows(&mut ctx, "ll<enter>B<alt+k><alt+j>");
+    assert!(
+        rows[3].starts_with("▌") && rows[3].contains(" b1"),
+        "{rows:#?}"
+    );
 }
