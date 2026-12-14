@@ -247,8 +247,8 @@ impl<'de> Deserialize<'de> for FileFoldedStyle {
 pub enum StartFolded {
     /// Folded if it has more than one file and does not fit on the screen, and
     /// always for a log of patches.
-    #[default]
     Auto,
+    #[default]
     On,
     Off,
 }
@@ -1169,13 +1169,13 @@ mod tests {
         assert_eq!(config.general.stash_list_limit, 3);
     }
 
-    /// A patch starts folded when it has more than one file and does not fit, unless
-    /// `start-folded` says always or never.
+    /// A patch starts folded, unless `start-folded` says never, or auto: when it has more than one
+    /// file and does not fit.
     #[test]
     fn start_folded_is_auto_or_a_boolean() {
         assert_eq!(
             configured("", "").general.start_folded,
-            super::StartFolded::Auto
+            super::StartFolded::On
         );
         let start_folded = |value: &str| {
             configured("", &format!("[delta]\n\tstart-folded = {value}\n"))
@@ -1457,17 +1457,17 @@ mod tests {
     /// The settings are delta's options, so a delta feature in force sets them.
     #[test]
     fn a_feature_in_force_sets_a_setting() {
-        let gitconfig = "[delta]\n\tfeatures = tui\n[delta \"tui\"]\n\tstart-folded = true\n";
-        let on = super::StartFolded::On;
-        assert_eq!(configured("", gitconfig).general.start_folded, on);
-        let off = "[delta \"tui\"]\n\tstart-folded = true\n";
-        assert_ne!(configured("", off).general.start_folded, on);
+        let gitconfig = "[delta]\n\tfeatures = tui\n[delta \"tui\"]\n\tstart-folded = false\n";
+        let off = super::StartFolded::Off;
+        assert_eq!(configured("", gitconfig).general.start_folded, off);
+        let not_in_force = "[delta \"tui\"]\n\tstart-folded = false\n";
+        assert_ne!(configured("", not_in_force).general.start_folded, off);
         assert_eq!(
-            configured_with("", off, Some("+tui"))
+            configured_with("", not_in_force, Some("+tui"))
                 .unwrap()
                 .general
                 .start_folded,
-            on
+            off
         );
     }
 

@@ -4,7 +4,7 @@
 # and to override both in git config, beside delta's own options in `[delta]`
 # or in a `[delta "feature"]` section, e.g.
 #   [delta]
-#       start-folded = true
+#       start-folded = false
 #       hash-style = bold blue
 # A setting's name there is its path here with dashes, less `general`
 # (`diff_renderer.theme` is `diff-renderer-theme`), and a style's ends in
@@ -143,10 +143,10 @@ difftastic.command = ["difft"]
 read_only = "auto"
 
 # Whether a patch starts with its files folded, in every view of one: `git
-# diff`, `git show`, `git log -p`, and a commit opened from the log. "auto"
-# folds a patch that has more than one file and does not fit on the screen, and
-# always folds `git log -p`; otherwise true or false.
-start_folded = "auto"
+# diff`, `git show`, `git log -p`, and a commit opened from the log. true,
+# false, or "auto", which folds a patch that has more than one file and does not
+# fit on the screen, and always folds `git log -p`.
+start_folded = "true"
 
 # The row a folded file shows: "diffstat", its line of a diffstat, or
 # "file-style", the renderer's row with its name, styled by delta's

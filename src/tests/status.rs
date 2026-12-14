@@ -362,6 +362,7 @@ fn status_log_args_formats_recent_commits() {
     );
     ctx.config().general = config.general;
     ctx.config().general.diff_renderer.command = super::pager::annotating_renderer();
+    ctx.config().general.start_folded = crate::config::StartFolded::Off;
     let mut app = ctx.init_app();
 
     ctx.update(&mut app, keys(""));
