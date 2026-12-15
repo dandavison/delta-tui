@@ -15,6 +15,8 @@ pub(crate) enum Outcome {
     Moved,
     /// The text is to be sent: `ctrl+s`.
     Submit,
+    /// The text is to be sent, and an agent messaged about it: `@@`, which is taken out of it.
+    SubmitAndMessage,
     /// The box is to be left, its text kept: `esc`.
     Leave,
     /// The key does nothing here.
@@ -121,6 +123,12 @@ impl TextArea {
             _ => None,
         };
         let last_typed = std::mem::replace(&mut self.typed, typed);
+        // The key before typed the `@` before the cursor.
+        if typed == Some('@') && last_typed == Some('@') {
+            self.typed = None;
+            self.delete(self.cursor - 1..self.cursor);
+            return Outcome::SubmitAndMessage;
+        }
         let before = (self.value.clone(), self.cursor);
         let outcome = match code_and_modifiers {
             // Only ctrl+s: some terminals send shift+enter as alt+enter, and people mean either

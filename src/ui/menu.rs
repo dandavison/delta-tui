@@ -292,6 +292,15 @@ pub(crate) fn layout_menu<'a>(layout: &mut UiTree<'a>, state: &'a State, size: (
                 (Cow::Owned(keys), MenuValue::Text(label.into()))
             })
             .collect();
+        editor_binds.push((
+            "@@".into(),
+            MenuValue::Text(
+                crate::ops::Op::CommentSubmitAndMessage
+                    .implementation()
+                    .display(state)
+                    .into(),
+            ),
+        ));
         editor_binds.push(("esc".into(), MenuValue::Text("Close / discard".into())));
         if !column.is_empty() {
             column.push(Line::Blank);

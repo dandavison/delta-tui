@@ -545,6 +545,7 @@ pr_menu.quit = ["q", "esc", "left"]
 
 comment_editor.comment_submit = ["enter", "ctrl+s"]
 comment_editor.comment_newline = ["shift+enter", "ctrl+j"]
+# `@@` typed in the comment box also saves the comment and messages the agent.
 comment_editor.comment_submit_and_message = []
 
 root.rebase_menu = ["r"]

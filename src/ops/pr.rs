@@ -2635,6 +2635,7 @@ pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -
             }
         }
         Outcome::Submit => post_comment(app, term, false)?,
+        Outcome::SubmitAndMessage => post_comment(app, term, true)?,
         Outcome::Ignored => {}
     }
     Ok(())

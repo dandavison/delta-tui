@@ -11,8 +11,8 @@ expression: ctx.redact_buffer()
  -                Narrower context        pageup         Scroll page up     f Fetch          Comment editor                                           |
  .                Open a file             q/esc          Quit/Close         F Pull           enter/ctrl+s       Save comment                          |
  /                Search                  shift+down     Select down        l Log            shift+enter/ctrl+j Insert newline                        |
- :                Edit git command        shift+tab      Fold all           m Merge          esc                Close / discard                       |
- ?                Key bindings            shift+up       Select up          M Remote                                                                  |
+ :                Edit git command        shift+tab      Fold all           m Merge          @@                 Save comment and message agent        |
+ ?                Key bindings            shift+up       Select up          M Remote         esc                Close / discard                       |
  alt+h/alt+left   Parent section          T              Themes             P Push                                                                    |
  alt+j/alt+down   Next section            U              Diff context       r Rebase                                                                  |
  alt+k/alt+up     Prev section            Y              Show Refs          R Review                                                                  |
@@ -32,4 +32,4 @@ expression: ctx.redact_buffer()
  k                Describe a key                                                                                                                      |
  k/up             Up line                                                                                                                             |
  left             Back                                                                                                                                |
-styles_hash: ecb8b48fb38f15c
+styles_hash: 76eade44a7567972
