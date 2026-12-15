@@ -367,6 +367,36 @@ mod tests {
         );
     }
 
+    /// A default key unset in the list is written as `none`, and only it is written.
+    #[test]
+    fn a_default_key_unset_is_written_as_none() {
+        let repo = Repo::new("[delta]\n\tfeature-key = my-command X\n");
+
+        repo.set_feature_keys(
+            &[
+                ("line-numbers", 'L'),
+                ("my-command", 'X'),
+                ("side-by-side", 'S'),
+            ],
+            &[("line-numbers", 'L'), ("my-command", 'X')],
+        );
+
+        assert_eq!(
+            repo.read("global.gitconfig"),
+            "[delta]\n\tfeature-key = my-command X\n\tfeature-key = side-by-side none\n"
+        );
+    }
+
+    /// A feature given its default key again needs no entry.
+    #[test]
+    fn a_default_key_set_again_loses_its_entry() {
+        let repo = Repo::new("[delta]\n\tfeature-key = side-by-side none\n");
+
+        repo.set_feature_keys(&[], &[("side-by-side", 'S')]);
+
+        assert_eq!(repo.read("global.gitconfig"), "[delta]\n");
+    }
+
     /// A config kept in a dotfiles repo is often a link into it.
     #[cfg(unix)]
     #[test]

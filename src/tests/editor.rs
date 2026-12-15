@@ -530,15 +530,61 @@ fn the_default_features_have_keys_by_default() {
     );
 }
 
-/// The feature keys a user's config gives are all of them, as are those the
-/// list saves.
+/// A user's feature keys are set over the default ones, feature by feature.
 #[test]
-fn a_users_feature_keys_replace_the_default_ones() {
+fn a_users_feature_keys_are_set_over_the_default_ones() {
     let dir = temp_dir::TempDir::new().unwrap();
     let path = dir.path().join("gitconfig");
-    fs::write(&path, "[delta]\n\tfeature-key = side-by-side e\n").unwrap();
+    fs::write(
+        &path,
+        "[delta]\n\tfeature-key = side-by-side e\n\tfeature-key = my-command X\n",
+    )
+    .unwrap();
 
-    assert_eq!(saved_feature_keys(&path), [("side-by-side".into(), 'e')]);
+    assert_eq!(
+        saved_feature_keys(&path),
+        [
+            ("difftastic".into(), '*'),
+            ("line-numbers".into(), 'L'),
+            ("my-command".into(), 'X'),
+            ("render-markdown".into(), '#'),
+            ("side-by-side".into(), 'e')
+        ]
+    );
+}
+
+/// A user's key takes it from the feature that has it by default.
+#[test]
+fn a_users_feature_key_takes_a_default_key() {
+    let dir = temp_dir::TempDir::new().unwrap();
+    let path = dir.path().join("gitconfig");
+    fs::write(&path, "[delta]\n\tfeature-key = my-command S\n").unwrap();
+
+    assert_eq!(
+        saved_feature_keys(&path),
+        [
+            ("difftastic".into(), '*'),
+            ("line-numbers".into(), 'L'),
+            ("my-command".into(), 'S'),
+            ("render-markdown".into(), '#')
+        ]
+    );
+}
+
+#[test]
+fn a_feature_key_of_none_unsets_a_default_key() {
+    let dir = temp_dir::TempDir::new().unwrap();
+    let path = dir.path().join("gitconfig");
+    fs::write(&path, "[delta]\n\tfeature-key = side-by-side none\n").unwrap();
+
+    assert_eq!(
+        saved_feature_keys(&path),
+        [
+            ("difftastic".into(), '*'),
+            ("line-numbers".into(), 'L'),
+            ("render-markdown".into(), '#')
+        ]
+    );
 }
 
 #[test]
