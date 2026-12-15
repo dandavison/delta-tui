@@ -656,6 +656,7 @@ impl Screen {
             line_range,
             record_columns,
             heading,
+            details,
             ..
         } = &self.get_selected_item().data
         else {
@@ -685,6 +686,7 @@ impl Screen {
             line_indices,
             record_columns: record_columns.clone(),
             heading: *heading,
+            details: *details,
         }
     }
 
@@ -894,6 +896,10 @@ impl Screen {
             && headings
                 .iter()
                 .all(|&i| !self.collapsed.contains(&self.items[i].id));
+        let outline: HashSet<ItemId> = headings
+            .iter()
+            .flat_map(|&i| [self.items[i].id, self.items[i + 1].id])
+            .collect();
         let fold = if overview {
             bodies
         } else if contents {
@@ -901,9 +907,11 @@ impl Screen {
         } else {
             outermost
         };
-        self.collapsed.clear();
+        // Other folds, such as of `<details>` blocks, stay as they are, as org-mode's views
+        // leave drawers folded.
+        self.collapsed.retain(|id| !outline.contains(id));
         self.collapsed.extend(fold);
-        self.unfolded.clear();
+        self.unfolded.retain(|id| !outline.contains(id));
         if let Some(hidden_by) = self.hidden_by(self.cursor, 0) {
             self.cursor = self.heading_of(hidden_by);
         }
@@ -3246,6 +3254,7 @@ mod tests {
                             line_indices: vec![line_i],
                             record_columns: vec![0],
                             heading: None,
+                            details: false,
                         }
                     } else {
                         ItemData::default()

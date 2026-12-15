@@ -46,6 +46,9 @@ pub(crate) enum ItemData {
         /// For a heading of a markdown file shown whole, how many headings it is under. It folds
         /// the rows of its section.
         heading: Option<usize>,
+        /// Whether this is the first line of a `<details>` block of a markdown file shown whole.
+        /// It folds the rest of the block.
+        details: bool,
     },
     /// The text under a markdown heading, before its first subheading, which folds apart from
     /// the subheadings, as org-mode folds an entry's body. It has no row of its own.
@@ -173,6 +176,7 @@ impl ItemData {
                 | ItemData::RebaseTodo { .. }
                 | ItemData::ReviewThread { .. }
                 | ItemData::HunkLine { heading: Some(_), .. }
+                | ItemData::HunkLine { details: true, .. }
                 | ItemData::MarkdownBody
         )
     }

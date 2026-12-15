@@ -673,6 +673,7 @@ pub(crate) fn rendered_file_hunk_items(
                         line_indices,
                         record_columns: line.record_columns.clone(),
                         heading: None,
+                        details: false,
                     },
                     rendered: Some(Rc::new(rendered_spans(line))),
                     ..Default::default()
@@ -929,6 +930,7 @@ fn rendered_diff_items_with_markdown(
                         line_indices,
                         record_columns: line.record_columns.clone(),
                         heading: None,
+                        details: false,
                     },
                     rendered: Some(Rc::new(rendered_spans(line))),
                     ..Default::default()
@@ -1027,6 +1029,7 @@ fn rendered_diff_items_with_markdown(
                     line_indices,
                     record_columns: line.record_columns.clone(),
                     heading: None,
+                    details: false,
                 },
                 rendered: Some(Rc::new(rendered_spans(line))),
                 ..Default::default()
@@ -1229,6 +1232,97 @@ pub(crate) fn nest_under_markdown_headings(items: Vec<Item>, diff: &Diff) -> Vec
         }
     }
     nested
+}
+
+/// Nest the rows of a markdown file shown whole (as the one hunk of `diff`) under the first line
+/// of each `<details>` block they are in, so that the line folds the rest of the block, through
+/// its `</details>`. Each block starts folded unless it has the `open` attribute, as an HTML page
+/// shows it. Only a `<details>` tag at the start of a line counts.
+pub(crate) fn nest_under_markdown_details(items: Vec<Item>, diff: &Diff) -> Vec<Item> {
+    if diff.file_diffs.first().is_none_or(|f| f.hunks.is_empty()) {
+        return items;
+    }
+    let content = diff.hunk_content(0, 0);
+    let lines: Vec<&str> = content.lines().map(|l| &l[1..]).collect();
+    let blocks = markdown_details_blocks(&lines);
+    let path = crate::pr::file_path(diff, 0);
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let mut line: Option<usize> = None;
+    let mut nested = Vec::with_capacity(items.len());
+    for mut item in items {
+        if let ItemData::HunkLine {
+            line_i, details, ..
+        } = &mut item.data
+            && line != Some(*line_i)
+        {
+            line = Some(*line_i);
+            if let Some(open) = blocks.heads.get(*line_i).copied().flatten() {
+                *details = true;
+                item.default_collapsed = !open;
+                let text = lines[*line_i];
+                let earlier = seen.entry(text).or_default();
+                item.id = hash(("markdown details", &path, text, *earlier));
+                *earlier += 1;
+                item.depth += blocks.nesting[*line_i];
+                nested.push(item);
+                continue;
+            }
+        }
+        // The rest of a block's first line, such as its wrapped text, folds with the block.
+        item.depth += line.map_or(0, |line| {
+            blocks.nesting[line] + usize::from(blocks.heads[line].is_some())
+        });
+        nested.push(item);
+    }
+    nested
+}
+
+/// The `<details>` blocks of a markdown file's lines.
+struct DetailsBlocks {
+    /// For each line, whether it starts a `<details>` block and, if so, whether the block has
+    /// the `open` attribute.
+    heads: Vec<Option<bool>>,
+    /// For each line, how many blocks it is in, a block's first line not being in it and its
+    /// `</details>` line being in it. A block with no `</details>` runs to the end of the file.
+    nesting: Vec<usize>,
+}
+
+/// The `<details>` blocks of `lines`, ignoring tags in fenced code blocks and a block that opens
+/// and closes on one line.
+fn markdown_details_blocks(lines: &[&str]) -> DetailsBlocks {
+    let mut fence: Option<&str> = None;
+    let mut depth = 0;
+    let mut heads = Vec::with_capacity(lines.len());
+    let mut nesting = Vec::with_capacity(lines.len());
+    for line in lines {
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        let trimmed = line.trim_start_matches(' ');
+        let mut head = None;
+        nesting.push(depth);
+        if indent <= 3
+            && let Some(mark) = ["```", "~~~"].into_iter().find(|f| trimmed.starts_with(f))
+            && fence.is_none_or(|open| open == mark)
+        {
+            fence = if fence.is_some() { None } else { Some(mark) };
+        } else if fence.is_none() && indent <= 3 {
+            if let Some(attrs) = trimmed.strip_prefix("<details")
+                && attrs.starts_with(['>', ' ', '\t'])
+                && !attrs.contains("</details>")
+            {
+                let attrs = &attrs[..attrs.find('>').unwrap_or(attrs.len())];
+                head = Some(
+                    attrs
+                        .split_whitespace()
+                        .any(|attr| attr == "open" || attr.starts_with("open=")),
+                );
+                depth += 1;
+            } else if trimmed.starts_with("</details>") && depth > 0 {
+                depth -= 1;
+            }
+        }
+        heads.push(head);
+    }
+    DetailsBlocks { heads, nesting }
 }
 
 /// The level and text of each of `lines` that is an ATX heading outside a fenced code block.

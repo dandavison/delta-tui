@@ -324,6 +324,7 @@ pub(crate) fn with_threads(
                 line_indices,
                 record_columns,
                 heading,
+                details,
                 ..
             } => {
                 let hunk = (diff_ptr, *file_i, *hunk_i);
@@ -352,8 +353,14 @@ pub(crate) fn with_threads(
                     }
                 }
                 // A thread on a markdown heading goes in the heading's body (see
-                // `items::nest_under_markdown_headings`), so that it folds with it.
-                let thread_depth = item.depth + if heading.is_some() { 2 } else { 0 };
+                // `items::nest_under_markdown_headings`), and one on the first line of a
+                // `<details>` block goes in the block, so that it folds with it.
+                let thread_depth = item.depth
+                    + if heading.is_some() {
+                        2
+                    } else {
+                        usize::from(*details)
+                    };
                 hunk_of.insert(i, (hunk, thread_depth));
                 last_line = Some(LineRow {
                     depth: item.depth,

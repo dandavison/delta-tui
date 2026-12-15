@@ -794,7 +794,10 @@ fn built(
                 let drawn = if *whole_file
                     && crate::diff_renderer::is_markdown_path(&crate::pr::file_path(&diff, 0))
                 {
-                    items::nest_under_markdown_headings(drawn, &diff)
+                    items::nest_under_markdown_details(
+                        items::nest_under_markdown_headings(drawn, &diff),
+                        &diff,
+                    )
                 } else {
                     drawn
                 };

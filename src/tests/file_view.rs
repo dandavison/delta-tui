@@ -1844,3 +1844,90 @@ fn an_agents_updates_take_the_message_area_as_they_arrive() {
     .unwrap();
     wait_for(&mut ctx, &mut app, "claude: Hello there");
 }
+
+/// A markdown file with a `<details>` block, which an HTML page shows folded; one with `open`,
+/// which it shows unfolded; and a `<details>` line in a code block, which is not one.
+const DETAILS: &str = "# One\nbefore\n\n<details><summary>d2 source</summary>\n\n```d2\nx -> y\n```\n\n</details>\n\nafter\n\n<details open><summary>open one</summary>\n\nshown text\n\n</details>\n\n```\n<details>\n```\ncode after\n";
+
+/// A markdown `<details>` block in the file view starts folded to its first line, unless it has
+/// `open`, and `tab` on that line unfolds and folds it.
+fn assert_markdown_details_fold(ctx: &mut TestContext, app: &mut crate::app::App) {
+    ctx.update(app, keys(".notes<enter>"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("before"), "{screen}");
+    assert!(screen.contains("d2 source"), "{screen}");
+    assert!(!screen.contains("x -> y"), "{screen}");
+    assert!(screen.contains("after"), "{screen}");
+    assert!(screen.contains("open one"), "{screen}");
+    assert!(screen.contains("shown text"), "{screen}");
+    assert!(screen.contains("code after"), "{screen}");
+    assert!(row_of(&screen, "d2 source").ends_with('…'), "{screen}");
+
+    ctx.update(app, keys("/d2 source<enter><tab>"));
+    let screen = ctx.redact_buffer();
+    assert!(cursor_row(ctx).contains("d2 source"), "{screen}");
+    assert!(screen.contains("x -> y"), "{screen}");
+    assert!(screen.contains("after"), "{screen}");
+
+    ctx.update(app, keys("<tab>"));
+    let screen = ctx.redact_buffer();
+    assert!(!screen.contains("x -> y"), "{screen}");
+    assert!(screen.contains("after"), "{screen}");
+}
+
+#[test]
+fn markdown_details_fold_in_the_file_view() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    commit(&ctx.dir, "notes.md", DETAILS);
+    let mut app = init_app(&mut ctx);
+    assert_markdown_details_fold(&mut ctx, &mut app);
+}
+
+#[test]
+fn rendered_markdown_details_fold_in_the_file_view() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    commit(&ctx.dir, "notes.md", DETAILS);
+    ctx.config().general.markdown_renderer = super::markdown::fake_markdown_renderer();
+    let mut app = init_app(&mut ctx);
+    assert_markdown_details_fold(&mut ctx, &mut app);
+}
+
+/// `shift+tab` steps through the views of a markdown file's headings and leaves its `<details>`
+/// blocks folded as they were.
+#[test]
+fn shift_tab_leaves_markdown_details_folded() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    commit(&ctx.dir, "notes.md", DETAILS);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys(".notes<enter><backtab><backtab><backtab>"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("before"), "{screen}");
+    assert!(screen.contains("d2 source"), "{screen}");
+    assert!(!screen.contains("x -> y"), "{screen}");
+    assert!(screen.contains("shown text"), "{screen}");
+}
+
+/// A comment on a `<details>` line folds with the block.
+#[test]
+fn a_comment_on_a_markdown_details_line_folds_with_it() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    commit(&ctx.dir, "notes.md", DETAILS);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(
+        &mut app,
+        keys(".notes<enter>/d2 source<enter>ion details<ctrl+s><up>"),
+    );
+    let screen = ctx.redact_buffer();
+    assert!(cursor_row(&ctx).contains("d2 source"), "{screen}");
+    assert!(screen.contains("on details"), "{screen}");
+    ctx.update(&mut app, keys("<tab>"));
+    let screen = ctx.redact_buffer();
+    assert!(!screen.contains("on details"), "{screen}");
+    assert!(screen.contains("after"), "{screen}");
+}
