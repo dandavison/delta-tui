@@ -4272,6 +4272,51 @@ fn a_thread_stops_pulsing_when_the_agent_listens_again() {
     listened(listen);
 }
 
+/// A thread an agent is working on pulses again when its PR is closed and opened again.
+#[test]
+fn a_thread_pulses_when_its_pr_is_opened_again() {
+    use crate::style::Color;
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    super::pr::with_options(&mut ctx, PULSE_OPTIONS);
+    let mut app = init_app(&mut ctx);
+    ctx.update(
+        &mut app,
+        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+    );
+    review_cli(&ctx.dir, &["listen"]);
+    let since = delivered_at(&ctx, 0);
+
+    ctx.update(&mut app, keys("qRR/hello<enter>"));
+
+    draw_at(&mut ctx, &mut app, since);
+    assert_eq!(bar_color(&ctx, "hello"), Color::Red);
+}
+
+/// A thread an agent is working on pulses in a delta tui started after the one that sent the
+/// message has exited.
+#[test]
+fn a_thread_pulses_in_a_later_delta_tui() {
+    use crate::style::Color;
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    super::pr::with_options(&mut ctx, PULSE_OPTIONS);
+    let mut app = init_app(&mut ctx);
+    ctx.update(
+        &mut app,
+        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+    );
+    review_cli(&ctx.dir, &["listen"]);
+    let since = delivered_at(&ctx, 0);
+    drop(app);
+
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/hello<enter>"));
+
+    draw_at(&mut ctx, &mut app, since);
+    assert_eq!(bar_color(&ctx, "hello"), Color::Red);
+}
+
 /// A message about the whole PR pulses the threads the agent is to answer: those whose last
 /// comment is mine.
 #[test]
