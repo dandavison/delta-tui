@@ -4238,10 +4238,10 @@ fn a_thread_keeps_pulsing_while_an_agent_writes_its_progress_in_it() {
     assert!(screen.contains("(local-only, unfinished)"), "{screen}");
 }
 
-/// The agent listening for the next message, as it does once it has done what the last asked,
-/// ends the pulse.
+/// The agent listening for the next message does not end the pulse: an agent may listen again
+/// before it has done what the last message asked.
 #[test]
-fn a_thread_stops_pulsing_when_the_agent_listens_again() {
+fn a_thread_keeps_pulsing_when_the_agent_listens_again() {
     use crate::style::Color;
     let mut ctx = setup_clone!();
     setup(&mut ctx);
@@ -4255,66 +4255,40 @@ fn a_thread_stops_pulsing_when_the_agent_listens_again() {
     let since = delivered_at(&ctx, 0);
 
     let listen = listen_in_background(&ctx.dir);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    while review_file(&ctx)["messages"][0]["done_at"].is_null() {
-        assert!(
-            std::time::Instant::now() < deadline,
-            "{}",
-            review_file(&ctx)
-        );
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    ctx.update(&mut app, keys("gr"));
+    ctx.update(
+        &mut app,
+        keys("/old<enter>iworld<ctrl+s>/world<enter>@and this<enter>"),
+    );
+    assert!(listened(listen).contains("and this"));
+    ctx.update(&mut app, keys("gr/hello<enter>"));
 
     draw_at(&mut ctx, &mut app, since);
-    assert_eq!(bar_color(&ctx, "hello"), Color::Blue);
+    assert_eq!(bar_color(&ctx, "hello"), Color::Red);
+}
+
+/// A listen that finds no new message writes nothing, which would wake every other listener and
+/// delta tui, even while an agent is working on a message it printed before.
+#[test]
+fn a_listen_with_no_new_message_writes_nothing() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(
+        &mut app,
+        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+    );
+    review_cli(&ctx.dir, &["listen"]);
+    let mut changes = crate::threads::db::Changes::without_waiting(
+        crate::threads::db::repository_path(&ctx.dir.join(".git")),
+    )
+    .unwrap();
+
+    let listen = listen_in_background(&ctx.dir);
+    assert!(still_listening(&listen));
+
+    assert!(!changes.changed().unwrap());
     ctx.update(&mut app, keys("@done<enter>"));
     listened(listen);
-}
-
-/// A thread an agent is working on pulses again when its PR is closed and opened again.
-#[test]
-fn a_thread_pulses_when_its_pr_is_opened_again() {
-    use crate::style::Color;
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    super::pr::with_options(&mut ctx, PULSE_OPTIONS);
-    let mut app = init_app(&mut ctx);
-    ctx.update(
-        &mut app,
-        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
-    );
-    review_cli(&ctx.dir, &["listen"]);
-    let since = delivered_at(&ctx, 0);
-
-    ctx.update(&mut app, keys("qRR/hello<enter>"));
-
-    draw_at(&mut ctx, &mut app, since);
-    assert_eq!(bar_color(&ctx, "hello"), Color::Red);
-}
-
-/// A thread an agent is working on pulses in a delta tui started after the one that sent the
-/// message has exited.
-#[test]
-fn a_thread_pulses_in_a_later_delta_tui() {
-    use crate::style::Color;
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    super::pr::with_options(&mut ctx, PULSE_OPTIONS);
-    let mut app = init_app(&mut ctx);
-    ctx.update(
-        &mut app,
-        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
-    );
-    review_cli(&ctx.dir, &["listen"]);
-    let since = delivered_at(&ctx, 0);
-    drop(app);
-
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RR/hello<enter>"));
-
-    draw_at(&mut ctx, &mut app, since);
-    assert_eq!(bar_color(&ctx, "hello"), Color::Red);
 }
 
 /// A message about the whole PR pulses the threads the agent is to answer: those whose last

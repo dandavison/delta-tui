@@ -1116,8 +1116,7 @@ pub(crate) const OPTIONS: [CommentOption; 15] = [
     CommentOption {
         name: "comment-pulse-timeout",
         description: "How many seconds a thread pulses for at most, from when an agent starts on \
-                      a message about it. It stops sooner when an agent replies in the thread, \
-                      or listens for the next message.",
+                      a message about it. It stops sooner when an agent replies in the thread.",
         default: Some("600"),
     },
 ];

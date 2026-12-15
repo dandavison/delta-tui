@@ -1099,13 +1099,14 @@ impl WorkspaceThreads {
         Ok(())
     }
 
-    /// Take undelivered messages matching `agent`, marking them delivered, and mark earlier
-    /// delivered messages matching `agent` done.
+    /// Take undelivered messages matching `agent`, marking them delivered.
     pub(crate) fn take_messages(&self, agent: Option<&str>) -> Res<Vec<WorkspaceMessage>> {
-        if self.read_file()?.messages.iter().all(|m| {
-            !message_matches_listener(m.to.as_deref(), agent)
-                || (m.delivered_at.is_some() && m.done_at.is_some())
-        }) {
+        if self
+            .read_file()?
+            .messages
+            .iter()
+            .all(|m| !message_matches_listener(m.to.as_deref(), agent) || m.delivered_at.is_some())
+        {
             return Ok(vec![]);
         }
         let now = chrono::Local::now().fixed_offset();
@@ -1115,9 +1116,7 @@ impl WorkspaceThreads {
                 if !message_matches_listener(message.to.as_deref(), agent) {
                     continue;
                 }
-                if message.delivered_at.is_some() && message.done_at.is_none() {
-                    message.done_at = Some(now);
-                } else if message.delivered_at.is_none() {
+                if message.delivered_at.is_none() {
                     message.delivered_at = Some(now);
                     taken.push(WorkspaceMessage {
                         id: message.id.clone(),

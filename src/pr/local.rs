@@ -2284,14 +2284,15 @@ impl LocalBackend {
     }
 
     /// The messages to agents matching `agent` that no `listen` has printed, marked printed.
-    /// Those printed before (matching `agent`) are marked done, as the agent listening again has
-    /// done what they asked.
     pub(crate) fn take_messages(&self, agent: Option<&str>) -> Res<Vec<Message>> {
         // Looked for first without writing, which would wake every listener.
-        if self.store.read()?.messages.iter().all(|m| {
-            !message_matches_listener(m.to.as_deref(), agent)
-                || (m.delivered_at.is_some() && m.done_at.is_some())
-        }) {
+        if self
+            .store
+            .read()?
+            .messages
+            .iter()
+            .all(|m| !message_matches_listener(m.to.as_deref(), agent) || m.delivered_at.is_some())
+        {
             return Ok(vec![]);
         }
         let now = chrono::Local::now().fixed_offset();
@@ -2302,9 +2303,7 @@ impl LocalBackend {
                 if !message_matches_listener(message.to.as_deref(), agent) {
                     continue;
                 }
-                if message.delivered_at.is_some() && message.done_at.is_none() {
-                    message.done_at = Some(now);
-                } else if message.delivered_at.is_none() {
+                if message.delivered_at.is_none() {
                     let version = match message_version(message) {
                         Ok(version) => version,
                         Err(e) => {

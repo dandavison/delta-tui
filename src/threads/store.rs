@@ -109,8 +109,7 @@ pub(crate) struct Anchor {
     pub commit_anchor: Option<CommitAnchor>,
 }
 
-/// A message from the user to an agent, recorded on disk until `delta tui threads listen` prints
-/// it and the agent listens again.
+/// A message from the user to an agent.
 #[derive(Serialize, Deserialize)]
 pub(crate) struct StoredMessage {
     pub id: String,
@@ -132,7 +131,8 @@ pub(crate) struct StoredMessage {
     /// then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_at: Option<chrono::DateTime<chrono::FixedOffset>>,
-    /// When the agent listened for the next message, having done what this one asked.
+    /// When the agent replied in the message's thread, answered the message, or said it had
+    /// finished with `threads progress --done`, or when `send-message-command` exited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     /// Short label for the task (e.g. `"walkthrough"`), when sent from a named prompt.
