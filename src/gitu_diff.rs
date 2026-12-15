@@ -252,10 +252,12 @@ impl<'a> fmt::Debug for Parser<'a> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let cursor = self.cursor;
         // TODO Need to handle invalid unicode
-        let line_start = self.input[..cursor].rfind('\n').unwrap_or(0);
-        let line_end = self.input[line_start..]
+        let line_start = self.input[..cursor]
+            .rfind('\n')
+            .map_or(0, |index| index + 1);
+        let line_end = self.input[cursor..]
             .find('\n')
-            .unwrap_or(self.input.len());
+            .map_or(self.input.len(), |offset| cursor + offset);
         let line = &self.input[line_start..line_end];
         f.write_fmt(format_args!("{}\n", line))?;
         for _ in line_start..cursor {
@@ -1047,7 +1049,15 @@ mod tests {
             +++ b/file.txt\n\
             foo\n";
         let mut parser = Parser::new(input);
-        assert!(parser.parse_diff().is_err());
+        let error = parser.parse_diff().unwrap_err();
+        assert!(error.to_string().ends_with("foo\n^"), "{error}");
+    }
+
+    #[test]
+    fn formats_cursor_on_last_line_without_newline() {
+        let mut parser = Parser::new("a longer header\nword");
+        parser.cursor = parser.input.find("ord").unwrap();
+        assert_eq!(format!("{parser:?}"), "word\n ^");
     }
 
     #[test]
