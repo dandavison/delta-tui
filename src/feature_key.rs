@@ -1,9 +1,13 @@
 //! The key of a feature, command, view or agent prompt (`feature-key`): one key, written as a
-//! single character or as `bind` writes keys, such as `ctrl+p`.
+//! single character or as `bind` writes keys, such as `ctrl+p`, or `none`, which unsets a
+//! default key.
 
 use crossterm::event::{KeyCode, KeyModifiers};
 use serde::{Deserialize, Deserializer, de};
-use std::fmt;
+use std::{collections::BTreeMap, fmt};
+
+/// What unsets a default feature key.
+pub(crate) const NONE: &str = "none";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FeatureKey {
@@ -107,6 +111,31 @@ impl<'de> Deserialize<'de> for FeatureKey {
         let input = String::deserialize(deserializer)?;
         Self::parse(&input).map_err(de::Error::custom)
     }
+}
+
+/// A feature's entry in `feature_keys`: its key, or `none`.
+pub(crate) struct Entry(pub Option<FeatureKey>);
+
+impl<'de> Deserialize<'de> for Entry {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let input = String::deserialize(deserializer)?;
+        if input == NONE {
+            return Ok(Self(None));
+        }
+        FeatureKey::parse(&input)
+            .map(|key| Self(Some(key)))
+            .map_err(de::Error::custom)
+    }
+}
+
+/// `feature_keys` less the features whose entry is `none`.
+pub(crate) fn deserialize_keys<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BTreeMap<String, FeatureKey>, D::Error> {
+    Ok(BTreeMap::<String, Entry>::deserialize(deserializer)?
+        .into_iter()
+        .filter_map(|(feature, Entry(key))| Some((feature, key?)))
+        .collect())
 }
 
 #[cfg(test)]

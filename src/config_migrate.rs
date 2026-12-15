@@ -326,14 +326,7 @@ mod tests {
             general.commands["send"],
             "redis-cli XADD delta '*' message {input}"
         );
-        assert_eq!(
-            general
-                .diff_renderer
-                .feature_keys
-                .iter()
-                .collect::<Vec<_>>(),
-            [(&"diff".to_owned(), &'D'.into())]
-        );
+        assert_eq!(general.diff_renderer.feature_keys["diff"], 'D');
         let quit: Vec<&str> = config
             .bindings
             .list(&crate::menu::Menu::Root)

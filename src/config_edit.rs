@@ -11,10 +11,10 @@ use crate::{Res, config_git, error::Error, feature_key::FeatureKey};
 use std::{collections::BTreeMap, path::Path, process::Command};
 
 /// Make the feature keys in git config go from `before` to `after`: a feature whose key changed
-/// loses its `feature-key` entries in every section, and gets one with its new key, if it has
-/// one. An entry for a feature whose key did not change stays as written, so a feature key
-/// kept in a feature not in force is left alone. With no feature keys in git config, all of
-/// `after` is written, since the keys in git config replace gitu's default ones.
+/// loses its `feature-key` entries in every section, and gets one with its new key, or `none`
+/// for a default key unset, unless its key is now its default one. An entry for a feature whose
+/// key did not change stays as written, so a feature key kept in a feature not in force is left
+/// alone.
 pub(crate) fn set_feature_keys(
     dir: &Path,
     before: &BTreeMap<String, FeatureKey>,
@@ -110,13 +110,7 @@ fn set_feature_keys_with(
         .collect();
     let existing = entries(git, config_git::FEATURE_KEY)?;
     let (file, name) = target(git, &existing, config_git::FEATURE_KEY)?;
-    // With none in git config, the default keys are in force, and the keys written are all of
-    // them, since they replace the defaults.
-    let changed: Vec<&String> = if existing.is_empty() {
-        after.keys().collect()
-    } else {
-        changed
-    };
+    let defaults = crate::config::default_feature_keys();
     let feature_of = |entry: &Entry| entry.value.split_whitespace().next().map(str::to_owned);
     for entry in &existing {
         if feature_of(entry).is_some_and(|feature| changed.contains(&&feature)) {
@@ -133,16 +127,17 @@ fn set_feature_keys_with(
     }
     let mut added = vec![];
     for feature in changed {
-        if let Some(key) = after.get(feature)
-            && !added.contains(&feature)
-        {
-            added.push(feature);
-            run(git().args(["config"]).args(&file).args([
-                "--add",
-                &name,
-                &format!("{feature} {key}"),
-            ]))?;
+        let key = after.get(feature);
+        if key == defaults.get(feature) || added.contains(&feature) {
+            continue;
         }
+        added.push(feature);
+        let key = key.map_or(crate::feature_key::NONE.to_owned(), ToString::to_string);
+        run(git().args(["config"]).args(&file).args([
+            "--add",
+            &name,
+            &format!("{feature} {key}"),
+        ]))?;
     }
     Ok(())
 }
@@ -248,7 +243,12 @@ mod tests {
 
         assert_eq!(
             repo.feature_keys("global.gitconfig"),
-            [("side-by-side".into(), 'e')]
+            [
+                ("difftastic".into(), '*'),
+                ("line-numbers".into(), 'L'),
+                ("render-markdown".into(), '#'),
+                ("side-by-side".into(), 'e')
+            ]
         );
     }
 
@@ -271,7 +271,12 @@ mod tests {
         );
         assert_eq!(
             repo.feature_keys("delta.gitconfig"),
-            [("side-by-side".into(), 'e')]
+            [
+                ("difftastic".into(), '*'),
+                ("line-numbers".into(), 'L'),
+                ("render-markdown".into(), '#'),
+                ("side-by-side".into(), 'e')
+            ]
         );
     }
 
@@ -314,7 +319,12 @@ mod tests {
         assert!(written.starts_with(mine), "{written}");
         assert_eq!(
             repo.feature_keys("global.gitconfig"),
-            [("line-numbers".into(), 'w'), ("side-by-side".into(), 'e')]
+            [
+                ("difftastic".into(), '*'),
+                ("line-numbers".into(), 'w'),
+                ("render-markdown".into(), '#'),
+                ("side-by-side".into(), 'e')
+            ]
         );
     }
 
@@ -330,7 +340,11 @@ mod tests {
 
         assert_eq!(
             repo.feature_keys("global.gitconfig"),
-            [("line-numbers".into(), 'w')]
+            [
+                ("difftastic".into(), '*'),
+                ("line-numbers".into(), 'w'),
+                ("render-markdown".into(), '#')
+            ]
         );
     }
 
@@ -346,7 +360,11 @@ mod tests {
 
         assert_eq!(
             repo.feature_keys("global.gitconfig"),
-            [("line-numbers".into(), 'e')]
+            [
+                ("difftastic".into(), '*'),
+                ("line-numbers".into(), 'e'),
+                ("render-markdown".into(), '#')
+            ]
         );
     }
 
@@ -363,7 +381,12 @@ mod tests {
 
         assert_eq!(
             repo.feature_keys_with("global.gitconfig", Some("+other")),
-            [("line-numbers".into(), 'Q'), ("side-by-side".into(), 'W')]
+            [
+                ("difftastic".into(), '*'),
+                ("line-numbers".into(), 'Q'),
+                ("render-markdown".into(), '#'),
+                ("side-by-side".into(), 'W')
+            ]
         );
     }
 
@@ -394,7 +417,7 @@ mod tests {
 
         repo.set_feature_keys(&[], &[("side-by-side", 'S')]);
 
-        assert_eq!(repo.read("global.gitconfig"), "[delta]\n");
+        assert_eq!(repo.read("global.gitconfig"), "");
     }
 
     /// A config kept in a dotfiles repo is often a link into it.
@@ -422,7 +445,12 @@ mod tests {
         );
         assert_eq!(
             repo.feature_keys("dotfiles.gitconfig"),
-            [("side-by-side".into(), 'e')]
+            [
+                ("difftastic".into(), '*'),
+                ("line-numbers".into(), 'L'),
+                ("render-markdown".into(), '#'),
+                ("side-by-side".into(), 'e')
+            ]
         );
     }
 }

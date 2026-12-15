@@ -410,7 +410,7 @@ pub struct DiffRendererConfig {
     /// Keys that toggle a feature from `renderer_features` before anything is
     /// typed to filter it, by feature, or run a command from
     /// `general.commands` or open a view from `general.views`, by its name.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "crate::feature_key::deserialize_keys")]
     pub feature_keys: BTreeMap<String, FeatureKey>,
     /// The theme overlaid on the user's own delta configuration: a feature that
     /// sets `dark` or `light`, as delta defines a theme.
@@ -917,9 +917,13 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
         .map_err(Box::new)
         .map_err(Error::Config)?;
     let users = |path: &str| git.contains(path) || file.contains(path);
-    if let Some(feature_keys) = users_feature_keys(&git)?.or(users_feature_keys(&file)?) {
-        general.diff_renderer.feature_keys = feature_keys;
-    }
+    drop_default_keys_taken(
+        &mut general.diff_renderer.feature_keys,
+        &users_feature_keys(&file)?
+            .into_iter()
+            .chain(users_feature_keys(&git)?)
+            .collect(),
+    );
     let mut binding_errors = Vec::new();
     let default_menus = Bindings::menus(default_bindings.menus, &mut binding_errors);
     let menus = Bindings::menus(bindings_config.menus, &mut binding_errors);
@@ -941,17 +945,37 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
     })
 }
 
-/// The feature keys in one layer of the user's config, which are all of them
-/// rather than additions to those under it, so that a key can be unset.
-fn users_feature_keys(figment: &Figment) -> Res<Option<BTreeMap<String, FeatureKey>>> {
+/// The feature keys set in one layer of the user's config, `none` included.
+fn users_feature_keys(figment: &Figment) -> Res<BTreeMap<String, Option<FeatureKey>>> {
     if !figment.contains(FEATURE_KEYS) {
-        return Ok(None);
+        return Ok(BTreeMap::new());
     }
     figment
-        .extract_inner(FEATURE_KEYS)
-        .map(Some)
+        .extract_inner::<BTreeMap<String, crate::feature_key::Entry>>(FEATURE_KEYS)
+        .map(|keys| {
+            keys.into_iter()
+                .map(|(feature, entry)| (feature, entry.0))
+                .collect()
+        })
         .map_err(Box::new)
         .map_err(Error::Config)
+}
+
+/// Remove from `feature_keys`, the user's over the default ones, each default key that `users`
+/// gives to another feature.
+fn drop_default_keys_taken(
+    feature_keys: &mut BTreeMap<String, FeatureKey>,
+    users: &BTreeMap<String, Option<FeatureKey>>,
+) {
+    let taken: Vec<FeatureKey> = users.values().flatten().copied().collect();
+    feature_keys.retain(|feature, key| users.contains_key(feature) || !taken.contains(key));
+}
+
+/// gitu's default feature keys.
+pub(crate) fn default_feature_keys() -> BTreeMap<String, FeatureKey> {
+    Figment::from(Toml::string(DEFAULT_CONFIG))
+        .extract_inner::<BTreeMap<String, FeatureKey>>(FEATURE_KEYS)
+        .expect("the default feature keys")
 }
 
 pub fn config_path() -> PathBuf {
@@ -1286,20 +1310,11 @@ mod tests {
         );
     }
 
-    /// A feature key is the feature's own name, dashes and all, then the key, and as in the gitu
-    /// config file they replace the default ones.
+    /// A feature key is the feature's own name, dashes and all, then the key.
     #[test]
     fn git_config_sets_feature_keys_by_feature_name() {
         let config = configured("", "[delta]\n\tfeature-key = my-feature e\n");
-        assert_eq!(
-            config
-                .general
-                .diff_renderer
-                .feature_keys
-                .into_iter()
-                .collect::<Vec<_>>(),
-            [("my-feature".to_string(), 'e'.into())]
-        );
+        assert_eq!(config.general.diff_renderer.feature_keys["my-feature"], 'e');
     }
 
     /// A feature key can be written as `bind` writes keys, with modifiers.
