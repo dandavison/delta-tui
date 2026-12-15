@@ -194,12 +194,13 @@ impl Bindings {
         self
     }
 
-    /// Apply user-configured `feature_keys`: a feature key steals any conflicting default
-    /// top-level binding, while a conflict with a user-set top-level binding is recorded in
-    /// `errors` and that feature key is dropped.
+    /// Apply `feature_keys`: a feature key steals any conflicting default top-level binding,
+    /// while one that conflicts with a user-set top-level binding is dropped, and recorded in
+    /// `errors` if the user set it too (`set_by_user`).
     pub(crate) fn apply_feature_keys(
         &mut self,
         feature_keys: &mut BTreeMap<String, FeatureKey>,
+        set_by_user: &dyn Fn(&str) -> bool,
         errors: &mut Vec<String>,
     ) {
         let mut stolen: Vec<Vec<(KeyModifiers, KeyCode)>> = Vec::new();
@@ -210,6 +211,9 @@ impl Bindings {
                 .iter()
                 .any(|b| b.menu == Menu::Root && b.set_by_user && keys_conflict(&b.keys, &seq));
             if conflicts_with_user {
+                if !set_by_user(feature) {
+                    return false;
+                }
                 errors.push(format!(
                     "- general.diff_renderer.feature_keys.{feature} = {key} (bound already)"
                 ));

@@ -917,13 +917,11 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
         .map_err(Box::new)
         .map_err(Error::Config)?;
     let users = |path: &str| git.contains(path) || file.contains(path);
-    drop_default_keys_taken(
-        &mut general.diff_renderer.feature_keys,
-        &users_feature_keys(&file)?
-            .into_iter()
-            .chain(users_feature_keys(&git)?)
-            .collect(),
-    );
+    let users_keys: BTreeMap<String, Option<FeatureKey>> = users_feature_keys(&file)?
+        .into_iter()
+        .chain(users_feature_keys(&git)?)
+        .collect();
+    drop_default_keys_taken(&mut general.diff_renderer.feature_keys, &users_keys);
     let mut binding_errors = Vec::new();
     let default_menus = Bindings::menus(default_bindings.menus, &mut binding_errors);
     let menus = Bindings::menus(bindings_config.menus, &mut binding_errors);
@@ -932,7 +930,11 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
         |path| users(&format!("bindings.{path}")),
         &mut binding_errors,
     );
-    bindings.apply_feature_keys(&mut general.diff_renderer.feature_keys, &mut binding_errors);
+    bindings.apply_feature_keys(
+        &mut general.diff_renderer.feature_keys,
+        &|feature| users_keys.contains_key(feature),
+        &mut binding_errors,
+    );
     let picker_bindings = PickerBindings::from_config(bindings_config.picker, &mut binding_errors);
 
     Ok(Config {
