@@ -578,6 +578,51 @@ fn comment_submit_and_message_saves_comment_and_sends_agent_message() {
     );
 }
 
+/// `@@` typed in the comment box saves the comment, without the `@@`, and sends the agent a
+/// message about its thread.
+#[test]
+fn at_at_saves_the_comment_and_messages_the_agent() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys(".notes<enter>/hello<enter>iexplain this@@"));
+
+    let review = files_review(&ctx);
+    assert_eq!(review["threads"].as_array().unwrap().len(), 1, "{review}");
+    let thread_id = review["threads"][0]["id"].as_str().unwrap();
+    assert_eq!(
+        review["threads"][0]["comments"][0]["body"].as_str(),
+        Some("explain this")
+    );
+    let messages = review["messages"].as_array().unwrap();
+    assert_eq!(messages.len(), 1, "{review}");
+    assert_eq!(messages[0]["thread"].as_str(), Some(thread_id));
+}
+
+/// `@@` pasted into the comment box is text.
+#[test]
+fn at_at_pasted_into_the_comment_box_is_text() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys(".notes<enter>/hello<enter>i"));
+
+    ctx.update(
+        &mut app,
+        vec![crossterm::event::Event::Paste("@@ -1 +1 @@".into())],
+    );
+    ctx.update(&mut app, keys("<enter>"));
+
+    let review = files_review(&ctx);
+    assert_eq!(
+        review["threads"][0]["comments"][0]["body"].as_str(),
+        Some("@@ -1 +1 @@"),
+        "{review}"
+    );
+    assert!(review["messages"].is_null(), "{review}");
+}
+
 /// By default in the comment box, `enter` saves the comment while `shift+enter` and `ctrl+j`
 /// insert newlines.
 #[test]
@@ -647,6 +692,12 @@ fn help_in_file_view_shows_comments_and_comment_editor_without_pr_only_keys() {
     assert!(screen.contains("Comment editor"), "{screen}");
     assert!(screen.contains("Save comment"), "{screen}");
     assert!(screen.contains("Insert newline"), "{screen}");
+    assert!(
+        screen
+            .lines()
+            .any(|line| line.contains("@@") && line.contains("Save comment and message agent")),
+        "{screen}"
+    );
     assert!(!screen.contains("Toggle viewed"), "{screen}");
     assert!(!screen.contains("Open in GitHub"), "{screen}");
 

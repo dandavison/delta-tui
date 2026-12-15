@@ -406,6 +406,25 @@ mod tests {
     }
 
     #[test]
+    fn at_typed_twice_takes_both_out_and_submits_and_messages() {
+        let mut area = typed("ab@");
+        assert_eq!(
+            press(&mut area, KeyCode::Char('@')),
+            Outcome::SubmitAndMessage
+        );
+        assert_eq!(area.value(), "ab");
+    }
+
+    #[test]
+    fn at_typed_after_an_at_the_cursor_moved_to_is_text() {
+        let mut area = typed("@");
+        press(&mut area, KeyCode::Left);
+        press(&mut area, KeyCode::Right);
+        assert_eq!(press(&mut area, KeyCode::Char('@')), Outcome::Edited);
+        assert_eq!(area.value(), "@@");
+    }
+
+    #[test]
     fn enter_starts_a_new_line() {
         let mut area = typed("ab");
         assert_eq!(press(&mut area, KeyCode::Enter), Outcome::Edited);
