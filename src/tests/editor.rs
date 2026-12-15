@@ -376,6 +376,21 @@ fn the_help_menu_sets_feature_keys_apart_from_submenus() {
     insta::assert_snapshot!(ctx.redact_buffer());
 }
 
+/// A default feature key gives way, without an error, to a top-level binding the user sets.
+#[test]
+fn a_users_binding_takes_a_default_feature_key() {
+    let config =
+        crate::config::configured_with("", "[delta]\n\tbind = root.quit S\n", None).unwrap();
+    assert_eq!(config.binding_errors, Vec::<String>::new());
+    assert!(
+        !config
+            .general
+            .diff_renderer
+            .feature_keys
+            .contains_key("side-by-side")
+    );
+}
+
 /// A feature key that conflicts with a user-set top-level binding records a binding error and is
 /// dropped, without preventing startup.
 #[test]
