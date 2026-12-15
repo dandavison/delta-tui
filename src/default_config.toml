@@ -49,7 +49,7 @@ verbose_branch_status = true
 inline_images = "none"
 
 # The most of the screen's height an image takes. A bigger one is scaled down.
-inline_image_max_height = "100%"
+inline_image_max_height = "75%"
 
 # Briefly flash `<feature>: on` or `<feature>: off` when toggling a feature via hotkey.
 flash_feature_toggle = true

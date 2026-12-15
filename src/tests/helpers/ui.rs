@@ -63,7 +63,7 @@ impl TestContext {
         Self::setup_clone_sized(test_name, (120, 20))
     }
 
-    fn setup_clone_sized(test_name: &str, size: (u16, u16)) -> Self {
+    pub fn setup_clone_sized(test_name: &str, size: (u16, u16)) -> Self {
         let term = TermBackend::Test {
             buffer: TestBuffer::new(size.0, size.1),
             events: vec![],

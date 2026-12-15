@@ -128,6 +128,33 @@ fn an_image_is_no_higher_than_inline_image_max_height() {
     );
 }
 
+/// By default an image takes at most three quarters of the screen's height, which leaves room for
+/// the text around it: 30 of 40 rows.
+#[test]
+fn an_image_is_no_higher_than_three_quarters_of_the_screen_by_default() {
+    let mut ctx = TestContext::setup_clone_sized(function_name!(), (80, 40));
+    png(&ctx, "doc/tall.png", 100, 2000);
+    ctx.config().general.inline_images = crate::config::InlineImages::Sixel;
+    let _app = open(
+        &mut ctx,
+        "doc.md",
+        "# Doc\n\n![tall](doc/tall.png)\nafter\n",
+    );
+
+    let screen = ctx.redact_buffer();
+    let link = row_of(&screen, "═════") + 2;
+    assert_eq!(
+        images(&ctx),
+        vec![TestImage {
+            x: 1,
+            y: link + 1,
+            first_row: 0,
+            rows: 30,
+        }],
+        "{screen}"
+    );
+}
+
 /// An `inline-image-max-height` that isn't a percentage is refused.
 #[test]
 fn an_inline_image_max_height_that_is_not_a_percentage_is_refused() {
