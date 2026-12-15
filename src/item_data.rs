@@ -168,6 +168,8 @@ impl ItemData {
                 // navigation steps commit-to-commit and folding hides the extra
                 // rows a rendered log gives it.
                 | ItemData::Commit { .. }
+                // A commit's run of lines in a blame, for the same reasons.
+                | ItemData::BlameHeader { .. }
                 | ItemData::RebaseTodo { .. }
                 | ItemData::ReviewThread { .. }
                 | ItemData::HunkLine { heading: Some(_), .. }
@@ -283,7 +285,8 @@ pub(crate) enum SectionHeader {
     StagedChanges(usize),
     UnstagedChanges(usize),
     UntrackedFiles(usize),
-    Blame(String, String),
+    /// A blame's title: what it blames.
+    Blame(String),
     /// A menu's section of the list of bindings: its name, and its path in
     /// config.
     Bindings(String, String),

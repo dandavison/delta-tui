@@ -94,8 +94,7 @@ fn open_blame(
                 Arc::clone(&app.state.config),
                 app.state.repo()?,
                 app.render_params(term.size().map_err(Error::Term)?),
-                file_path.clone(),
-                commit.clone(),
+                crate::git::BlameCommand::of_file(&file_path, commit.as_deref()),
                 target_line,
             )
             .expect("Couldn't create blame screen"),

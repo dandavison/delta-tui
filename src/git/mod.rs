@@ -12,9 +12,9 @@ use crate::{
     item_data::{Ref, Rev},
 };
 use std::{
-    fs,
+    fs, iter,
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
     str::{self, FromStr},
 };
 
@@ -457,26 +457,67 @@ pub(crate) struct BlameLine {
     pub line_num: u32,
     pub orig_line_num: u32,
     pub content: String,
+    /// The file's path, from the repository's root, in the commit that last
+    /// changed the line: an older name if the file has been renamed since.
+    pub file_path: String,
 }
 
-pub(crate) fn blame(
-    repo: &Repository,
-    file_path: &str,
-    commit: Option<&str>,
-) -> Res<Vec<BlameLine>> {
-    let dir = repo.workdir().expect("Bare repos unhandled");
+/// A `git blame`: git and its own options, what is asked of blame, and the
+/// directory of the repository it runs in, relative to its root.
+#[derive(Debug, Clone)]
+pub(crate) struct BlameCommand {
+    git: Vec<String>,
+    args: Vec<String>,
+    prefix: String,
+    /// What the blame screen calls it.
+    pub title: String,
+}
 
-    let mut args = vec!["blame", "--line-porcelain"];
-    let commit_owned;
-    if let Some(c) = commit {
-        commit_owned = c.to_string();
-        args.push(commit_owned.as_str());
+impl BlameCommand {
+    /// The blame of `file_path`, from the repository's root, at `commit` or HEAD.
+    pub(crate) fn of_file(file_path: &str, commit: Option<&str>) -> Self {
+        let title = format!("Blame {file_path} @ {}", commit.unwrap_or("HEAD"));
+        let mut args: Vec<String> = commit.map(str::to_owned).into_iter().collect();
+        args.extend(["--".to_owned(), file_path.to_owned()]);
+        Self {
+            git: vec!["git".to_owned()],
+            args,
+            prefix: String::new(),
+            title,
+        }
     }
-    args.extend_from_slice(&["--", file_path]);
 
-    let output = Command::new("git")
-        .current_dir(dir)
-        .args(&args)
+    /// The `git blame` of `argv`, with `blame` at `subcommand`, run in `prefix`.
+    pub(crate) fn of_argv(argv: &[String], subcommand: usize, prefix: String) -> Self {
+        let title = iter::once("git")
+            .chain(argv[subcommand..].iter().map(String::as_str))
+            .collect::<Vec<_>>()
+            .join(" ");
+        Self {
+            git: argv[..subcommand].to_vec(),
+            args: argv[subcommand + 1..].to_vec(),
+            prefix,
+            title,
+        }
+    }
+
+    /// The command, with `extra` before what the user asked.
+    fn command(&self, repo: &Repository, extra: Option<&str>) -> Command {
+        let dir = repo.workdir().expect("Bare repos unhandled");
+        let mut command = Command::new(&self.git[0]);
+        command
+            .current_dir(dir.join(&self.prefix))
+            .args(&self.git[1..])
+            .arg("blame")
+            .args(extra)
+            .args(&self.args);
+        command
+    }
+}
+
+pub(crate) fn blame(repo: &Repository, blame: &BlameCommand) -> Res<Vec<BlameLine>> {
+    let output = blame
+        .command(repo, Some("--line-porcelain"))
         .output()
         .map_err(Error::GitBlame)?;
 
@@ -491,25 +532,24 @@ pub(crate) fn blame(
     Ok(parse_blame_porcelain(&text))
 }
 
-/// git blame's own output for `file_path`, one line per line of the file, as
-/// delta draws it; `None` if git fails.
-pub(crate) fn blame_text(
+/// [`blame`], and git blame's own output, one line per line blamed, as delta
+/// draws it (`None` if git fails), with git running both at once.
+pub(crate) fn blame_and_text(
     repo: &Repository,
-    file_path: &str,
-    commit: Option<&str>,
-) -> Option<String> {
-    let dir = repo.workdir().expect("Bare repos unhandled");
-    let output = Command::new("git")
-        .current_dir(dir)
-        .arg("blame")
-        .args(commit)
-        .args(["--", file_path])
-        .output()
-        .ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+    blame: &BlameCommand,
+) -> Res<(Vec<BlameLine>, Option<String>)> {
+    let text = blame
+        .command(repo, None)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok();
+    let lines = self::blame(repo, blame);
+    let text = text
+        .and_then(|child| child.wait_with_output().ok())
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    Ok((lines?, text))
 }
 
 fn parse_blame_porcelain(text: &str) -> Vec<BlameLine> {
@@ -531,6 +571,7 @@ fn parse_blame_porcelain(text: &str) -> Vec<BlameLine> {
         let mut author_time: i64 = 0;
         let mut summary = String::new();
         let mut content = String::new();
+        let mut file_path = String::new();
 
         for line in lines.by_ref() {
             if let Some(rest) = line.strip_prefix('\t') {
@@ -542,6 +583,8 @@ fn parse_blame_porcelain(text: &str) -> Vec<BlameLine> {
                 author_time = rest.parse().unwrap_or(0);
             } else if let Some(rest) = line.strip_prefix("summary ") {
                 summary = rest.to_string();
+            } else if let Some(rest) = line.strip_prefix("filename ") {
+                file_path = rest.to_string();
             }
         }
 
@@ -554,6 +597,7 @@ fn parse_blame_porcelain(text: &str) -> Vec<BlameLine> {
             line_num,
             orig_line_num,
             content,
+            file_path,
         });
     }
 

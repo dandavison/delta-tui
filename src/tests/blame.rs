@@ -26,6 +26,12 @@ fn setup_shifted(ctx: TestContext) -> TestContext {
     ctx
 }
 
+fn setup_runs(ctx: TestContext) -> TestContext {
+    commit(&ctx.dir, "file", "a1\na2\na3\n");
+    commit(&ctx.dir, "file", "a1\na2\na3\nb1\nb2\n");
+    ctx
+}
+
 /// `ctx` with the usual test renderer, which draws diffs, made to draw no blame.
 fn drawing_no_blame(mut ctx: TestContext) -> TestContext {
     let awk = crate::tests::pager::annotating_renderer()[1].clone();
@@ -113,7 +119,11 @@ fn blaming_a_file_git_does_not_have_says_why() {
     let ctx = setup(setup_clone!());
     let repo = git2::Repository::open(&ctx.dir).unwrap();
 
-    let error = crate::git::blame(&repo, "no-such-file", None).unwrap_err();
+    let error = crate::git::blame(
+        &repo,
+        &crate::git::BlameCommand::of_file("no-such-file", None),
+    )
+    .unwrap_err();
 
     assert!(
         error.to_string().contains("no such path 'no-such-file'"),
@@ -146,4 +156,101 @@ fn a_renderer_that_fails_to_draw_blame_says_why() {
         "{buffer}"
     );
     assert!(buffer.contains("SELECT-THIS-LINE"), "{buffer}");
+}
+
+/// The rows of the blame, without the screen's blank rows.
+fn blame_rows(ctx: &mut TestContext, input: &str) -> Vec<String> {
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys(input));
+    ctx.redact_buffer()
+        .lines()
+        .filter(|row| row.contains("(Author Name"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The lines a commit last changed form a run, which folds as one.
+#[test]
+fn blame_run_folds() {
+    let mut ctx = setup_runs(setup_clone!());
+    let rows = blame_rows(&mut ctx, "ll<enter>B<tab>");
+    assert_eq!(rows.len(), 4, "{rows:#?}");
+    assert!(
+        rows[3].starts_with("▌") && rows[3].contains(" b1"),
+        "{rows:#?}"
+    );
+}
+
+/// alt+k and alt+j move from one commit's run of lines to the next.
+#[test]
+fn blame_moves_between_runs() {
+    let mut ctx = setup_runs(setup_clone!());
+    let rows = blame_rows(&mut ctx, "ll<enter>B<alt+k>");
+    assert!(
+        rows[0].starts_with("▌") && rows[0].contains(" a1 "),
+        "{rows:#?}"
+    );
+    let rows = blame_rows(&mut ctx, "ll<enter>B<alt+k><alt+j>");
+    assert!(
+        rows[3].starts_with("▌") && rows[3].contains(" b1"),
+        "{rows:#?}"
+    );
+}
+
+/// `[pager] blame = delta tui`: `git blame` opens the blame screen, which asks
+/// git what the user asked, here only lines 4 and 5.
+#[test]
+fn paging_git_blame_opens_the_blame_screen_for_the_command() {
+    let mut ctx = setup_runs(setup_clone!());
+    let mut app = ctx.init_app_as_pager_of(&["git", "blame", "-L", "4,5", "file"]);
+    let rows: Vec<String> = ctx
+        .redact_buffer()
+        .lines()
+        .filter(|row| row.contains("(Author Name"))
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(rows.len(), 2, "{rows:#?}");
+    assert!(rows[0].contains(" b1"), "{rows:#?}");
+
+    // The rows are the blame screen's: enter opens the commit of the line.
+    ctx.update(&mut app, keys("<enter>"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("+b1"), "{screen}");
+}
+
+/// The file is named as the user named it, relative to where they ran git.
+#[test]
+fn paging_git_blame_in_a_subdirectory() {
+    let ctx = setup_clone!();
+    std::fs::create_dir(ctx.dir.join("sub")).unwrap();
+    commit(&ctx.dir, "sub/file", "in-sub\n");
+    let mut ctx = ctx;
+    let mut app = ctx.init_app_as_pager_of_in(ctx.dir.join("sub"), &["git", "blame", "file"]);
+    ctx.update(&mut app, keys("<enter>"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("+in-sub"), "{screen}");
+}
+
+/// Output meant for programs, not people, is paged as git wrote it.
+#[test]
+fn paging_git_blame_porcelain_shows_its_text() {
+    let mut ctx = setup_runs(setup_clone!());
+    ctx.init_app_as_pager_of(&["git", "blame", "--porcelain", "file"]);
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("author Author Name"), "{screen}");
+}
+
+/// Blaming again from a line last changed before the file was renamed blames
+/// the file by the name it had then.
+#[test]
+fn re_blame_from_a_line_older_than_a_rename() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "f", "a0\nx2\nx3\nx4\nx5\nx6\n");
+    commit(&ctx.dir, "f", "a1\nx2\nx3\nx4\nx5\nx6\n");
+    run(&ctx.dir, &["git", "mv", "f", "g"]);
+    commit(&ctx.dir, "g", "a1\nx2\nx3\nx4\nx5\nx6\nb1\n");
+    let mut app = ctx.init_app_as_pager_of(&["git", "blame", "g"]);
+    ctx.update(&mut app, keys("B"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains(") a0"), "{screen}");
 }

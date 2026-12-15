@@ -213,7 +213,7 @@ pub(crate) fn layout_item<'a>(
                     format!("Unstaged changes ({count})").into()
                 }
                 SectionHeader::UntrackedFiles(count) => format!("Untracked files ({count})").into(),
-                SectionHeader::Blame(file, commit) => format!("Blame {file} @ {commit}").into(),
+                SectionHeader::Blame(title) => title.as_str().into(),
                 SectionHeader::Bindings(menu, path) => format!("{menu} ({path})").into(),
             };
 

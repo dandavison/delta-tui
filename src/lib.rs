@@ -323,7 +323,9 @@ fn paged(
     limit: u64,
 ) -> Res<Paged> {
     if git_argv.as_deref().is_some_and(|argv| {
-        calling_process::is_status(argv) || GitCommand::of(argv.to_vec()).is_some()
+        calling_process::is_status(argv)
+            || calling_process::blame(argv, String::new()).is_some()
+            || GitCommand::of(argv.to_vec()).is_some()
     }) {
         return Ok(Paged {
             text: String::new(),

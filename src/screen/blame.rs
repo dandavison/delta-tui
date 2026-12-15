@@ -16,8 +16,7 @@ pub(crate) fn create(
     config: Arc<Config>,
     repo: Rc<Repository>,
     params: RenderParams,
-    file_path: String,
-    commit: Option<String>,
+    blame: git::BlameCommand,
     target_line: Option<u32>,
 ) -> Res<Screen> {
     let mut screen = Screen::new(
@@ -26,10 +25,10 @@ pub(crate) fn create(
         Box::new(move |params: RenderParams| {
             // The config in force when the rows are built, which follows the features in force.
             let config = Arc::clone(&params.config);
-            let commit_display = commit.as_deref().unwrap_or("HEAD").to_string();
-            let blame_lines = git::blame(repo.as_ref(), &file_path, commit.as_deref())?;
+            let (blame_lines, text) = git::blame_and_text(repo.as_ref(), &blame)?;
+            let language_path = blame_lines.first().map(|line| line.file_path.as_str());
             let (rendered, failed) =
-                match rendered_blame(&config, &params, &repo, &file_path, commit.as_deref()) {
+                match rendered_blame(&config, &params, &repo, text, language_path) {
                     Ok(rendered) => (rendered, None),
                     Err(failed) => (None, Some(failed)),
                 };
@@ -39,17 +38,18 @@ pub(crate) fn create(
             let failed = failed.map(|failed| crate::items::error_row(&config, failed));
 
             let header = Item {
-                id: hash(("blame_header", file_path.as_str(), commit_display.as_str())),
+                id: hash(("blame_header", blame.title.as_str())),
                 depth: 0,
                 unselectable: true,
-                data: ItemData::Header(SectionHeader::Blame(file_path.clone(), commit_display)),
+                data: ItemData::Header(SectionHeader::Blame(blame.title.clone())),
                 ..Default::default()
             };
 
             // As the renderer draws git blame, its rows in place of gitu's own,
             // with no header row per commit, since its rows show the commit. The
-            // first line of each commit's run stands in for the header, as the
-            // stop for moving between commits.
+            // first line of each commit's run stands in for the header: the run's
+            // other lines are its section, which folds and is a stop for moving
+            // between commits.
             if let Some(rendered) = rendered {
                 let mut previous = None::<String>;
                 let lines = blame_lines.into_iter().zip(rendered).map(|(line, row)| {
@@ -62,7 +62,7 @@ pub(crate) fn create(
                             _author: line.author.clone(),
                             _author_time: line.author_time,
                             summary: line.summary.clone(),
-                            file_path: file_path.clone(),
+                            file_path: line.file_path.clone(),
                             line_num: line.orig_line_num,
                             blamed_line_num: line.line_num,
                         }
@@ -72,12 +72,12 @@ pub(crate) fn create(
                             orig_line_num: line.orig_line_num,
                             content: line.content,
                             commit_hash: line.commit_hash.clone(),
-                            file_path: file_path.clone(),
+                            file_path: line.file_path.clone(),
                         }
                     };
                     Item {
                         id: hash(("blame_code", line.commit_hash.as_str(), line.line_num)),
-                        depth: 0,
+                        depth: if starts_run { 0 } else { 1 },
                         rendered: Some(row),
                         data,
                         ..Default::default()
@@ -106,7 +106,7 @@ pub(crate) fn create(
                                 _author: line.author.clone(),
                                 _author_time: line.author_time,
                                 summary: line.summary.clone(),
-                                file_path: file_path.clone(),
+                                file_path: line.file_path.clone(),
                                 line_num: line.orig_line_num,
                                 blamed_line_num: line.line_num,
                             },
@@ -116,13 +116,13 @@ pub(crate) fn create(
 
                     items.push(Item {
                         id: hash(("blame_code", line.commit_hash.as_str(), line.line_num)),
-                        depth: 0,
+                        depth: 1,
                         data: ItemData::BlameCodeLine {
                             line_num: line.line_num,
                             orig_line_num: line.orig_line_num,
                             content: line.content,
                             commit_hash: line.commit_hash,
-                            file_path: file_path.clone(),
+                            file_path: line.file_path.clone(),
                         },
                         ..Default::default()
                     });
@@ -165,20 +165,20 @@ fn delta_config_parameters(file_path: &str, given: Option<&str>) -> String {
     }
 }
 
-/// The rows the renderer draws for git blame's output, one per line of the file:
-/// `None` if it draws none, and what to tell the user if it fails.
+/// The rows the renderer draws for git blame's output `text`, one per line of
+/// the file: `None` if it draws none, and what to tell the user if it fails.
 fn rendered_blame(
     config: &Config,
     params: &RenderParams,
     repo: &Repository,
-    file_path: &str,
-    commit: Option<&str>,
+    text: Option<String>,
+    file_path: Option<&str>,
 ) -> Result<Option<Vec<Rc<crate::items::RenderedRow>>>, String> {
-    let Some(text) = git::blame_text(repo, file_path, commit) else {
+    let Some(text) = text else {
         return Ok(None);
     };
     let given = crate::diff_renderer::config_parameters();
-    let parameters = delta_config_parameters(file_path, Some(&given));
+    let parameters = delta_config_parameters(file_path.unwrap_or_default(), Some(&given));
     let output = crate::diff_renderer::run_with_env(
         &config.general.diff_renderer.command,
         Some(&text),
