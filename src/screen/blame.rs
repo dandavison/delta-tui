@@ -25,10 +25,10 @@ pub(crate) fn create(
         Box::new(move |params: RenderParams| {
             // The config in force when the rows are built, which follows the features in force.
             let config = Arc::clone(&params.config);
-            let blame_lines = git::blame(repo.as_ref(), &blame)?;
+            let (blame_lines, text) = git::blame_and_text(repo.as_ref(), &blame)?;
             let language_path = blame_lines.first().map(|line| line.file_path.as_str());
             let (rendered, failed) =
-                match rendered_blame(&config, &params, &repo, &blame, language_path) {
+                match rendered_blame(&config, &params, &repo, text, language_path) {
                     Ok(rendered) => (rendered, None),
                     Err(failed) => (None, Some(failed)),
                 };
@@ -165,16 +165,16 @@ fn delta_config_parameters(file_path: &str, given: Option<&str>) -> String {
     }
 }
 
-/// The rows the renderer draws for git blame's output, one per line of the file:
-/// `None` if it draws none, and what to tell the user if it fails.
+/// The rows the renderer draws for git blame's output `text`, one per line of
+/// the file: `None` if it draws none, and what to tell the user if it fails.
 fn rendered_blame(
     config: &Config,
     params: &RenderParams,
     repo: &Repository,
-    blame: &git::BlameCommand,
+    text: Option<String>,
     file_path: Option<&str>,
 ) -> Result<Option<Vec<Rc<crate::items::RenderedRow>>>, String> {
-    let Some(text) = git::blame_text(repo, blame) else {
+    let Some(text) = text else {
         return Ok(None);
     };
     let given = crate::diff_renderer::config_parameters();

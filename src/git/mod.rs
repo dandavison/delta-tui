@@ -14,7 +14,7 @@ use crate::{
 use std::{
     fs, iter,
     path::Path,
-    process::Command,
+    process::{Command, Stdio},
     str::{self, FromStr},
 };
 
@@ -532,14 +532,24 @@ pub(crate) fn blame(repo: &Repository, blame: &BlameCommand) -> Res<Vec<BlameLin
     Ok(parse_blame_porcelain(&text))
 }
 
-/// git blame's own output, one line per line blamed, as delta draws it;
-/// `None` if git fails.
-pub(crate) fn blame_text(repo: &Repository, blame: &BlameCommand) -> Option<String> {
-    let output = blame.command(repo, None).output().ok()?;
-    output
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
+/// [`blame`], and git blame's own output, one line per line blamed, as delta
+/// draws it (`None` if git fails), with git running both at once.
+pub(crate) fn blame_and_text(
+    repo: &Repository,
+    blame: &BlameCommand,
+) -> Res<(Vec<BlameLine>, Option<String>)> {
+    let text = blame
+        .command(repo, None)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok();
+    let lines = self::blame(repo, blame);
+    let text = text
+        .and_then(|child| child.wait_with_output().ok())
+        .filter(|output| output.status.success())
+        .map(|output| String::from_utf8_lossy(&output.stdout).into_owned());
+    Ok((lines?, text))
 }
 
 fn parse_blame_porcelain(text: &str) -> Vec<BlameLine> {
