@@ -3,8 +3,14 @@ name: Publish
 # Run by hand (`gh workflow run publish.yml`): checks that Cargo.toml's version is not on crates.io,
 # runs CI, then publishes the crate. Publishing uses crates.io's trusted publishing, which needs
 # this repository and workflow added under the crate's Trusted Publishing settings on crates.io.
+# `gh workflow run publish.yml -f skip-macos=true` skips the macOS tests, for when GitHub has no
+# macOS runners available; run `cargo test` on macOS locally instead.
 on:
   workflow_dispatch:
+    inputs:
+      skip-macos:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -34,6 +40,8 @@ jobs:
   ci:
     needs: check-version
     uses: ./.github/workflows/ci.yml
+    with:
+      skip-macos: ${{ inputs.skip-macos }}
 
   publish:
     needs: ci

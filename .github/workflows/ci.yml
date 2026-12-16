@@ -6,6 +6,10 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      skip-macos:
+        type: boolean
+        default: false
 
 # A new push to a pull request cancels the run for the push before it.
 concurrency:
@@ -55,9 +59,7 @@ jobs:
   test:
     strategy:
       matrix:
-        os:
-          - windows-latest
-          - macos-latest
+        os: ${{ fromJSON(inputs.skip-macos && '["windows-latest"]' || '["windows-latest", "macos-latest"]') }}
       fail-fast: false
 
     runs-on: ${{ matrix.os }}
