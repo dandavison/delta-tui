@@ -114,7 +114,7 @@ fn style(setting: &str, name: &str, value: &str) -> String {
     if setting == "hunk-header-style" {
         return format!(
             "# {name} = {value}: hunk-header-style is delta's own option, so this goes in \
-             gitu's config file instead, as [style] hunk_header."
+             delta tui's config file instead, as [style] hunk_header."
         );
     }
     format!("{setting} = {}", quoted(value))

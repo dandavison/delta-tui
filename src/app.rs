@@ -389,7 +389,7 @@ impl App {
     fn display_binding_errors(&mut self) {
         if !self.state.config.binding_errors.is_empty() {
             let msg = format!(
-                "Fix these key bindings in git config or gitu's config file:\n{}",
+                "Fix these key bindings in git config or delta tui's config file:\n{}",
                 self.state.config.binding_errors.join("\n")
             );
             self.display_error(msg);

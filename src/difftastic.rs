@@ -707,7 +707,7 @@ pub(crate) fn view(
     layout: Layout,
 ) -> Option<Shown> {
     let file: json::File = serde_json::from_str(json)
-        .inspect_err(|e| log::warn!("difftastic's output is not what gitu expects: {e}"))
+        .inspect_err(|e| log::warn!("difftastic's output is not what delta tui expects: {e}"))
         .ok()?;
     let versions = [Version::of(old), Version::of(new)];
     let (git, git_hunks) = git(git_hunks, &versions)?;
@@ -1346,7 +1346,7 @@ fn changes(chunks: &[Vec<json::Line>], versions: &[Version; 2]) -> Option<Change
                 match text.get(range.clone()) {
                     Some(token) if token == change.content => ranges.push(range),
                     Some(_) => {
-                        log::warn!("difftastic's output is not for the versions gitu has");
+                        log::warn!("difftastic's output is not for the versions delta tui has");
                         return None;
                     }
                     None => {}

@@ -411,7 +411,7 @@ fn a_patch_with_no_command_cannot_be_edited() {
 
     assert!(
         ctx.redact_buffer()
-            .contains("not something gitu asked git for"),
+            .contains("not something delta tui asked git for"),
         "{}",
         ctx.redact_buffer()
     );

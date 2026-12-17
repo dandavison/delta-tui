@@ -922,7 +922,7 @@ fn parse_threads(output: &str) -> serde_json::Result<Vec<Thread>> {
 
             if !matches!(node.subject_type.as_str(), "LINE" | "FILE") {
                 return Err(serde::de::Error::custom(format!(
-                    "The thread {} on {} is on a {}, which gitu doesn't know",
+                    "The thread {} on {} is on a {}, which delta tui doesn't know",
                     node.id, node.path, node.subject_type
                 )));
             }
@@ -1007,7 +1007,7 @@ fn reactions(groups: &[ReactionGroupNode]) -> Result<Vec<Reaction>, String> {
                 emoji: reaction_emoji(&group.content)
                     .ok_or_else(|| {
                         format!(
-                            "GitHub gave a reaction gitu doesn't know: {}",
+                            "GitHub gave a reaction delta tui doesn't know: {}",
                             group.content
                         )
                     })?
@@ -1107,7 +1107,7 @@ fn parse_reviews(output: &str) -> serde_json::Result<Vec<GitHubReview>> {
                 "DISMISSED" => GitHubReviewState::Dismissed,
                 state => {
                     return Err(serde::de::Error::custom(format!(
-                        "review {} is in a state gitu doesn't know: {state}",
+                        "review {} is in a state delta tui doesn't know: {state}",
                         node.id
                     )));
                 }
@@ -1140,7 +1140,7 @@ impl<T> Counted<T> {
     fn check<E: serde::de::Error>(&self, what: &str) -> Result<(), E> {
         if self.total_count > self.nodes.len() {
             return Err(E::custom(format!(
-                "{what} has {} comments, but gitu reads only the first {}: not handled yet",
+                "{what} has {} comments, but delta tui reads only the first {}: not handled yet",
                 self.total_count,
                 self.nodes.len()
             )));

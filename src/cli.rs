@@ -20,7 +20,7 @@ pub struct Args {
     #[clap(long)]
     pub root: Option<PathBuf>,
 
-    /// Send keys on startup (eg: `gitu -k ll`).
+    /// Send keys on startup (eg: `delta tui -k ll`).
     ///     It is possible to send:
     ///     - single char-keys: a, b, c, ...
     ///     - special keys: <backspace>, <enter>, <up>, <tab>, <delete>, <esc>, ...
@@ -32,7 +32,7 @@ pub struct Args {
     #[clap(long, action)]
     pub print: bool,
 
-    /// Paging a patch piped to gitu, as git's pager, print it and exit if it
+    /// Paging a patch piped to delta tui, as git's pager, print it and exit if it
     /// fits on one screen, as less's --quit-if-one-screen.
     #[clap(long, action)]
     pub quit_if_one_screen: bool,
@@ -107,12 +107,12 @@ pub enum Commands {
     Show {
         reference: String,
     },
-    /// Interactively rebase onto <upstream>, editing the instruction list in Gitu.
+    /// Interactively rebase onto <upstream>, editing the instruction list in delta tui.
     Rebase {
         upstream: String,
     },
     /// Edit a `git rebase -i` instruction list, for use as GIT_SEQUENCE_EDITOR:
-    ///     GIT_SEQUENCE_EDITOR='gitu sequence-editor' git rebase -i <upstream>
+    ///     GIT_SEQUENCE_EDITOR='delta tui sequence-editor' git rebase -i <upstream>
     #[clap(verbatim_doc_comment)]
     SequenceEditor {
         file: PathBuf,
@@ -451,7 +451,7 @@ pub enum WalkthroughCommand {
 #[cfg(test)]
 mod tests {
     use super::Args;
-    use clap::Parser;
+    use clap::{CommandFactory, Parser};
 
     /// `--log` writes to `delta-tui.log`, and `--help` says so.
     #[test]
@@ -461,5 +461,29 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(help.contains("'delta-tui.log'"), "{help}");
+    }
+
+    /// The help, with the list of settings, calls the program `delta tui`, not gitu. It may
+    /// still name the environment variables and the config file that keep gitu's names.
+    #[test]
+    fn the_help_says_delta_tui_not_gitu() {
+        let command = || Args::command().name("delta tui").bin_name("delta tui");
+        for args in [
+            &["delta tui", "--help"][..],
+            &["delta tui", "-h"],
+            &["delta tui", "rebase", "--help"],
+        ] {
+            let help = super::try_parse_with(command(), args)
+                .unwrap_err()
+                .to_string();
+            let without_kept_names = help
+                .replace("GITU_", "")
+                .replace("~/.config/gitu/config.toml", "");
+            let mentions: Vec<&str> = without_kept_names
+                .lines()
+                .filter(|line| line.to_lowercase().contains("gitu"))
+                .collect();
+            assert!(mentions.is_empty(), "{args:?}:\n{}", mentions.join("\n"));
+        }
     }
 }

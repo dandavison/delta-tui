@@ -503,7 +503,7 @@ impl OpTrait for HideFile {
     }
 }
 
-const NOT_ASKED_FOR: &str = "This view is not something gitu asked git for";
+const NOT_ASKED_FOR: &str = "This view is not something delta tui asked git for";
 
 /// Put the held command again, for these paths, and remember it as if typed
 /// at `:`.

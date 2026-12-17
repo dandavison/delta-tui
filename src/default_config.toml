@@ -1,4 +1,4 @@
-# This file contains Gitu's default configuration.
+# This file contains delta tui's default configuration.
 # It is possible to override settings with an equivalent file at:
 # `~/.config/gitu/config.toml`
 # and to override both in git config, beside delta's own options in `[delta]`
@@ -20,7 +20,7 @@ confirm_quit.enabled = false
 # collapsed_sections = ["untracked", "recent_commits", "branch_status"]
 collapsed_sections = []
 # Draw the screen again when a file in the repository changes, as when
-# something outside gitu changes it.
+# something outside delta tui changes it.
 refresh_on_file_change.enabled = true
 # How many stashes the status view lists.
 stash_list_limit = 10
@@ -33,7 +33,7 @@ mouse_support = false
 # How many lines a turn of the mouse wheel scrolls.
 mouse_scroll_lines = 3
 
-# The most input Gitu will read, whether piped to it as a pager or produced by
+# The most input delta tui will read, whether piped to it as a pager or produced by
 # a command it puts again. Input is read in one pass before the first frame, so
 # without a limit an accidental `git log -p` over a whole history shows nothing
 # until all of it has been read and rendered.
@@ -54,7 +54,7 @@ inline_image_max_height = "75%"
 # Briefly flash `<feature>: on` or `<feature>: off` when toggling a feature via hotkey.
 flash_feature_toggle = true
 
-# Files to drop from a paged view (gitu as git's pager), as if the patch never had
+# Files to drop from a paged view (delta tui as git's pager), as if the patch never had
 # them. The wildcards are git's: `*.pb.go` matches at any depth, and naming a
 # directory hides its subtree. `&` says which files to show while reading, and
 # `:` shows the pathspecs these became. e.g.:
@@ -80,9 +80,9 @@ status_cursor_on_changes = true
 # run of characters and `?` any one, so "*" offers every feature defined in git
 # config, including any themes included there. A pattern matches only those,
 # not delta's built-in features. A feature is free to restructure the diff
-# however it likes: Gitu maps each rendered row back to its patch line from the
+# however it likes: delta tui maps each rendered row back to its patch line from the
 # metadata the renderer emits, not from how the row looks.
-# The feature named difftastic is also Gitu's: while it is enabled, Gitu shows
+# The feature named difftastic is also delta tui's: while it is enabled, delta tui shows
 # changes as difftastic sees them, from the syntax of the code (see
 # difftastic.command). delta itself only applies the styles your git config
 # gives the feature, if any, as [delta "difftastic"].
@@ -94,7 +94,7 @@ diff_renderer.features = ["side-by-side", "line-numbers", "plus-minus-markers", 
 # config are set over these, feature by feature; `none` unsets one, and a key you
 # give another feature is taken from its default feature. In the `renderer_features`
 # list, a letter sets the selected feature's or command's key, the same letter
-# again unsets it, and Gitu writes it to git config. In git config:
+# again unsets it, and delta tui writes it to git config. In git config:
 #   [delta]
 #       feature-key = side-by-side none
 #       feature-key = my-command ctrl+p
@@ -110,7 +110,7 @@ diff_renderer.feature_keys = { side-by-side = "S", line-numbers = "L", difftasti
 # e.g. ["diff-so-fancy"].
 diff_renderer.builtin_themes = []
 
-# Arguments given to the `git log` Gitu runs for the log view (`l l`, `l o`).
+# Arguments given to the `git log` delta tui runs for the log view (`l l`, `l o`).
 # For example, a pretty format of your own:
 #   log_args = ["--stat", "--pretty=commit-format"]
 # A commit is one cursor stop only where the renderer marks it, as delta does
@@ -118,8 +118,8 @@ diff_renderer.builtin_themes = []
 # takes git's own config instead (`format.pretty`).
 log_args = []
 
-# Arguments given to the `git show` Gitu runs for a commit it opens (enter on a
-# commit, `gitu show`). For example, a pretty format of your own:
+# Arguments given to the `git show` delta tui runs for a commit it opens (enter on a
+# commit, `delta tui show`). For example, a pretty format of your own:
 #   show_args = ["--pretty=commit-format-full"]
 # `git show` typed at the command line takes git's own config instead
 # (`format.pretty`).
@@ -130,8 +130,8 @@ show_args = []
 # feature so status commits can be styled independently via `[delta "tui-status-log"]`.
 status_log_args = []
 
-# The command Gitu runs difftastic with, to show changes as difftastic sees
-# them while the delta feature named difftastic is enabled: Gitu adds `--display=json` and the two versions
+# The command delta tui runs difftastic with, to show changes as difftastic sees
+# them while the delta feature named difftastic is enabled: delta tui adds `--display=json` and the two versions
 # of a file. difftastic's JSON output is unstable, and may change in any
 # release of difftastic.
 difftastic.command = ["difft"]
@@ -169,10 +169,10 @@ pr_summary_top_margin = 0
 # command using one that is not there is not run. `{input}` is what is typed
 # at a prompt that the key opens, labelled with the command's name and with a
 # history of its own; esc, or enter with nothing typed, cancels the command. `COLUMNS` and
-# `DELTA_FEATURES` are set as gitu sets them for the delta it draws with, so
+# `DELTA_FEATURES` are set as delta tui sets them for the delta it draws with, so
 # that `{command} --color=always | delta` draws as delta draws the screen, but
-# without what gitu adds: folds, counted stat rows, hidden files. It runs in
-# the repository's root, while gitu stays usable, as a fetch does, and the
+# without what delta tui adds: folds, counted stat rows, hidden files. It runs in
+# the repository's root, while delta tui stays usable, as a fetch does, and the
 # screens are rebuilt when it exits. Its output is not shown; one that fails
 # says so, with its exit code.
 # In git config:
@@ -215,7 +215,7 @@ image_commands = {}
 # An editor that alt+enter opens a file, hunk or line in, besides the one enter
 # opens it in (GITU_SHOW_EDITOR, VISUAL, EDITOR or GIT_EDITOR). It is to open
 # the file in a window of its own, such as a GUI editor: it runs as a command
-# from `commands` does, with gitu staying on screen. e.g.:
+# from `commands` does, with delta tui staying on screen. e.g.:
 #   alt_editor = "code --goto"
 
 # A shell command that `@` sends a message to an agent with, in place of leaving
@@ -274,9 +274,9 @@ prompt = { fg = "cyan", mods = "DIM" }
 
 # A section's heading in the status view, such as Unstaged changes.
 section_header = { fg = "yellow" }
-# A file's name over its diff, where gitu draws it rather than the renderer.
+# A file's name over its diff, where delta tui draws it rather than the renderer.
 file_header = { fg = "magenta" }
-# A hunk's header, where gitu draws it rather than the renderer. It can't be set
+# A hunk's header, where delta tui draws it rather than the renderer. It can't be set
 # in git config, where hunk-header-style is delta's.
 hunk_header = { fg = "blue" }
 
@@ -343,11 +343,11 @@ blame.code_line = { mods = "DIM" }
 root.quit = ["q", "esc"]
 # Fold the file or hunk unfolded on this screen that the cursor is on or in.
 # Otherwise like quit, but on the first screen it does nothing rather than leave
-# gitu.
+# delta tui.
 root.fold_or_back = ["left"]
 root.refresh = ["g+r"]
 root.suspend = ["ctrl+z"]
-# Go to the status screen, leaving the screen gitu was started on underneath.
+# Go to the status screen, leaving the screen delta tui was started on underneath.
 root.status = ["g+s"]
 root.toggle_section = ["tab"]
 root.toggle_all_sections = ["shift+tab"]
@@ -394,7 +394,7 @@ root.search_backward = []
 root.search_next = ["n"]
 root.search_previous = ["N"]
 root.show_refs = ["Y"]
-# Enter opens a file or hunk in the editor; right stays in gitu, unfolding a
+# Enter opens a file or hunk in the editor; right stays in delta tui, unfolding a
 # folded file or hunk instead.
 root.show = ["enter"]
 root.show_or_unfold = ["right"]
@@ -585,7 +585,7 @@ rebase_todo.scroll_view_up = ["ctrl+y"]
 rebase_todo.scroll_view_down = ["ctrl+e"]
 rebase_todo.toggle_section = ["tab"]
 rebase_todo.toggle_menu = ["h", "?"]
-# When git is waiting on gitu as its sequence editor, leaving calls
+# When git is waiting on delta tui as its sequence editor, leaving calls
 # the rebase off.
 rebase_todo.quit = ["q", "esc"]
 
