@@ -178,3 +178,29 @@ fn new_markdown_file_in_git_log_p_renders_when_toggled() {
     assert!(screen.contains("details"), "{screen}");
     assert!(!screen.contains("# Log Note"), "{screen}");
 }
+
+/// A markdown file in the file view is rendered; `#` shows its source, and pressing it again
+/// renders it again.
+#[test]
+fn hash_in_the_file_view_toggles_a_markdown_file_between_rendered_and_source() {
+    let mut ctx = setup_clone!();
+    super::local_pr::setup(&mut ctx);
+    commit(&ctx.dir, "doc.md", "# Doc\n\nbody line\n");
+    ctx.config().general.markdown_renderer = fake_markdown_renderer();
+    let mut app = super::local_pr::init_app(&mut ctx);
+    ctx.update(&mut app, keys(".doc.md<enter>"));
+
+    let rendered = ctx.redact_buffer();
+    assert!(rendered.contains("═════"), "{rendered}");
+    assert!(!rendered.contains("# Doc"), "{rendered}");
+
+    ctx.update(&mut app, keys("#"));
+    let source = ctx.redact_buffer();
+    assert!(source.contains("# Doc"), "{source}");
+    assert!(!source.contains("═════"), "{source}");
+
+    ctx.update(&mut app, keys("#"));
+    let again = ctx.redact_buffer();
+    assert!(again.contains("═════"), "{again}");
+    assert!(!again.contains("# Doc"), "{again}");
+}
