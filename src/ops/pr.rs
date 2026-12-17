@@ -2397,7 +2397,8 @@ const PUBLIC_EDIT: &str = "This comment is public on GitHub: change it there? [y
 const PUBLIC_DELETE: &str = "This comment is public on GitHub: delete it there? [y/n]";
 
 /// Delete a comment, once the user confirms: one in a submitted review, which others can see, as
-/// such. On any commit thread's first comment, dismisses the entire thread (including replies).
+/// such. On any commit thread's first comment, dismisses the entire thread (including replies);
+/// on the first comment of another workspace thread with replies, deletes the entire thread.
 pub(crate) fn delete_comment(thread_id: String, comment_id: String) -> Action {
     Rc::new(move |app, term| {
         app.take_github_answer(true)?;
@@ -2436,6 +2437,24 @@ pub(crate) fn delete_comment(thread_id: String, comment_id: String) -> Action {
                 } else {
                     "Thread dismissed"
                 });
+                return Ok(());
+            }
+        }
+        if let Some(ws) = pr.backend.as_workspace() {
+            let replies = pr
+                .threads
+                .borrow()
+                .iter()
+                .find(|t| t.id == thread_id)
+                .filter(|t| t.comments.first().is_some_and(|c| c.id == comment_id))
+                .map(|t| t.comments.len())
+                .filter(|&n| n > 1);
+            if let Some(n) = replies {
+                app.confirm(term, format!("Delete thread ({n} comments)? [y/n]"))?;
+                ws.delete_thread(&thread_id)?;
+                pr.reread_threads()?;
+                app.screen_mut().redecorate();
+                app.display_info("Thread deleted");
                 return Ok(());
             }
         }

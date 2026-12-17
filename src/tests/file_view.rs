@@ -2009,7 +2009,7 @@ fn k_on_the_first_comment_of_a_thread_with_replies_deletes_the_thread() {
     ctx.update(&mut app, keys("/first comment<enter>K"));
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("Delete thread (2 comments)?"), "{screen}");
-    ctx.update(&mut app, keys("y"));
+    ctx.update(&mut app, keys("Ky"));
     let screen = super::pr::screen_text(&ctx);
     assert!(!screen.contains("first comment"), "{screen}");
     assert!(!screen.contains("a reply"), "{screen}");
