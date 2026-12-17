@@ -41,3 +41,9 @@ upload-binary:
 	gh release view tui-test --repo dandavison/delta-maintenance > /dev/null 2>&1 || \
 	gh release create tui-test --repo dandavison/delta-maintenance --prerelease --title "delta tui test build" --notes ""
 	gh release upload tui-test ~/src/delta/target/release/delta --repo dandavison/delta-maintenance --clobber
+
+# Records the TUI demo videos; see etc/demo/README.md. VOICE is none, me or elevenlabs.
+VOICE ?= none
+THEMES ?= light dark
+video:
+	etc/demo/demo record --voice $(VOICE) --themes $(THEMES)
