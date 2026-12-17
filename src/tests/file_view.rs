@@ -2015,3 +2015,42 @@ fn k_on_the_first_comment_of_a_thread_with_replies_deletes_the_thread() {
     assert!(!screen.contains("a reply"), "{screen}");
     assert!(files_review(&ctx)["threads"].as_array().unwrap().is_empty());
 }
+
+/// Importing a thread for another file than it was imported for moves it there, keeping its local
+/// replies: the page it came from has been pulled to a new file.
+#[test]
+fn reimporting_a_thread_for_another_file_moves_it_keeping_local_replies() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let text = "# Design\n\nWe should decouple streams from workflow tasks.\n";
+    fs::write(ctx.dir.join("old.md"), text).unwrap();
+    fs::write(ctx.dir.join("new.md"), text).unwrap();
+    let payload = serde_json::json!({
+        "threads": [{
+            "id": "notion-disc-1",
+            "quote": "decouple streams",
+            "resolved": false,
+            "comments": [{"id": "notion-c-1", "author": "Roey Berman", "body": "Agree."}]
+        }]
+    })
+    .to_string();
+    let import = |path: &str| {
+        super::local_pr::review_cli_with_input(&ctx.dir, &["import", "--path", path], &payload)
+            .unwrap()
+    };
+    import("old.md");
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["reply", "notion-disc-1", "--workspace", "--agent", "claude"],
+        "A local reply.\n",
+    )
+    .unwrap();
+
+    import("new.md");
+
+    let shown = review_cli(&ctx.dir, &["show", "--workspace"]);
+    assert!(shown.contains("## new.md:3"), "{shown}");
+    assert!(!shown.contains("## old.md"), "{shown}");
+    assert!(shown.contains("A local reply."), "{shown}");
+    assert_eq!(shown.matches("Agree.").count(), 1, "{shown}");
+}
