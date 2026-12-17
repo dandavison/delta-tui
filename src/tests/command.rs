@@ -148,11 +148,10 @@ fn the_feature_list_lists_commands() {
     );
 }
 
-/// A command that fails is shown as it was written, filled in, on a line of its
-/// own, to be pasted into a shell (not the `sh -c` that runs it), then how it
-/// exited and what it wrote to stderr.
+/// A command that fails is shown by its name, then how it exited and what it
+/// wrote to stderr: what it runs is in the user's config.
 #[test]
-fn a_failing_command_shows_its_stderr_and_the_command_as_written() {
+fn a_failing_command_shows_its_name_and_stderr() {
     let ctx = setup_clone!();
     commit(&ctx.dir, "a", "");
     let mut ctx = with_command(ctx, "fail", "echo {commit} oops >&2; exit 3", 't');
@@ -173,7 +172,7 @@ fn a_failing_command_shows_its_stderr_and_the_command_as_written() {
     assert_eq!(
         rows,
         [
-            format!("! echo {head} oops >&2; exit 3"),
+            "! fail".to_owned(),
             "  exit code: 3".to_owned(),
             "  stderr:".to_owned(),
             format!("  {head} oops"),
