@@ -158,7 +158,10 @@ fn values_or_say_why(
     let mut values = vec![];
     for (placeholder, value) in [
         ("{commit}", commit_of(target)),
-        ("{file}", file_of(target)),
+        (
+            "{file}",
+            file_of(target).or_else(|| file_of_comment(app, target)),
+        ),
         ("{branch}", branch_of(target)),
         ("{agent-session}", session_of(app, target)),
     ] {
@@ -258,6 +261,14 @@ fn file_of(target: &ItemData) -> Option<String> {
         _ => &header.new_file,
     };
     Some(path.fmt(&diff.text).into_owned())
+}
+
+/// The file the thread of the comment under the cursor is on.
+fn file_of_comment(app: &App, target: &ItemData) -> Option<String> {
+    let (thread_id, _) = crate::ops::pr::comment_of(target)?;
+    let threads = app.screen().threads.as_ref()?.threads.borrow();
+    let path = &threads.iter().find(|t| t.id == thread_id)?.path;
+    (!path.is_empty()).then(|| path.clone())
 }
 
 /// The branch a row is, or the first one at the commit it is.
