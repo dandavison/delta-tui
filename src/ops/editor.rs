@@ -880,16 +880,24 @@ fn is_enabled_by_config(feature: &str, enabled: &[String]) -> bool {
 }
 
 /// The features the user's own configuration enables now, by delta's name, in the mode of the
-/// active screen (diff mode or `delta cat` mode for the file view).
+/// active screen (diff mode or `delta cat` mode for the file view). The file view renders
+/// markdown unless [`MARKDOWN`] is turned off in-session, so there it counts as enabled.
 pub(crate) fn enabled_by_config(state: &State) -> Vec<String> {
     let dir = state.config_dir();
     let renderer = &state.config.general.diff_renderer;
-    if state.screens.last().is_some_and(|s| s.file.is_some())
-        && renderer.cat_enabled_features.is_set()
-    {
-        return renderer.cat_enabled_features.get(&dir);
+    if !state.screens.last().is_some_and(|s| s.file.is_some()) {
+        return renderer.enabled_features.get(&dir);
     }
-    renderer.enabled_features.get(&dir)
+    let mut enabled = if renderer.cat_enabled_features.is_set() {
+        renderer.cat_enabled_features.get(&dir)
+    } else {
+        renderer.enabled_features.get(&dir)
+    };
+    let markdown = crate::diff_renderer::deltas_name(MARKDOWN);
+    if !enabled.contains(&markdown) {
+        enabled.push(markdown);
+    }
+    enabled
 }
 
 /// Make `key` toggle `feature`, or run the command of that name, at the top
