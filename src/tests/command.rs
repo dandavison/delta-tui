@@ -398,3 +398,26 @@ fn each_commands_prompt_has_its_own_history() {
     ctx.update(&mut app, keys("w<up>"));
     assert_eq!(ctx.prompt_line(), "other: |");
 }
+
+/// On a comment, `{file}` is the file the comment's thread is on.
+#[test]
+fn a_command_key_on_a_comment_runs_on_its_file() {
+    let ctx = setup_clone!();
+    fs::write(ctx.dir.join("notes.md"), "some text\n").unwrap();
+    commit(&ctx.dir, "notes.md", "some text\n");
+    let mut ctx = with_command(ctx, "record", "echo {file} > recorded", 't');
+    let mut app = ctx.init_app();
+    ctx.update(
+        &mut app,
+        keys(".notes.md<enter>/some text<enter>ia comment<ctrl+s>"),
+    );
+
+    ctx.update(&mut app, keys("/a comment<enter>t"));
+
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("recorded")).unwrap_or_default(),
+        "notes.md\n",
+        "{}",
+        ctx.redact_buffer()
+    );
+}
