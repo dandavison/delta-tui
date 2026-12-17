@@ -1982,3 +1982,36 @@ fn a_comment_on_a_markdown_details_line_folds_with_it() {
     assert!(!screen.contains("on details"), "{screen}");
     assert!(screen.contains("after"), "{screen}");
 }
+
+/// `K` on the first comment of a thread on a file, which has replies, asks to delete the whole
+/// thread and deletes it.
+#[test]
+fn k_on_the_first_comment_of_a_thread_with_replies_deletes_the_thread() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(
+        &mut app,
+        keys(".notes<enter>/hello<enter>ifirst comment<ctrl+s>"),
+    );
+    let thread = files_review(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["reply", &thread, "--workspace", "--agent", "claude"],
+        "a reply\n",
+    )
+    .unwrap();
+    ctx.update(&mut app, keys("gr"));
+
+    ctx.update(&mut app, keys("/first comment<enter>K"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("Delete thread (2 comments)?"), "{screen}");
+    ctx.update(&mut app, keys("y"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(!screen.contains("first comment"), "{screen}");
+    assert!(!screen.contains("a reply"), "{screen}");
+    assert!(files_review(&ctx)["threads"].as_array().unwrap().is_empty());
+}
