@@ -174,7 +174,7 @@ pr_summary_top_margin = 0
 # without what delta tui adds: folds, counted stat rows, hidden files. It runs in
 # the repository's root, while delta tui stays usable, as a fetch does, and the
 # screens are rebuilt when it exits. Its output is not shown; one that fails
-# says so, with its exit code.
+# says so, by its name, with its exit code and what it wrote to stderr.
 # In git config:
 #   [delta]
 #       command = open-pr gh pr view --web {commit}

@@ -274,20 +274,20 @@ fn the_spinner_turns_while_the_tui_waits_for_a_command() {
     );
 }
 
-/// While a command runs, the bottom row says so, with a spinner that turns;
-/// once it exits, the row is gone.
+/// While a command runs, the bottom row says so by its name, with a spinner
+/// that turns; once it exits, the row is gone.
 #[test]
 fn a_running_command_is_shown_with_a_spinner_until_it_exits() {
     let ctx = setup_clone!();
     let mut ctx = with_command(
         ctx,
-        "wait",
+        "wait-for-go-on",
         "while [ ! -e go-on ]; do sleep 0.02; done",
         't',
     );
     ctx.debug = false;
     let mut app = ctx.init_app_streaming_with_args(Default::default());
-    let shown = |ctx: &TestContext| ctx.redact_buffer().contains("while [ ! -e go-on ]");
+    let shown = |ctx: &TestContext| ctx.redact_buffer().contains("wait-for-go-on");
 
     ctx.update(&mut app, keys("t"));
     assert!(shown(&ctx), "{}", ctx.redact_buffer());

@@ -43,7 +43,8 @@ pub(crate) fn run(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
     // A delta it runs draws as gitu draws the screen.
     let params = app.render_params(term.size().map_err(Error::Term)?);
     let env = crate::diff_renderer::drawing_env(&params);
-    app.run_shell_async(term, &command, env)
+    // By its name: what it runs is in the user's config.
+    app.run_shell_async(term, &command, name.to_owned(), env)
 }
 
 /// Open the view `name` on top of the screen in view, with what it asks for

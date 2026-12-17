@@ -151,7 +151,7 @@ impl OpTrait for ShowInAltEditor {
                 .chain(args.iter().map(|arg| shell_words::quote(arg).into_owned()))
                 .collect::<Vec<_>>()
                 .join(" ");
-            app.run_shell_async(term, &command, vec![])
+            app.run_shell_async(term, &command, command.clone(), vec![])
         }))
     }
     fn is_target_op(&self) -> bool {

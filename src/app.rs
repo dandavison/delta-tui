@@ -1277,15 +1277,17 @@ impl App {
 
     /// Run `command` with `sh -c` and `env` set, as [`Self::run_cmd_async`]
     /// runs a command, shown as it is written rather than as `sh -c` and it.
+    /// Run `command` under `sh -c`, shown while it runs, and if it fails, as `shown`.
     pub(crate) fn run_shell_async(
         &mut self,
         term: &mut Term,
         command: &str,
+        shown: String,
         env: Vec<(&'static str, String)>,
     ) -> Res<()> {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", command]).envs(env);
-        self.run_cmd_async_shown(term, &[], cmd, command.to_owned().into(), None)
+        self.run_cmd_async_shown(term, &[], cmd, shown.into(), None)
     }
 
     fn run_cmd_async_shown(
