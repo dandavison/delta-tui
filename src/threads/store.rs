@@ -506,10 +506,15 @@ pub(crate) fn prepare_import(
     Ok(prepared)
 }
 
-/// Merge `prepared` threads (from [`prepare_import`]) into `existing` idempotently by id.
+/// Merge `prepared` threads (from [`prepare_import`]) into `existing` idempotently by id. A thread
+/// imported for another file than before moves to it, as anchored there, keeping its comments.
 pub(crate) fn merge_imported(existing: &mut Vec<StoredThread>, prepared: Vec<StoredThread>) {
     for thread in prepared {
         if let Some(slot) = existing.iter_mut().find(|t| t.id == thread.id) {
+            if slot.anchor.path != thread.anchor.path {
+                slot.anchor = thread.anchor;
+                slot.subject = thread.subject;
+            }
             slot.resolved = thread.resolved;
             let known: HashSet<String> = slot.comments.iter().map(|c| c.id.clone()).collect();
             for comment in thread.comments {
