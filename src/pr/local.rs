@@ -1570,7 +1570,8 @@ impl LocalBackend {
     }
 
     /// Import structured threads (e.g. exported from Notion) as local-only threads. Re-importing
-    /// with the same thread and comment ids updates existing threads without duplicating them.
+    /// with the same thread and comment ids updates existing threads without duplicating them,
+    /// moving a thread imported for another file to that file.
     pub fn import(&self, payload: ImportPayload, default_path: Option<&str>) -> Res<usize> {
         let commit = self.head_commit()?;
         let prepared = prepare_import(payload, default_path, &commit.to_string(), |path| {

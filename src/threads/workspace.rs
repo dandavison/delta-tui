@@ -882,7 +882,8 @@ impl WorkspaceThreads {
         Ok(())
     }
 
-    /// Import structured threads from JSON into this workspace. Idempotent by id.
+    /// Import structured threads from JSON into this workspace. Idempotent by id; a thread
+    /// imported for another file moves to that file.
     pub fn import(&self, payload: ImportPayload, default_path: Option<&str>) -> Res<usize> {
         let prepared = prepare_import(payload, default_path, "", |path| self.file_lines(path))?;
         let count = prepared.len();
