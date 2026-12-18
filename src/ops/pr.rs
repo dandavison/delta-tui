@@ -860,7 +860,7 @@ fn open_file(app: &mut App, term: &mut Term, path: String, line: Option<u32>) ->
 }
 
 /// The new side's number of the line `data` is, if it is a line of a diff.
-fn new_line_of(data: &ItemData) -> Option<u32> {
+pub(crate) fn new_line_of(data: &ItemData) -> Option<u32> {
     match line_of(data)? {
         (Side::New, line) => Some(line),
         (Side::Old, _) => None,

@@ -141,8 +141,8 @@ pub struct GeneralConfig {
     #[serde(default)]
     pub read_only: ReadOnly,
     /// Shell commands, by name, run by the keys `diff_renderer.feature_keys`
-    /// gives them, with `{commit}`, `{file}` and `{branch}` filled in from what
-    /// is under the cursor, `{agent-session}` from the last session an agent left in
+    /// gives them, with `{commit}`, `{file}`, `{line}` and `{branch}` filled in
+    /// from what is under the cursor, `{agent-session}` from the last session an agent left in
     /// the review thread under the cursor, `{command}` from the git command the
     /// screen is showing, and `{input}` from a prompt.
     #[serde(default)]

@@ -163,6 +163,12 @@ fn values_or_say_why(
             "{file}",
             file_of(target).or_else(|| file_of_comment(app, target)),
         ),
+        (
+            "{line}",
+            crate::ops::pr::new_line_of(target)
+                .or_else(|| line_of_comment(app, target))
+                .map(|line| line.to_string()),
+        ),
         ("{branch}", branch_of(target)),
         ("{agent-session}", session_of(app, target)),
     ] {
@@ -270,6 +276,17 @@ fn file_of_comment(app: &App, target: &ItemData) -> Option<String> {
     let threads = app.screen().threads.as_ref()?.threads.borrow();
     let path = &threads.iter().find(|t| t.id == thread_id)?.path;
     (!path.is_empty()).then(|| path.clone())
+}
+
+/// The line the thread of the comment under the cursor is on, numbered as the
+/// file now has it.
+fn line_of_comment(app: &App, target: &ItemData) -> Option<u32> {
+    let (thread_id, _) = crate::ops::pr::comment_of(target)?;
+    let threads = app.screen().threads.as_ref()?.threads.borrow();
+    match threads.iter().find(|t| t.id == thread_id)?.line? {
+        (crate::threads::Side::New, line) => Some(line),
+        (crate::threads::Side::Old, _) => None,
+    }
 }
 
 /// The branch a row is, or the first one at the commit it is.

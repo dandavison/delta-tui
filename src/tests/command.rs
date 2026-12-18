@@ -115,6 +115,25 @@ fn a_command_key_in_the_file_view_runs_on_the_file_and_shows_what_it_wrote() {
     assert!(!screen.contains("old text"), "{screen}");
 }
 
+/// `{line}` is the number, in the file, of the line under the cursor.
+#[test]
+fn a_command_key_runs_the_command_on_the_line_under_the_cursor() {
+    let ctx = setup_clone!();
+    fs::write(ctx.dir.join("notes.md"), "first\nsecond\nthird\n").unwrap();
+    let mut ctx = with_command(ctx, "record", "echo {file}:{line} > recorded", 't');
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys(".notes.md<enter>"));
+
+    ctx.update(&mut app, keys("/second<enter>t"));
+
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("recorded")).unwrap_or_default(),
+        "notes.md:2\n",
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
 /// A command asking for what is not under the cursor is not run, and says why.
 #[test]
 fn a_command_needing_a_commit_is_not_run_off_one() {
@@ -416,6 +435,29 @@ fn a_command_key_on_a_comment_runs_on_its_file() {
     assert_eq!(
         fs::read_to_string(ctx.dir.join("recorded")).unwrap_or_default(),
         "notes.md\n",
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// On a comment, `{line}` is the line its thread is on.
+#[test]
+fn a_command_key_on_a_comment_runs_on_its_line() {
+    let ctx = setup_clone!();
+    fs::write(ctx.dir.join("notes.md"), "first\nsecond\nthird\n").unwrap();
+    commit(&ctx.dir, "notes.md", "first\nsecond\nthird\n");
+    let mut ctx = with_command(ctx, "record", "echo {line} > recorded", 't');
+    let mut app = ctx.init_app();
+    ctx.update(
+        &mut app,
+        keys(".notes.md<enter>/second<enter>ia comment<ctrl+s>"),
+    );
+
+    ctx.update(&mut app, keys("/a comment<enter>t"));
+
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("recorded")).unwrap_or_default(),
+        "2\n",
         "{}",
         ctx.redact_buffer()
     );
