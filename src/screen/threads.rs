@@ -1031,7 +1031,7 @@ pub(crate) struct CommentOption {
 
 /// The delta options gitu draws comments with. delta's config sets them, as it sets its own,
 /// so that a delta feature can.
-pub(crate) const OPTIONS: [CommentOption; 15] = [
+pub(crate) const OPTIONS: [CommentOption; 16] = [
     CommentOption {
         name: "comment-style",
         description: "A comment: its text, and the background of the box around it. In delta's \
@@ -1119,11 +1119,17 @@ pub(crate) const OPTIONS: [CommentOption; 15] = [
                       a message about it. It stops sooner when an agent replies in the thread.",
         default: Some("600"),
     },
+    CommentOption {
+        name: "comment-unanswered-style",
+        description: "An agent's comment after your last comment in its thread, drawn over the \
+                      comment's style.",
+        default: None,
+    },
 ];
 
 /// The names of [`OPTIONS`], in order.
-pub(crate) const OPTION_NAMES: [&str; 15] = {
-    let mut names = [""; 15];
+pub(crate) const OPTION_NAMES: [&str; 16] = {
+    let mut names = [""; 16];
     let mut i = 0;
     while i < OPTIONS.len() {
         names[i] = OPTIONS[i].name;
@@ -1148,7 +1154,7 @@ pub(crate) fn option_default(i: usize, color_mode: Option<ColorMode>) -> &'stati
 }
 
 /// The theme for comments in delta's light mode: GitHub's colors for a light background.
-const LIGHT_THEME: [(&str, &str); 9] = [
+const LIGHT_THEME: [(&str, &str); 10] = [
     ("comment-style", "normal #eef3fb"),
     ("comment-author-style", "bold #0550ae"),
     ("comment-timestamp-style", "italic #6e7781"),
@@ -1158,10 +1164,11 @@ const LIGHT_THEME: [(&str, &str); 9] = [
     ("comment-submitted-style", "normal #dafbe1"),
     ("comment-link-style", "ul #0969da"),
     ("comment-pulse-style", "#dfffe0"),
+    ("comment-unanswered-style", "normal #fff8c5"),
 ];
 
 /// The theme for comments in delta's dark mode: GitHub's colors for a dark background.
-const DARK_THEME: [(&str, &str); 9] = [
+const DARK_THEME: [(&str, &str); 10] = [
     ("comment-style", "normal #161b22"),
     ("comment-author-style", "bold #58a6ff"),
     ("comment-timestamp-style", "italic #8b949e"),
@@ -1171,6 +1178,7 @@ const DARK_THEME: [(&str, &str); 9] = [
     ("comment-submitted-style", "normal #12261e"),
     ("comment-link-style", "ul #4493f8"),
     ("comment-pulse-style", "#a371f7"),
+    ("comment-unanswered-style", "normal #272115"),
 ];
 
 /// How comments are drawn, from the delta options in [`OPTION_NAMES`].
@@ -1208,6 +1216,9 @@ pub(crate) struct CommentOptions {
     pub pulse: Style,
     /// How long a thread pulses for at most.
     pub pulse_timeout: chrono::Duration,
+    /// What an agent's comment after the user's last comment in its thread is drawn in over the
+    /// comment's style, if set.
+    pub unanswered: Option<Style>,
     /// An option whose value is not a style, as what to tell the user. Its default is used.
     pub errors: Vec<String>,
 }
@@ -1254,6 +1265,7 @@ impl CommentOptions {
         let draft = set_style(10, false).map(|parsed| parsed.style);
         let local_only = set_style(11, false).map(|parsed| parsed.style);
         let pending = set_style(12, false).map(|parsed| parsed.style);
+        let unanswered = set_style(15, false).map(|parsed| parsed.style);
         let pulse_timeout = values
             .get(14)
             .cloned()
@@ -1272,6 +1284,7 @@ impl CommentOptions {
         CommentOptions {
             pulse,
             pulse_timeout: chrono::Duration::seconds(pulse_timeout.into()),
+            unanswered,
             editor_text,
             editor_decoration,
             local_only,
@@ -1448,6 +1461,10 @@ fn thread_rows(
     let mut headed = false;
     let mut first = true;
     let row_depth = |headed: bool| if headed { depth + 1 } else { depth };
+    let last_mine = thread
+        .comments
+        .iter()
+        .rposition(|c| c.editable && c.agent.is_none());
     for (comment_i, comment) in thread.comments.iter().enumerate() {
         if edited.as_deref() == Some(comment.id.as_str())
             && let Some(editor) = editor.as_deref_mut()
@@ -1505,9 +1522,17 @@ fn thread_rows(
             ));
         }
         first = false;
-        for (row_i, row) in comment_rows(comment, notes.as_deref(), frame.text_width, options, md)
-            .into_iter()
-            .enumerate()
+        let unanswered = comment.agent.is_some() && last_mine.is_none_or(|mine| comment_i > mine);
+        for (row_i, row) in comment_rows(
+            comment,
+            notes.as_deref(),
+            unanswered,
+            frame.text_width,
+            options,
+            md,
+        )
+        .into_iter()
+        .enumerate()
         {
             let row = frame.row(row);
             if headed {
@@ -2139,10 +2164,12 @@ fn timestamp(comment: &pr::Comment, options: &CommentOptions) -> String {
 
 /// The rows of `comment`, each `width` columns wide: its author's login and when it was made,
 /// which links to the comment's page if it has one, with `notes`, then its body wrapped to the
-/// width. All of it is drawn over the comment style, so that its background fills the rows.
+/// width. All of it is drawn over the comment style, so that its background fills the rows, and
+/// over `options.unanswered` if `unanswered`.
 fn comment_rows(
     comment: &pr::Comment,
     notes: Option<&str>,
+    unanswered: bool,
     width: usize,
     options: &CommentOptions,
     md: &mut MarkdownContext<'_>,
@@ -2160,6 +2187,10 @@ fn comment_rows(
         None
     };
     let text = state.map_or(options.text, |state| options.text.patch(state));
+    let text = match options.unanswered {
+        Some(style) if unanswered => text.patch(style),
+        _ => text,
+    };
     let padded = |mut row: Row| -> Row {
         let used: usize = row
             .iter()
