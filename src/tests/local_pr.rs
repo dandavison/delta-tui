@@ -1889,6 +1889,66 @@ fn each_comment_is_drawn_in_the_style_of_where_it_is() {
     );
 }
 
+/// A thread with my comment, an agent's reply, my answer to it, and the agent's reply to that.
+fn conversation_with_an_agent(ctx: &mut TestContext) {
+    let thread = thread_with_my_comment(ctx);
+    let reply = |args: &[&str], body: &str| {
+        let args = [&["reply", thread.as_str()], args].concat();
+        review_cli_with_input(&ctx.dir, &args, body).unwrap();
+    };
+    let agent = ["--agent", "claude", "--local"];
+    reply(&agent, "Answered words");
+    reply(&["--local"], "Then what?");
+    reply(&agent, "Unanswered words");
+}
+
+/// An agent's comments after my last comment in a thread, which I have not answered, are drawn in
+/// comment-unanswered-style over the comment's style; the comments before are not.
+#[test]
+fn an_agents_unanswered_comments_are_drawn_in_comment_unanswered_style() {
+    use crate::style::Color;
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    super::pr::with_options(
+        &mut ctx,
+        &[
+            ("comment-style", "blue"),
+            ("comment-unanswered-style", "magenta"),
+        ],
+    );
+    conversation_with_an_agent(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.resize(&mut app, &[(80, 40)]);
+
+    ctx.update(&mut app, keys("RR"));
+
+    let fg = |text: &str| super::pr::cell(&ctx, text, text.chars().next().unwrap()).fg;
+    assert_eq!(fg("hello"), Color::Blue);
+    assert_eq!(fg("Answered words"), Color::Blue);
+    assert_eq!(fg("Then what?"), Color::Blue);
+    assert_eq!(fg("Unanswered words"), Color::Magenta);
+}
+
+/// Without comment options of the user's, an agent's unanswered comment has another background
+/// from its answered one, in delta's light and dark modes.
+#[test]
+fn an_agents_unanswered_comment_has_another_background_by_default() {
+    use crate::config::ColorMode;
+    for mode in [ColorMode::Light, ColorMode::Dark] {
+        let mut ctx = setup_clone!();
+        setup(&mut ctx);
+        ctx.config().general.diff_renderer.color_mode = Some(mode);
+        conversation_with_an_agent(&mut ctx);
+        let mut app = init_app(&mut ctx);
+        ctx.resize(&mut app, &[(80, 40)]);
+
+        ctx.update(&mut app, keys("RR"));
+
+        let bg = |text: &str| super::pr::cell(&ctx, text, text.chars().next().unwrap()).bg;
+        assert_ne!(bg("Unanswered words"), bg("Answered words"), "{mode:?}");
+    }
+}
+
 /// The comment in the review file whose text is `body`.
 fn stored_comment(ctx: &TestContext, body: &str) -> serde_json::Value {
     let file = review_file(ctx);
