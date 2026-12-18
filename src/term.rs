@@ -29,6 +29,12 @@ pub type Term = TermBackend;
 /// test terminal counts its own (see [`TermBackend::turns`]).
 static TERMINAL_TURNS: LazyLock<Arc<Mutex<u64>>> = LazyLock::new(|| Arc::new(Mutex::new(0)));
 
+/// Whether this process has turned mouse capture on in the Windows console. There crossterm can
+/// turn it off only after turning it on, and a panic hook's writer does not know whether it did.
+#[cfg(windows)]
+static WINDOWS_MOUSE_CAPTURED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 /// `turns`, a terminal's count of [`TERMINAL_TURNS`], counted and held while gitu uses the
 /// terminal.
 pub(crate) fn take_turn(turns: &Mutex<u64>) -> MutexGuard<'_, u64> {
@@ -258,11 +264,16 @@ impl<W: Write> CrosstermWriter<W> {
         Ok(())
     }
 
-    /// Unconditionally disables mouse capture, so that a panic hook resetting a terminal it knows
-    /// nothing about gives it back without capture.
+    /// Disables mouse capture whatever this writer did, so that a panic hook resetting a terminal
+    /// it knows nothing about gives it back without capture.
     fn queue_reset_sequences(&mut self, leave_alt_screen: bool, in_tmux: bool) -> io::Result<()> {
         self.images.clear();
+        #[cfg(not(windows))]
         self.buf.queue(DisableMouseCapture)?;
+        #[cfg(windows)]
+        if WINDOWS_MOUSE_CAPTURED.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.buf.queue(DisableMouseCapture)?;
+        }
         self.mouse_captured = false;
         if in_tmux {
             self.buf.extend_from_slice(b"\x1b[>4;0m");
@@ -707,6 +718,8 @@ impl TermBackend {
                     } else {
                         crossterm_backend.buf.queue(DisableMouseCapture)?;
                     }
+                    #[cfg(windows)]
+                    WINDOWS_MOUSE_CAPTURED.store(capture, std::sync::atomic::Ordering::SeqCst);
                     crossterm_backend.mouse_captured = capture;
                 }
             }
