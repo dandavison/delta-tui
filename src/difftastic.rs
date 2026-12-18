@@ -1379,6 +1379,14 @@ mod tests {
     use super::*;
     use pretty_assertions::assert_eq;
 
+    #[test]
+    fn no_difftastic_command_says_which_setting_to_set() {
+        assert_eq!(
+            check(&[]),
+            Err("No difftastic command is set: set delta.difftastic-command".to_owned())
+        );
+    }
+
     struct Fixture {
         old: &'static str,
         new: &'static str,

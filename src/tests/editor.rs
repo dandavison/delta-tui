@@ -409,7 +409,7 @@ fn a_configured_feature_key_that_is_already_bound_is_a_config_error() {
         config
             .binding_errors
             .iter()
-            .any(|e| e.contains("side-by-side") && e.contains("bound already")),
+            .any(|e| e == "- feature-key = side-by-side s (bound already)"),
         "{:?}",
         config.binding_errors
     );

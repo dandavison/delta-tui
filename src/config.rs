@@ -1174,7 +1174,17 @@ mod tests {
         let config = configured_with("", "[delta]\n\tbind = root.quit ctrl+\n", None).unwrap();
         assert_eq!(
             config.binding_errors,
-            vec!["- root.quit = ctrl+ (not a key)"]
+            vec!["- bind = root.quit ctrl+ (not a key)"]
+        );
+    }
+
+    #[test]
+    fn a_picker_binding_that_is_not_a_key_says_so() {
+        let config =
+            configured_with("", "[delta]\n\tbind = picker.toggle-list ctrl+\n", None).unwrap();
+        assert_eq!(
+            config.binding_errors,
+            vec!["- bind = picker.toggle-list ctrl+ (not a key)"]
         );
     }
 

@@ -239,9 +239,9 @@ fn conflicting_user_bindings_are_an_error() {
     )
     .expect("conflicting user bindings should not prevent startup");
     let message = config.binding_errors.join("\n");
-    assert!(
-        message.contains("stage") && message.contains("unstage"),
-        "{message}"
+    assert_eq!(
+        message,
+        "- bind = root.stage x conflicts with bind = root.unstage x+y"
     );
 }
 
@@ -258,8 +258,9 @@ fn a_binding_in_an_unknown_menu_is_a_binding_error() {
     );
     let error = &config.binding_errors[0];
     assert!(
-        error.starts_with("- nope_menu.quit = q (no menu nope_menu; menus are root, branch_menu, ")
-            && error.contains(" comment_editor"),
+        error.starts_with(
+            "- bind = nope-menu.quit q (no menu nope-menu; menus are root, branch-menu, "
+        ) && error.contains(" comment-editor"),
         "{error}"
     );
 }
@@ -271,7 +272,7 @@ fn a_binding_of_an_unknown_action_is_a_binding_error() {
         .expect("a binding of an unknown action should not prevent startup");
     assert_eq!(
         config.binding_errors,
-        vec!["- root.nope = q (no action nope in root)"]
+        vec!["- bind = root.nope q (no action nope in root)"]
     );
 }
 

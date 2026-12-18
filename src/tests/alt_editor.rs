@@ -47,7 +47,8 @@ fn alt_enter_without_an_alt_editor_says_how_to_set_one() {
     ctx.update(&mut app, keys("<alt+enter>"));
 
     assert!(
-        ctx.redact_buffer().contains("general.alt_editor"),
+        ctx.redact_buffer()
+            .contains("No alt editor is set: set delta.alt-editor"),
         "{}",
         ctx.redact_buffer()
     );

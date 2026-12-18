@@ -1319,7 +1319,9 @@ fn a_command_that_says_more_than_the_limit_is_cut_back_too() {
 
     let buffer = ctx.redact_buffer();
     assert!(
-        buffer.contains(&format!("input truncated at {limit} bytes")),
+        buffer.contains(&format!(
+            "input truncated at {limit} bytes (delta.max-input-bytes)"
+        )),
         "{buffer}"
     );
     assert!(buffer.contains("alpha"), "{buffer}");
