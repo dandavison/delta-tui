@@ -19,7 +19,6 @@ use crate::{
     },
     prompt::HistoryKind,
     screen,
-    style::Style,
     term::Term,
     text_area::{Outcome, TextArea},
 };
@@ -440,11 +439,10 @@ fn show_threads(app: &mut App, term: &mut Term) -> Res<()> {
             Ok(screen::threads::thread_view(
                 &view_threads,
                 repo.as_deref(),
-                params.width(),
                 &options,
-                Style::from(&config.style.pr_summary),
                 &view_pattern.borrow(),
-                &config.general.markdown_renderer,
+                &params,
+                &config_dir,
             ))
         }),
     )?;
@@ -551,21 +549,7 @@ fn show_pr_at(
             let config = &params.config;
             let dir = decor_repo.workdir().unwrap_or(decor_repo.path());
             let options = comment_options(&threads_pr, config, dir, &params.features);
-            let layout = screen::threads::Layout {
-                width: params.width(),
-                top_margin: config.general.pr_summary_top_margin,
-            };
-            let error_style = Style::from(&config.style.error_msg);
-            let summary_style = Style::from(&config.style.pr_summary);
-            screen::threads::with_threads(
-                items,
-                &threads_pr,
-                layout,
-                &options,
-                summary_style,
-                error_style,
-                &config.general.markdown_renderer,
-            )
+            screen::threads::with_threads(items, &threads_pr, &options, params, dir)
         }),
     )?;
     *pr_state.git.borrow_mut() = screen.git_command.clone();
@@ -696,21 +680,7 @@ pub(crate) fn workspace_decorator(
         }
         let config = &params.config;
         let options = comment_options(&threads, config, &config_dir, &params.features);
-        let layout = screen::threads::Layout {
-            width: params.width(),
-            top_margin: config.general.pr_summary_top_margin,
-        };
-        let error_style = Style::from(&config.style.error_msg);
-        let summary_style = Style::from(&config.style.pr_summary);
-        screen::threads::with_threads(
-            items,
-            &threads,
-            layout,
-            &options,
-            summary_style,
-            error_style,
-            &config.general.markdown_renderer,
-        )
+        screen::threads::with_threads(items, &threads, &options, params, &config_dir)
     })
 }
 

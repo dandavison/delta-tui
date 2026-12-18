@@ -57,6 +57,9 @@ Rules:
   you to.
 - Edit, delete and move only your own comments, unless the person asks you to, though nothing
   stops you changing theirs.
+- To show the person an image in a comment, put a markdown image of a local file alone on its
+  line: `![<alt>](<absolute path>)`. delta tui draws it in the comment. A code block in a language
+  that the person's delta can draw as an image, such as `d2`, is drawn as one when the person asks.
 
 The `delta tui threads` commands act on the current branch's local PR by default, or on workspace
 files with `--workspace` (or `--root <dir>` outside a git repository). For a PR, its base is the

@@ -67,6 +67,8 @@ impl Image {
 pub(crate) struct ImageRow {
     pub(crate) image: Rc<Image>,
     pub(crate) row: u16,
+    /// The column of its row it is drawn from.
+    pub(crate) column: u16,
 }
 
 /// The path of the image `line` links to, if it is a markdown image alone on its line, linking to
@@ -169,6 +171,14 @@ enum Source {
     Block { command: String, code: String },
 }
 
+/// The lines of the markdown in a file's patch, `text`, a context line each: without the space
+/// before each.
+fn patch_lines(text: &str) -> Vec<&str> {
+    text.lines()
+        .map(|line| line.strip_prefix(' ').unwrap_or_default())
+        .collect()
+}
+
 /// The fenced code blocks in the markdown `lines` whose language has a command in
 /// `image_commands`: each block's fence lines, its command and its text.
 fn blocks(
@@ -178,16 +188,10 @@ fn blocks(
     let mut blocks = vec![];
     let mut i = 0;
     while i < lines.len() {
-        let Some(line) = lines[i].strip_prefix(' ') else {
-            i += 1;
-            continue;
-        };
-        if let Some(info) = line.trim_start().strip_prefix("```")
+        if let Some(info) = lines[i].trim_start().strip_prefix("```")
             && let Some(close) = (i + 1..lines.len()).find(|&j| {
-                lines[j].strip_prefix(' ').is_some_and(|l| {
-                    let l = l.trim();
-                    l.starts_with("```") && l.trim_start_matches('`').is_empty()
-                })
+                let l = lines[j].trim();
+                l.starts_with("```") && l.trim_start_matches('`').is_empty()
             })
         {
             if let Some(command) = info
@@ -195,11 +199,7 @@ fn blocks(
                 .next()
                 .and_then(|lang| commands.get(lang))
             {
-                let code = lines[i + 1..close]
-                    .iter()
-                    .map(|l| l.strip_prefix(' ').unwrap_or(l))
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let code = lines[i + 1..close].join("\n");
                 blocks.push((
                     i,
                     close,
@@ -222,7 +222,7 @@ fn sources(lines: &[&str], config: &crate::config::Config) -> Vec<(usize, usize,
     let mut sources: Vec<_> = lines
         .iter()
         .enumerate()
-        .filter_map(|(i, line)| Some((i, i, Source::Link(image_link(line.strip_prefix(' ')?)?))))
+        .filter_map(|(i, line)| Some((i, i, Source::Link(image_link(line)?))))
         .collect();
     sources.extend(
         blocks(lines, &config.general.image_commands)
@@ -238,36 +238,71 @@ fn sources(lines: &[&str], config: &crate::config::Config) -> Vec<(usize, usize,
     sources
 }
 
-/// Draw the code block in the markdown `text` that line `line_i` is in as an image, or, if it is
-/// drawn as one, as code again. The image is made when the rows are next built.
+/// Draw the code block in the markdown in a file's patch, `text`, that line `line_i` is in as an
+/// image, or, if it is drawn as one, as code again. The image is made when the rows are next
+/// built.
 pub(crate) fn toggle_block(
     text: &str,
     line_i: usize,
     config: &crate::config::Config,
 ) -> Result<(), String> {
+    let lines = patch_lines(text);
+    let block = blocks(&lines, &config.general.image_commands)
+        .into_iter()
+        .filter(|(first, last, _)| (*first..=*last).contains(&line_i))
+        .collect();
+    toggle(
+        block,
+        config,
+        "Not in a code block whose language has an image-command",
+    )
+}
+
+/// Draw the code blocks in the markdown `text` as images, or, if they are all drawn as images,
+/// as code again.
+pub(crate) fn toggle_blocks(text: &str, config: &crate::config::Config) -> Result<(), String> {
+    let lines: Vec<&str> = text.lines().collect();
+    let blocks = blocks(&lines, &config.general.image_commands);
+    toggle(
+        blocks,
+        config,
+        "No code block whose language has an image-command",
+    )
+}
+
+/// Draw `blocks` as images, or, if they are all drawn as images, as code again; or if there are
+/// none, say `none`.
+fn toggle(
+    blocks: Vec<(usize, usize, Source)>,
+    config: &crate::config::Config,
+    none: &str,
+) -> Result<(), String> {
     if config.general.inline_images != crate::config::InlineImages::Sixel {
         return Err("Drawing a code block as an image needs inline-images = sixel".to_owned());
     }
-    let lines: Vec<&str> = text.lines().collect();
-    let Some((_, _, Source::Block { command, code })) =
-        blocks(&lines, &config.general.image_commands)
-            .into_iter()
-            .find(|(first, last, _)| (*first..=*last).contains(&line_i))
-    else {
-        return Err("Not in a code block whose language has an image-command".to_owned());
-    };
-    let show = !shown(&command, &code);
-    let key = (command, code);
-    if show {
-        // A command that failed is run again.
-        MADE.with(|made| {
-            let mut made = made.borrow_mut();
-            if made.get(&key).is_some_and(|m| m.is_err()) {
-                made.remove(&key);
-            }
-        });
+    let keys: Vec<BlockKey> = blocks
+        .into_iter()
+        .filter_map(|(_, _, source)| match source {
+            Source::Block { command, code } => Some((command, code)),
+            Source::Link(_) => None,
+        })
+        .collect();
+    if keys.is_empty() {
+        return Err(none.to_owned());
     }
-    SHOWN.with(|shown| shown.borrow_mut().insert(key, show));
+    let show = !keys.iter().all(|(command, code)| shown(command, code));
+    for key in keys {
+        if show {
+            // A command that failed is run again.
+            MADE.with(|made| {
+                let mut made = made.borrow_mut();
+                if made.get(&key).is_some_and(|m| m.is_err()) {
+                    made.remove(&key);
+                }
+            });
+        }
+        SHOWN.with(|shown| shown.borrow_mut().insert(key, show));
+    }
     Ok(())
 }
 
@@ -563,30 +598,13 @@ pub(crate) fn with_images(
     size: (u16, u16),
     config: &crate::config::Config,
 ) -> crate::Res<Vec<Item>> {
-    let lines: Vec<&str> = text.lines().collect();
+    let lines = patch_lines(text);
     let sources = sources(&lines, config);
     if sources.is_empty() {
         return Ok(items);
     }
-    let Some(cell) = cell_pixels() else {
-        return Err(crate::error::Error::LocalPr(
-            "inline-images = sixel needs a terminal that reports its size in pixels".to_owned(),
-        ));
-    };
+    let (cell, rows) = fit(size.1, config).map_err(crate::error::Error::LocalPr)?;
     let cols = size.0.saturating_sub(2).max(1);
-    let max_height = &config.general.inline_image_max_height;
-    let percent = max_height
-        .strip_suffix('%')
-        .and_then(|n| n.trim().parse::<u32>().ok())
-        .filter(|&n| (1..=100).contains(&n))
-        .ok_or_else(|| {
-            crate::error::Error::LocalPr(format!(
-                "inline-image-max-height: '{max_height}' is not a percentage from 1% to 100%"
-            ))
-        })?;
-    let rows = ((u32::from(size.1) * percent / 100) as u16)
-        .min(size.1.saturating_sub(2))
-        .max(1);
 
     // Each line's image, by its index in `sources`.
     let mut source_of = vec![None; lines.len()];
@@ -620,18 +638,7 @@ pub(crate) fn with_images(
         };
         let (_, _, source) = &sources[s];
         let image = loaded[s]
-            .get_or_insert_with(|| match source {
-                Source::Link(link) => Some(
-                    load_sized(&dir.join(link), cell, cols, rows)
-                        .map_err(|e| format!("{link}: {e}")),
-                ),
-                Source::Block { command, code } => made_image(command, code, dir).map(|made| {
-                    made.and_then(|path| {
-                        load_sized(&path, cell, cols, rows)
-                            .map_err(|e| format!("{}: {e}", path.display()))
-                    })
-                }),
-            })
+            .get_or_insert_with(|| load_source(source, dir, cell, cols, rows))
             .clone();
         let Some(image) = image else {
             out.push(item);
@@ -658,6 +665,7 @@ pub(crate) fn with_images(
                         image: Some(ImageRow {
                             image: Rc::clone(&image),
                             row,
+                            column: 0,
                         }),
                         ..Default::default()
                     })
@@ -696,6 +704,104 @@ pub(crate) fn with_images(
 }
 
 type LoadedImage = Result<Rc<Image>, String>;
+
+/// The size of a cell in pixels, and the most rows an image takes on a screen `screen_rows` high,
+/// as `inline-image-max-height` says.
+fn fit(screen_rows: u16, config: &crate::config::Config) -> Result<((u16, u16), u16), String> {
+    let cell = cell_pixels().ok_or_else(|| {
+        "inline-images = sixel needs a terminal that reports its size in pixels".to_owned()
+    })?;
+    let max_height = &config.general.inline_image_max_height;
+    let percent = max_height
+        .strip_suffix('%')
+        .and_then(|n| n.trim().parse::<u32>().ok())
+        .filter(|&n| (1..=100).contains(&n))
+        .ok_or_else(|| {
+            format!("inline-image-max-height: '{max_height}' is not a percentage from 1% to 100%")
+        })?;
+    let rows = ((u32::from(screen_rows) * percent / 100) as u16)
+        .min(screen_rows.saturating_sub(2))
+        .max(1);
+    Ok((cell, rows))
+}
+
+/// The image `source` gives, fitting `cols` by `rows` cells, with a path relative to `dir`; or
+/// `None` for a code block whose image is being made.
+fn load_source(
+    source: &Source,
+    dir: &Path,
+    cell: (u16, u16),
+    cols: u16,
+    rows: u16,
+) -> Option<LoadedImage> {
+    match source {
+        Source::Link(link) => {
+            Some(load_sized(&dir.join(link), cell, cols, rows).map_err(|e| format!("{link}: {e}")))
+        }
+        Source::Block { command, code } => made_image(command, code, dir).map(|made| {
+            made.and_then(|path| {
+                load_sized(&path, cell, cols, rows).map_err(|e| format!("{}: {e}", path.display()))
+            })
+        }),
+    }
+}
+
+/// A part of a markdown text, as [`parts`] cuts it.
+pub(crate) enum Part {
+    Text(String),
+    Image(Rc<Image>),
+    /// Why an image can't be drawn, after the text it comes from.
+    Error(String),
+}
+
+/// The markdown `text` cut into the images in it, each in place of the lines it comes from (see
+/// [`sources`]), and the text between them; a code block whose image is being made stays text.
+/// Each image fits `cols` columns and as many rows of a screen `screen_rows` high as
+/// `inline-image-max-height` says. A path is relative to `dir`, where image commands run.
+pub(crate) fn parts(
+    text: &str,
+    dir: &Path,
+    cols: u16,
+    screen_rows: u16,
+    config: &crate::config::Config,
+) -> Vec<Part> {
+    let whole = || vec![Part::Text(text.to_owned())];
+    if config.general.inline_images != crate::config::InlineImages::Sixel {
+        return whole();
+    }
+    let lines: Vec<&str> = text.lines().collect();
+    let sources = sources(&lines, config);
+    if sources.is_empty() {
+        return whole();
+    }
+    let (cell, rows) = match fit(screen_rows, config) {
+        Ok(fit) => fit,
+        Err(e) => return vec![Part::Text(text.to_owned()), Part::Error(e)],
+    };
+    let mut parts = vec![];
+    let mut start = 0;
+    let text = |from: usize, to: usize| {
+        let text = lines[from..to].join("\n");
+        (!text.trim().is_empty()).then_some(Part::Text(text))
+    };
+    for (first, last, source) in &sources {
+        match load_source(source, dir, cell, cols.max(1), rows) {
+            None => {}
+            Some(Ok(image)) => {
+                parts.extend(text(start, *first));
+                parts.push(Part::Image(image));
+                start = last + 1;
+            }
+            Some(Err(e)) => {
+                parts.extend(text(start, last + 1));
+                parts.push(Part::Error(e));
+                start = last + 1;
+            }
+        }
+    }
+    parts.extend(text(start, lines.len()));
+    parts
+}
 
 /// Where an image is drawn on screen: its top left cell, and which of its rows.
 #[derive(Clone)]
@@ -739,7 +845,7 @@ pub(crate) fn placements<'a>(
         }
         placements.push(Placement {
             image: Rc::clone(&row.image),
-            x: 1,
+            x: 1 + row.column,
             y,
             first_row: row.row,
             rows: 1,
@@ -769,17 +875,13 @@ mod tests {
         assert_eq!(image_link("[a](x.png)"), None);
     }
 
-    fn patch_lines(markdown: &str) -> Vec<String> {
-        markdown.lines().map(|l| format!(" {l}")).collect()
-    }
-
     #[test]
     fn a_code_block_is_one_whose_language_has_an_image_command() {
         let commands = [("d2".to_owned(), "render".to_owned())].into();
-        let lines = patch_lines(
-            "# Title\n```d2\na -> b\nb -> c\n```\n```rust\nfn f() {}\n```\n```d2 {title}\nx\n```",
-        );
-        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let lines: Vec<&str> =
+            "# Title\n```d2\na -> b\nb -> c\n```\n```rust\nfn f() {}\n```\n```d2 {title}\nx\n```"
+                .lines()
+                .collect();
         let found: Vec<(usize, usize, String)> = blocks(&lines, &commands)
             .into_iter()
             .map(|(first, last, source)| match source {
@@ -802,8 +904,7 @@ mod tests {
     #[test]
     fn a_code_block_with_no_closing_fence_is_not_drawn() {
         let commands = [("d2".to_owned(), "render".to_owned())].into();
-        let lines = patch_lines("```d2\na -> b");
-        let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+        let lines = ["```d2", "a -> b"];
         assert!(blocks(&lines, &commands).is_empty());
     }
 

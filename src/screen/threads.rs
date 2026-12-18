@@ -3,6 +3,7 @@
 use crate::{
     config::ColorMode,
     config_git::{DecorationStyle, parse_delta_style},
+    inline_image::{ImageRow, Part},
     item_data::ItemData,
     items::{Item, ItemId, hash},
     pr::{self, CommentEditor, EditorTarget, OpenThreads, Side, Thread},
@@ -27,6 +28,28 @@ struct MarkdownContext<'a> {
     renderer: &'a crate::config::MarkdownRenderer,
     cache: &'a std::cell::RefCell<crate::threads::MarkdownCache>,
     errors: Vec<String>,
+    /// What images in comments are drawn with: the config, the directory their paths are
+    /// relative to and their image commands run in, and the screen's height.
+    config: &'a crate::config::Config,
+    dir: &'a std::path::Path,
+    screen_rows: u16,
+}
+
+impl<'a> MarkdownContext<'a> {
+    fn new(
+        params: &'a crate::items::RenderParams,
+        cache: &'a std::cell::RefCell<crate::threads::MarkdownCache>,
+        dir: &'a std::path::Path,
+    ) -> Self {
+        Self {
+            renderer: &params.config.general.markdown_renderer,
+            cache,
+            errors: vec![],
+            config: &params.config,
+            dir,
+            screen_rows: params.size.1,
+        }
+    }
 }
 
 impl MarkdownContext<'_> {
@@ -146,17 +169,18 @@ fn rendered_markdown_rows(
 pub(crate) fn with_threads(
     items: Vec<Item>,
     pr: &OpenThreads,
-    layout: Layout,
     options: &CommentOptions,
-    summary_style: Style,
-    error_style: Style,
-    markdown_renderer: &crate::config::MarkdownRenderer,
+    params: &crate::items::RenderParams,
+    dir: &std::path::Path,
 ) -> Vec<Item> {
-    let mut md = MarkdownContext {
-        renderer: markdown_renderer,
-        cache: &pr.markdown_cache,
-        errors: vec![],
+    let config = &params.config;
+    let layout = Layout {
+        width: params.width(),
+        top_margin: config.general.pr_summary_top_margin,
     };
+    let summary_style = Style::from(&config.style.pr_summary);
+    let error_style = Style::from(&config.style.error_msg);
+    let mut md = MarkdownContext::new(params, &pr.markdown_cache, dir);
     let threads = pr.threads.borrow();
     let now = pr
         .now
@@ -1500,18 +1524,22 @@ fn thread_rows(
             notes.push(if pulsing { "writing" } else { "unfinished" }.to_owned());
         }
         let notes = (!notes.is_empty()).then(|| format!("({})", notes.join(", ")));
-        let comment_item = |row_i: usize, depth: usize, unselectable: bool, row: Row| Item {
-            id: hash(("review_comment", &thread.id, comment_i, row_i)),
-            depth,
-            unselectable,
-            data: ItemData::ReviewComment {
-                url: comment.url.clone(),
-                thread_id: thread.id.clone(),
-                comment_id: comment.id.clone(),
-            },
-            rendered: Some(Rc::new(row)),
-            ..Default::default()
-        };
+        let comment_item =
+            |row_i: usize, depth: usize, unselectable: bool, row: Row, image: Option<ImageRow>| {
+                Item {
+                    id: hash(("review_comment", &thread.id, comment_i, row_i)),
+                    depth,
+                    unselectable,
+                    data: ItemData::ReviewComment {
+                        url: comment.url.clone(),
+                        thread_id: thread.id.clone(),
+                        comment_id: comment.id.clone(),
+                    },
+                    rendered: Some(Rc::new(row)),
+                    image,
+                    ..Default::default()
+                }
+            };
         if !first {
             // A blank row, in the comment style, between one comment and the next. At `depth + 1`
             // (not `depth + 2`) so the previous comment's selection bar stops before it.
@@ -1534,14 +1562,19 @@ fn thread_rows(
         .into_iter()
         .enumerate()
         {
+            let (row, image) = row;
             let row = frame.row(row);
+            let image = image.map(|image| ImageRow {
+                column: frame.text_column(),
+                ..image
+            });
             if headed {
                 let (item_depth, unselectable) = if row_i == 0 {
                     (depth + 1, false)
                 } else {
                     (depth + 2, true)
                 };
-                items.push(comment_item(row_i, item_depth, unselectable, row));
+                items.push(comment_item(row_i, item_depth, unselectable, row, image));
                 continue;
             }
             headed = true;
@@ -1591,24 +1624,21 @@ fn blank_item(id: ItemId, depth: usize, row: Row) -> Item {
 }
 
 /// The thread view: each of `pr`'s threads whose text has each of `pattern`'s words, ignoring case
-/// (see [`thread_text`]), under a row in `heading` saying where it is, with the line it is on, and
+/// (see [`thread_text`]), under a row in `pr-summary` style saying where it is, with the line it is on, and
 /// drawn as on the PR's screen. With none matching, a row says so. Words are matched whole, not
 /// fuzzily as the picker matches: across all of a thread's comments, fuzzy matching finds the
 /// letters of almost any short word.
 pub(crate) fn thread_view(
     pr: &OpenThreads,
     repo: Option<&Repository>,
-    width: usize,
     options: &CommentOptions,
-    heading: Style,
     pattern: &str,
-    markdown_renderer: &crate::config::MarkdownRenderer,
+    params: &crate::items::RenderParams,
+    dir: &std::path::Path,
 ) -> Vec<Item> {
-    let mut md = MarkdownContext {
-        renderer: markdown_renderer,
-        cache: &pr.markdown_cache,
-        errors: vec![],
-    };
+    let width = params.width();
+    let heading = Style::from(&params.config.style.pr_summary);
+    let mut md = MarkdownContext::new(params, &pr.markdown_cache, dir);
     let pattern: Vec<String> = pattern.split_whitespace().map(str::to_lowercase).collect();
     let panel = Panel { column: 0, width };
     let mut items = vec![];
@@ -2090,6 +2120,11 @@ impl<'a> Frame<'a> {
         }
     }
 
+    /// The column of a row at which its text starts.
+    fn text_column(&self) -> u16 {
+        (self.indent.width() + self.before.width()) as u16
+    }
+
     /// `content`, `text_width` columns of text, in the frame.
     fn row(&self, content: Row) -> Row {
         let mut row = vec![(
@@ -2164,8 +2199,9 @@ fn timestamp(comment: &pr::Comment, options: &CommentOptions) -> String {
 
 /// The rows of `comment`, each `width` columns wide: its author's login and when it was made,
 /// which links to the comment's page if it has one, with `notes`, then its body wrapped to the
-/// width. All of it is drawn over the comment style, so that its background fills the rows, and
-/// over `options.unanswered` if `unanswered`.
+/// width, with its images drawn in blank rows in place of the lines they come from. All of it is
+/// drawn over the comment style, so that its background fills the rows, and over
+/// `options.unanswered` if `unanswered`.
 fn comment_rows(
     comment: &pr::Comment,
     notes: Option<&str>,
@@ -2173,7 +2209,7 @@ fn comment_rows(
     width: usize,
     options: &CommentOptions,
     md: &mut MarkdownContext<'_>,
-) -> Vec<Row> {
+) -> Vec<(Row, Option<ImageRow>)> {
     // Where the comment is, from where only this repository has it to where everyone sees it.
     let state = if comment.local_only {
         options.local_only
@@ -2223,25 +2259,59 @@ fn comment_rows(
         header.push((" ".to_owned(), text));
         header.push((notes.to_owned(), text.patch(options.decoration.style)));
     }
-    let mut rows = vec![padded(header)];
-    if let Some(parsed) = md.render(&comment.body, width, "comment.md") {
-        for line in trim_blank_parsed_lines(&parsed) {
-            for row in rendered_markdown_rows(line, text, width) {
-                rows.push(padded(row));
-            }
+    let mut rows = vec![(padded(header), None)];
+    let parts = crate::inline_image::parts(
+        &comment.body,
+        md.dir,
+        width as u16,
+        md.screen_rows,
+        md.config,
+    );
+    for (part_i, part) in parts.into_iter().enumerate() {
+        // A blank row between one part and the next, as between paragraphs.
+        if part_i > 0 {
+            rows.push((padded(vec![]), None));
         }
-    } else {
-        let link = text.patch(options.link);
-        for line in comment.body.lines() {
-            for row in wrap(&shown(line), width, width) {
-                rows.push(padded(spans(&row, text, link)));
+        match part {
+            Part::Text(body) => {
+                if let Some(parsed) = md.render(&body, width, "comment.md") {
+                    for line in trim_blank_parsed_lines(&parsed) {
+                        for row in rendered_markdown_rows(line, text, width) {
+                            rows.push((padded(row), None));
+                        }
+                    }
+                } else {
+                    let link = text.patch(options.link);
+                    for line in body.lines() {
+                        for row in wrap(&shown(line), width, width) {
+                            rows.push((padded(spans(&row, text, link)), None));
+                        }
+                    }
+                }
+            }
+            Part::Image(image) => {
+                for row in 0..image.rows {
+                    let image = Rc::clone(&image);
+                    let row = ImageRow {
+                        image,
+                        row,
+                        column: 0,
+                    };
+                    rows.push((padded(vec![]), Some(row)));
+                }
+            }
+            Part::Error(error) => {
+                let style = text.patch(Style::from(&md.config.style.error_msg));
+                for row in wrap(&shown(&error), width, width) {
+                    rows.push((padded(spans(&row, style, style)), None));
+                }
             }
         }
     }
     if !comment.reactions.is_empty() {
         // Linked, but not drawn as links are, which would underline the emoji.
         for row in wrap(&reactions_shown(&comment.reactions), width, width) {
-            rows.push(padded(spans(&row, text, text)));
+            rows.push((padded(spans(&row, text, text)), None));
         }
     }
     rows
@@ -2414,11 +2484,11 @@ pub(crate) fn build_walkthrough_items(
     use pr::walkthrough::Attention;
 
     let config = &params.config;
-    let mut md = MarkdownContext {
-        renderer: &config.general.markdown_renderer,
-        cache: &pr.markdown_cache,
-        errors: vec![],
-    };
+    let mut md = MarkdownContext::new(
+        params,
+        &pr.markdown_cache,
+        repo.workdir().unwrap_or(repo.path()),
+    );
     let summary_style = Style::from(&config.style.pr_summary);
     let start_folded = config.general.start_folded == crate::config::StartFolded::On;
     let box_panel = Panel {

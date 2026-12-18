@@ -43,9 +43,10 @@ max_input_bytes = 2_000_000
 # relative to its upstream. Off, it is the branch name alone.
 verbose_branch_status = true
 
-# How a markdown file's images are drawn in the file view, under the line that
-# links to them alone (`![alt](path)`): "none", or "sixel" for a terminal that
-# draws sixel graphics and reports its size in pixels.
+# How images are drawn in a markdown file's view, under the line that links to
+# them alone (`![alt](path)`), and in comments, in place of that line: "none",
+# or "sixel" for a terminal that draws sixel graphics and reports its size in
+# pixels. A comment's image path is relative to the project's root.
 inline_images = "none"
 
 # The most of the screen's height an image takes. A bigger one is scaled down.
@@ -196,10 +197,12 @@ views = {}
 agent_prompts = {}
 
 # Shell commands, by a fenced code block's language, that turn the block into an
-# image drawn in its place in a markdown file's view, when `inline_images` is on
-# and `toggle_image` is pressed on the block (pressed again, it draws the code),
-# or when the image is in the cache below.
-# The command runs under `sh -c` in the markdown file's directory, with the
+# image drawn in its place in a markdown file's view or a comment, when
+# `inline_images` is on and `toggle_image` is pressed on the block, or on the
+# comment for all its blocks (pressed again, it draws the code), or when the
+# image is in the cache below.
+# The command runs under `sh -c` in the markdown file's directory, or for a
+# comment in the project's root, with the
 # block's text on stdin, and prints the path of an image file (PNG, JPEG, GIF,
 # ...); a relative path is relative to that directory. A command that fails, or
 # an image that can't be read, leaves the block drawn as code under a row saying
