@@ -4,8 +4,7 @@ use crossterm::{
     QueueableCommand,
     cursor::{self, MoveTo},
     event::{
-        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
     },
     style::{Attribute, Colors, Print, ResetColor, SetAttribute, SetColors},
     terminal::{
@@ -244,10 +243,13 @@ impl<W: Write> CrosstermWriter<W> {
         self.buf.queue(cursor::Hide)?;
         // A paste arrives whole rather than as keys, for a comment box to take.
         self.buf.queue(EnableBracketedPaste)?;
-        // Ask modern terminals to distinguish shift+enter from enter.
-        self.buf.queue(PushKeyboardEnhancementFlags(
-            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES,
-        ))?;
+        // Ask modern terminals to distinguish shift+enter from enter. On Windows crossterm reads
+        // keys from the console, which tells them apart already, and refuses this request.
+        #[cfg(not(windows))]
+        self.buf
+            .queue(crossterm::event::PushKeyboardEnhancementFlags(
+                crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES,
+            ))?;
         if in_tmux {
             // tmux ignores Kitty keyboard enhancement flags and requires xterm
             // modifyOtherKeys mode 1 to forward shift+enter under `extended-keys on`.
@@ -265,7 +267,9 @@ impl<W: Write> CrosstermWriter<W> {
         if in_tmux {
             self.buf.extend_from_slice(b"\x1b[>4;0m");
         }
-        self.buf.queue(PopKeyboardEnhancementFlags)?;
+        #[cfg(not(windows))]
+        self.buf
+            .queue(crossterm::event::PopKeyboardEnhancementFlags)?;
         self.buf.queue(DisableBracketedPaste)?;
         self.buf.queue(cursor::Show)?;
         if leave_alt_screen {
