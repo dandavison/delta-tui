@@ -4,8 +4,7 @@ use crossterm::{
     QueueableCommand,
     cursor::{self, MoveTo},
     event::{
-        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+        DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture, Event,
     },
     style::{Attribute, Colors, Print, ResetColor, SetAttribute, SetColors},
     terminal::{
@@ -29,6 +28,12 @@ pub type Term = TermBackend;
 /// and it is held while gitu draws, so that the spinner never draws in the middle of a frame. A
 /// test terminal counts its own (see [`TermBackend::turns`]).
 static TERMINAL_TURNS: LazyLock<Arc<Mutex<u64>>> = LazyLock::new(|| Arc::new(Mutex::new(0)));
+
+/// Whether this process has turned mouse capture on in the Windows console. There crossterm can
+/// turn it off only after turning it on, and a panic hook's writer does not know whether it did.
+#[cfg(windows)]
+static WINDOWS_MOUSE_CAPTURED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 
 /// `turns`, a terminal's count of [`TERMINAL_TURNS`], counted and held while gitu uses the
 /// terminal.
@@ -244,10 +249,13 @@ impl<W: Write> CrosstermWriter<W> {
         self.buf.queue(cursor::Hide)?;
         // A paste arrives whole rather than as keys, for a comment box to take.
         self.buf.queue(EnableBracketedPaste)?;
-        // Ask modern terminals to distinguish shift+enter from enter.
-        self.buf.queue(PushKeyboardEnhancementFlags(
-            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES,
-        ))?;
+        // Ask modern terminals to distinguish shift+enter from enter. On Windows crossterm reads
+        // keys from the console, which tells them apart already, and refuses this request.
+        #[cfg(not(windows))]
+        self.buf
+            .queue(crossterm::event::PushKeyboardEnhancementFlags(
+                crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES,
+            ))?;
         if in_tmux {
             // tmux ignores Kitty keyboard enhancement flags and requires xterm
             // modifyOtherKeys mode 1 to forward shift+enter under `extended-keys on`.
@@ -256,16 +264,23 @@ impl<W: Write> CrosstermWriter<W> {
         Ok(())
     }
 
-    /// Unconditionally disables mouse capture, so that a panic hook resetting a terminal it knows
-    /// nothing about gives it back without capture.
+    /// Disables mouse capture whatever this writer did, so that a panic hook resetting a terminal
+    /// it knows nothing about gives it back without capture.
     fn queue_reset_sequences(&mut self, leave_alt_screen: bool, in_tmux: bool) -> io::Result<()> {
         self.images.clear();
+        #[cfg(not(windows))]
         self.buf.queue(DisableMouseCapture)?;
+        #[cfg(windows)]
+        if WINDOWS_MOUSE_CAPTURED.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.buf.queue(DisableMouseCapture)?;
+        }
         self.mouse_captured = false;
         if in_tmux {
             self.buf.extend_from_slice(b"\x1b[>4;0m");
         }
-        self.buf.queue(PopKeyboardEnhancementFlags)?;
+        #[cfg(not(windows))]
+        self.buf
+            .queue(crossterm::event::PopKeyboardEnhancementFlags)?;
         self.buf.queue(DisableBracketedPaste)?;
         self.buf.queue(cursor::Show)?;
         if leave_alt_screen {
@@ -703,6 +718,8 @@ impl TermBackend {
                     } else {
                         crossterm_backend.buf.queue(DisableMouseCapture)?;
                     }
+                    #[cfg(windows)]
+                    WINDOWS_MOUSE_CAPTURED.store(capture, std::sync::atomic::Ordering::SeqCst);
                     crossterm_backend.mouse_captured = capture;
                 }
             }
@@ -966,9 +983,6 @@ mod writer_tests {
         assert!(frame2.contains("\x1b[0m"), "{frame2:?}");
     }
 
-    // tmux does not run on native Windows, where crossterm also refuses keyboard enhancement
-    // without a console that takes escape sequences, as in CI.
-    #[cfg(unix)]
     #[test]
     fn tmux_enables_and_disables_modify_other_keys() {
         let mut w = CrosstermWriter::new(CountingWriter::default());
