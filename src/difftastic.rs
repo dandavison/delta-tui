@@ -521,7 +521,7 @@ pub(crate) fn stream_display(
 /// Whether difftastic runs as `command` says: if not, what to tell the user.
 pub(crate) fn check(command: &[String]) -> Result<(), String> {
     let Some((program, args)) = command.split_first() else {
-        return Err("No command runs difftastic: set general.difftastic.command".to_owned());
+        return Err("No difftastic command is set: set delta.difftastic-command".to_owned());
     };
     match Command::new(program).args(args).arg("--version").output() {
         Ok(output) if output.status.success() => Ok(()),

@@ -40,9 +40,14 @@ impl Bindings {
         let mut menus = BTreeMap::new();
         for (menu_name, ops) in value {
             let Ok(menu) = Menu::deserialize(De::new(&menu_name)) else {
+                let menus: Vec<String> = <Menu as strum::VariantNames>::VARIANTS
+                    .iter()
+                    .map(|menu| dashed(menu))
+                    .collect();
                 let reason = format!(
-                    "no menu {menu_name}; menus are {}",
-                    <Menu as strum::VariantNames>::VARIANTS.join(", ")
+                    "no menu {}; menus are {}",
+                    dashed(&menu_name),
+                    menus.join(", ")
                 );
                 errors.extend(unknown(&menu_name, ops, &reason));
                 continue;
@@ -55,7 +60,8 @@ impl Bindings {
                 if let Some(op) = op {
                     entry.insert(op, binds);
                 } else {
-                    let reason = format!("no action {op_name} in {menu_name}");
+                    let reason =
+                        format!("no action {} in {}", dashed(&op_name), dashed(&menu_name));
                     errors.extend(unknown(
                         &menu_name,
                         BTreeMap::from([(op_name, binds)]),
@@ -89,10 +95,8 @@ impl Bindings {
                         bindings.push(binding);
                     } else {
                         errors.push(format!(
-                            "- {}.{} = {} (not a key)",
-                            menu.as_ref(),
-                            op.config_name(),
-                            keys
+                            "- {} (not a key)",
+                            bind_line(menu.as_ref(), &op.config_name(), &keys)
                         ));
                     }
                 }
@@ -138,13 +142,13 @@ impl Bindings {
             }) {
                 let prev = &self.vec[prev_idx];
                 errors.push(format!(
-                    "- {}.{} = {} conflicts with {}.{} = {}",
-                    prev.menu.as_ref(),
-                    prev.op.config_name(),
-                    prev.raw,
-                    binding.menu.as_ref(),
-                    binding.op.config_name(),
-                    binding.raw,
+                    "- {} conflicts with {}",
+                    bind_line(prev.menu.as_ref(), &prev.op.config_name(), &prev.raw),
+                    bind_line(
+                        binding.menu.as_ref(),
+                        &binding.op.config_name(),
+                        &binding.raw
+                    ),
                 ));
                 drop_indices.insert(idx);
             } else {
@@ -214,9 +218,7 @@ impl Bindings {
                 if !set_by_user(feature) {
                     return false;
                 }
-                errors.push(format!(
-                    "- general.diff_renderer.feature_keys.{feature} = {key} (bound already)"
-                ));
+                errors.push(format!("- feature-key = {feature} {key} (bound already)"));
                 false
             } else {
                 stolen.push(seq);
@@ -362,6 +364,16 @@ fn unknown<'a>(
     ops.into_iter().flat_map(move |(op, binds)| {
         binds
             .into_iter()
-            .map(move |keys| format!("- {menu}.{op} = {keys} ({reason})"))
+            .map(move |keys| format!("- {} ({reason})", bind_line(menu, &op, &keys)))
     })
+}
+
+/// A binding as git config writes it, such as `bind = root.show-in-alt-editor alt+enter`.
+pub(crate) fn bind_line(menu: &str, action: &str, keys: &str) -> String {
+    format!("bind = {}.{} {keys}", dashed(menu), dashed(action))
+}
+
+/// A menu or action's name as git config writes it.
+fn dashed(name: &str) -> String {
+    name.replace('_', "-")
 }

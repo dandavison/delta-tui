@@ -492,7 +492,7 @@ impl Op {
             Op::ShowOrUnfold => {
                 "Open the commit, branch, tag, stash or blame line; unfold a folded file or hunk"
             }
-            Op::ShowInAltEditor => "Open the file, hunk or line in general.alt_editor",
+            Op::ShowInAltEditor => "Open the file, hunk or line in delta.alt-editor",
             Op::Discard => "Discard the file, hunk or line",
             Op::Apply => "Apply the file, hunk or line",
             Op::Reverse => "Reverse the file, hunk or line",

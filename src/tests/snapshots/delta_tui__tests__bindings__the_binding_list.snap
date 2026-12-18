@@ -21,7 +21,7 @@ expression: ctx.redact_buffer()
 ▌                     toggle-stage                  Stage or unstage the file, hunk or line                                                           |
 ▌ enter               show                          Open the commit, branch, tag, stash or blame line; open a file, hunk or line in your editor       |
 ▌ right               show-or-unfold                Open the commit, branch, tag, stash or blame line; unfold a folded file or hunk                   |
-▌ alt+enter           show-in-alt-editor            Open the file, hunk or line in general.alt_editor                                                 |
+▌ alt+enter           show-in-alt-editor            Open the file, hunk or line in delta.alt-editor                                                   |
 ▌ K                   discard                       Discard the file, hunk or line                                                                    |
 ▌ a                   apply                         Apply the file, hunk or line                                                                      |
 ▌ v                   reverse                       Reverse the file, hunk or line                                                                    |

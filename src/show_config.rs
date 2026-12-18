@@ -342,7 +342,7 @@ fn strings(value: Option<Value>, kind: Kind, name: &str) -> Res<Vec<String>> {
     };
     let unexpected = || {
         Error::Config(Box::new(figment::Error::from(format!(
-            "{name}: gitu's config has {value:?}, which is not a {kind:?}"
+            "{name}: delta tui's config file has {value:?}, which is not a {kind:?}"
         ))))
     };
     Ok(match (kind, &value) {

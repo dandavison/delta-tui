@@ -133,7 +133,7 @@ fn editor_target(target: &ItemData) -> Option<(String, Option<u32>)> {
     }
 }
 
-/// Open a file, hunk or line in `general.alt_editor`: an editor that opens it
+/// Open a file, hunk or line in `delta.alt-editor`: an editor that opens it
 /// in a window of its own, such as a GUI editor, so it runs as a command does,
 /// with gitu staying on screen.
 pub(crate) struct ShowInAltEditor;
@@ -142,7 +142,7 @@ impl OpTrait for ShowInAltEditor {
         let (file, line) = editor_target(target)?;
         Some(Rc::new(move |app, term| {
             let Some(editor) = app.state.config.general.alt_editor.clone() else {
-                app.display_error("No alt editor set: set general.alt_editor");
+                app.display_error("No alt editor is set: set delta.alt-editor");
                 return Ok(());
             };
             let program = editor.split_whitespace().next().unwrap_or_default();

@@ -776,13 +776,12 @@ impl PickerBindings {
         config: PickerBindingsConfig,
         bad_bindings: &mut Vec<String>,
     ) -> Self {
-        let next = parse_picker_keys(&config.next, "picker.next", bad_bindings);
-        let previous = parse_picker_keys(&config.previous, "picker.previous", bad_bindings);
-        let done = parse_picker_keys(&config.done, "picker.done", bad_bindings);
-        let cancel = parse_picker_keys(&config.cancel, "picker.cancel", bad_bindings);
-        let toggle_list =
-            parse_picker_keys(&config.toggle_list, "picker.toggle_list", bad_bindings);
-        let quit = parse_picker_keys(&config.quit, "picker.quit", bad_bindings);
+        let next = parse_picker_keys(&config.next, "next", bad_bindings);
+        let previous = parse_picker_keys(&config.previous, "previous", bad_bindings);
+        let done = parse_picker_keys(&config.done, "done", bad_bindings);
+        let cancel = parse_picker_keys(&config.cancel, "cancel", bad_bindings);
+        let toggle_list = parse_picker_keys(&config.toggle_list, "toggle_list", bad_bindings);
+        let quit = parse_picker_keys(&config.quit, "quit", bad_bindings);
 
         Self {
             next,
@@ -806,7 +805,10 @@ fn parse_picker_keys(
             if let Ok(("", parsed)) = key_parser::parse_config_keys(keys) {
                 Some(parsed)
             } else {
-                bad_bindings.push(format!("- {} = {} (not a key)", action_name, keys));
+                bad_bindings.push(format!(
+                    "- {} (not a key)",
+                    crate::bindings::bind_line("picker", action_name, keys)
+                ));
                 None
             }
         })

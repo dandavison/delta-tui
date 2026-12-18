@@ -858,7 +858,7 @@ fn truncated_rows(truncated: bool, limit: u64) -> Vec<Item> {
     }
 
     vec![dim_row(format!(
-        "input truncated at {limit} bytes (general.max_input_bytes)"
+        "input truncated at {limit} bytes (delta.max-input-bytes)"
     ))]
 }
 
