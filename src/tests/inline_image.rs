@@ -286,3 +286,81 @@ fn images_are_not_drawn_by_default() {
         "{screen}"
     );
 }
+
+/// `doc.md` open in the file view, with a comment on its first line whose text is `body`.
+fn open_with_comment(ctx: &mut TestContext, body: &str) -> crate::app::App {
+    setup(ctx);
+    commit(&ctx.dir, "doc.md", "# Doc\n\ntext\n");
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["comment", "--workspace", "--path", "doc.md", "--line", "1"],
+        body,
+    )
+    .unwrap();
+    ctx.config().general.markdown_renderer = super::markdown::fake_markdown_renderer();
+    let mut app = init_app(ctx);
+    ctx.update(&mut app, keys(".doc.md<enter>"));
+    app
+}
+
+/// The column of the screen at which `text` starts, on the first row containing it.
+fn column_of(screen: &str, text: &str) -> u16 {
+    let line = &screen
+        .lines()
+        .nth(usize::from(row_of(screen, text)))
+        .unwrap();
+    let byte = line.find(text).unwrap();
+    line[..byte].chars().count() as u16
+}
+
+/// An image alone on its line in a comment is drawn in the comment's box, in place of the line,
+/// at the column of the comment's text. Its path is relative to the project root.
+#[test]
+fn an_image_alone_on_its_line_in_a_comment_is_drawn_in_the_comment() {
+    let mut ctx = setup_clone!();
+    png(&ctx, "pic.png", 100, 60);
+    ctx.config().general.inline_images = crate::config::InlineImages::Sixel;
+    let _app = open_with_comment(&mut ctx, "before\n\n![diagram](pic.png)\n\nafter\n");
+
+    let screen = ctx.redact_buffer();
+    assert!(!screen.contains("diagram"), "{screen}");
+    let before = row_of(&screen, "before");
+    let image = images(&ctx);
+    assert_eq!(
+        image,
+        vec![TestImage {
+            x: column_of(&screen, "before"),
+            y: image.first().map_or(0, |i| i.y),
+            first_row: 0,
+            rows: 3,
+        }],
+        "{screen}"
+    );
+    assert!(image[0].y > before, "{screen}");
+    assert!(row_of(&screen, "after") >= image[0].y + 3, "{screen}");
+}
+
+/// `I` on a comment draws its code blocks whose language has an image-command as their images.
+#[test]
+fn i_on_a_comment_draws_its_code_blocks_as_images() {
+    let mut ctx = setup_clone!();
+    png(&ctx, "made.png", 100, 60);
+    ctx.config().general.inline_images = crate::config::InlineImages::Sixel;
+    let command = "cat > /dev/null; echo made.png";
+    ctx.config()
+        .general
+        .image_commands
+        .insert("d2".to_owned(), command.to_owned());
+    crate::inline_image::set_made(command, "a -> b\n", ctx.dir.join("made.png"));
+    let mut app = open_with_comment(&mut ctx, "before\n\n```d2\na -> b\n```\n\nafter\n");
+    assert!(images(&ctx).is_empty(), "{}", ctx.redact_buffer());
+
+    ctx.update(&mut app, keys("/before<enter>I"));
+
+    let screen = ctx.redact_buffer();
+    assert!(!screen.contains("a -> b"), "{screen}");
+    let image = images(&ctx);
+    assert_eq!(image.len(), 1, "{screen}");
+    assert_eq!(image[0].x, column_of(&screen, "before"), "{screen}");
+    assert_eq!(image[0].rows, 3, "{screen}");
+}

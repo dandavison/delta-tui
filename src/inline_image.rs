@@ -417,6 +417,15 @@ fn made_image(command: &str, code: &str, dir: &Path) -> Option<Result<PathBuf, S
     None
 }
 
+/// Record that `command` made the image at `path` from `code`, as if it had run.
+#[cfg(test)]
+pub(crate) fn set_made(command: &str, code: &str, path: PathBuf) {
+    MADE.with(|made| {
+        made.borrow_mut()
+            .insert((command.to_owned(), code.to_owned()), Ok(path))
+    });
+}
+
 /// Images that image commands running on threads of their own have made, or failed to make.
 static DONE: Mutex<Vec<(BlockKey, Result<PathBuf, String>)>> = Mutex::new(Vec::new());
 
