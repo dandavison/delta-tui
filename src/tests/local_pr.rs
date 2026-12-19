@@ -1338,6 +1338,42 @@ fn oo_on_a_branch_rebased_since_its_pr_says_so() {
     );
 }
 
+/// A branch that has merged a newer base since its PR was pushed opens with only its own changes,
+/// as GitHub will show it once pushed: not with the base's new commits, or a question about their
+/// authors.
+#[test]
+fn oo_on_a_branch_that_merged_a_newer_base_since_its_pr_shows_only_its_own_changes() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let githubs_head = run(&ctx.dir, &["git", "rev-parse", "feature"]);
+    let githubs_base = run(&ctx.dir, &["git", "rev-parse", "main"]);
+    run(&ctx.dir, &["git", "checkout", "main"]);
+    std::fs::write(ctx.dir.join("newer-main.txt"), "newer\n").unwrap();
+    run(&ctx.dir, &["git", "add", "newer-main.txt"]);
+    run(
+        &ctx.dir,
+        &[
+            "git",
+            "commit",
+            "-m",
+            "add newer-main.txt",
+            "--author",
+            "Someone Else <someone@example.com>",
+        ],
+    );
+    run(&ctx.dir, &["git", "checkout", "feature"]);
+    run(&ctx.dir, &["git", "merge", "-q", "--no-edit", "main"]);
+    let mut app = init_app(&mut ctx);
+    app.state.github = Arc::new(FakeGitHub::new(githubs_base.trim(), githubs_head.trim()));
+
+    ctx.update(&mut app, keys("RR"));
+
+    let screen = ctx.redact_buffer();
+    assert!(!screen.contains("Commits by"), "{screen}");
+    assert!(screen.contains("added: added.txt"), "{screen}");
+    assert!(!screen.contains("newer-main.txt"), "{screen}");
+}
+
 /// When GitHub's PR was rebased onto a newer base and merged (as after a parent PR in a stack
 /// squash-merges), `O O` on the stale local branch says the PR is merged and that GitHub's PR is
 /// on a newer base, rather than claiming the local branch was rebased.

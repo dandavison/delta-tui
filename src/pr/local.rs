@@ -765,27 +765,37 @@ impl LocalBackend {
 
     /// The commit the base is at: on GitHub, for a local PR linked to a GitHub PR whose head the
     /// branch has, and otherwise locally. GitHub's base goes with GitHub's head: a branch rebased
-    /// since it was pushed is diffed against the local base, as GitHub will diff it once pushed.
+    /// since it was pushed, or that has merged newer commits of its base since, is diffed against
+    /// the local base, as GitHub will diff it once pushed.
     fn base_commit(&self) -> Res<Oid> {
         let Some(linked) = self.linked() else {
             return self.base_here();
         };
         let pr = &linked.pr;
         let head = self.head_commit()?;
-        let has_githubs_head = match self.commit_here(&pr.head_oid) {
-            Some(githubs_head) => {
-                githubs_head == head
-                    || self
-                        .repo
-                        .graph_descendant_of(head, githubs_head)
-                        .map_err(|e| {
-                            Error::LocalPr(format!("Couldn't compare with GitHub's PR: {e}"))
-                        })?
-            }
-            None => false,
-        };
-        if !has_githubs_head {
+        let error =
+            |e: git2::Error| Error::LocalPr(format!("Couldn't compare with GitHub's PR: {e}"));
+        let Some(githubs_head) = self.commit_here(&pr.head_oid) else {
             return self.base_here();
+        };
+        if githubs_head != head {
+            if !self
+                .repo
+                .graph_descendant_of(head, githubs_head)
+                .map_err(error)?
+            {
+                return self.base_here();
+            }
+            if let Some(base_here) = ref_commit(&self.repo, &self.base_ref)? {
+                let merged_here = self.repo.merge_base(base_here, head).map_err(error)?;
+                let merged_on_github = self
+                    .repo
+                    .merge_base(base_here, githubs_head)
+                    .map_err(error)?;
+                if merged_here != merged_on_github {
+                    return Ok(base_here);
+                }
+            }
         }
         Oid::from_str(&pr.base_oid)
             .ok()
