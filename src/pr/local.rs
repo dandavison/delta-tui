@@ -528,12 +528,20 @@ impl LocalBackend {
                 )));
             }
         }
+        // What GitHub's PR includes depends on GitHub's head, not on commits since, such as a
+        // merge of a newer base, that the branch has here.
+        let githubs_head = self
+            .commit_here(&pr.head_oid)
+            .ok_or_else(|| Error::Gh(missing_commit("head", &pr.head_oid, &self.head)))?;
         let error = |e: git2::Error| Error::LocalPr(format!("Couldn't compare with GitHub: {e}"));
         let here = self
             .repo
-            .merge_base(self.base_here()?, head)
+            .merge_base(self.base_here()?, githubs_head)
             .map_err(error)?;
-        let on_github = self.repo.merge_base(saved_base, head).map_err(error)?;
+        let on_github = self
+            .repo
+            .merge_base(saved_base, githubs_head)
+            .map_err(error)?;
         if here == on_github
             || !self
                 .repo

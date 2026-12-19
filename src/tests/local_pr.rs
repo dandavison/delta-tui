@@ -1339,8 +1339,8 @@ fn oo_on_a_branch_rebased_since_its_pr_says_so() {
 }
 
 /// A branch that has merged a newer base since its PR was pushed opens with only its own changes,
-/// as GitHub will show it once pushed: not with the base's new commits, or a question about their
-/// authors.
+/// as GitHub will show it once pushed: not with the base's new commits, a question about their
+/// authors, or a note that GitHub's PR includes them.
 #[test]
 fn oo_on_a_branch_that_merged_a_newer_base_since_its_pr_shows_only_its_own_changes() {
     let mut ctx = setup_clone!();
@@ -1372,6 +1372,7 @@ fn oo_on_a_branch_that_merged_a_newer_base_since_its_pr_shows_only_its_own_chang
     assert!(!screen.contains("Commits by"), "{screen}");
     assert!(screen.contains("added: added.txt"), "{screen}");
     assert!(!screen.contains("newer-main.txt"), "{screen}");
+    assert!(!screen.contains("GitHub's PR #7 includes"), "{screen}");
 }
 
 /// When GitHub's PR was rebased onto a newer base and merged (as after a parent PR in a stack
