@@ -2254,3 +2254,15 @@ fn threads_show_json_gives_no_line_for_a_thread_whose_line_has_gone() {
         "{printed}"
     );
 }
+
+/// `--json` is only for workspace threads: on a PR it is refused.
+#[test]
+fn threads_show_json_on_a_pr_is_refused() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+
+    let result = super::local_pr::review_cli_with_input(&ctx.dir, &["show", "--json"], "");
+
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("--json"), "{error}");
+}
