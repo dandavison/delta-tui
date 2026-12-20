@@ -2717,17 +2717,7 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
         && (pr.backend.as_workspace().is_some()
             || (pr.backend.as_local().is_some() && pr.pr().and_then(|p| p.version.get()).is_some()))
     {
-        let mentions = crate::threads::store::parse_mentions(&body);
-        let msg_body = if mentions.is_empty() {
-            "Please respond to this thread".to_owned()
-        } else {
-            let prefix = mentions
-                .iter()
-                .map(|m| format!("@{m}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            format!("{prefix} Please respond to this thread")
-        };
+        let msg_body = crate::threads::store::respond_to_thread_message(&body);
         send_message_for(app, &pr, &msg_body, thread_id.as_deref())?;
         select_saved_comment(app, saved);
         app.display_info(format!("{message}; message sent"));

@@ -382,6 +382,12 @@ impl WorkspaceThreads {
 
     /// Add a new thread on `line` of `path`.
     pub fn add_comment(&self, path: &str, line: u32, body: &str) -> Res<String> {
+        self.start_thread(path, line, body)?;
+        Ok(ADDED_LOCAL.to_owned())
+    }
+
+    /// Start a thread on `path`'s `line` with the comment `body`, and return the thread's id.
+    pub fn start_thread(&self, path: &str, line: u32, body: &str) -> Res<String> {
         let lines = self.file_lines(path)?;
         let anchor = build_anchor(&lines, path, Side::New, line, String::new());
         let thread = StoredThread {
@@ -392,8 +398,18 @@ impl WorkspaceThreads {
             github: None,
             comments: vec![self.new_comment(body, false)],
         };
+        let id = thread.id.clone();
         self.update_file(|file| file.threads.push(thread))?;
-        Ok(ADDED_LOCAL.to_owned())
+        Ok(id)
+    }
+
+    /// Send an agent a message asking it to respond to `thread_id`, whose latest comment is
+    /// `comment`, as saving a comment with a message does in the TUI. The message waits for
+    /// `threads listen`: `send-message-command` is not run.
+    pub fn ask_agent_to_respond(&self, thread_id: &str, comment: &str) -> Res<()> {
+        let body = super::store::respond_to_thread_message(comment);
+        self.start_message_commands_with_label(&body, Some(thread_id), None, None)?;
+        Ok(())
     }
 
     /// Add a new file-scoped thread on `path`.
@@ -1281,8 +1297,8 @@ impl WorkspaceThreads {
         Ok(out)
     }
 
-    /// All threads as JSON, for tests.
-    #[cfg(test)]
+    /// All threads as JSON, for `threads show --json`: each thread's file, the line it is on now
+    /// (`null` once it has gone), and comments.
     pub fn json(&self) -> Res<serde_json::Value> {
         let file = self.read_file()?;
         let threads = self.threads()?;

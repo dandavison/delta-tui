@@ -320,6 +320,12 @@ pub(crate) mod cli {
         sync::Arc,
     };
 
+    const MESSAGE_WORKSPACE_ONLY: &str =
+        "Couldn't comment: --message is only for workspace threads (--workspace or --root)";
+
+    const MESSAGE_NEEDS_LINE: &str =
+        "Couldn't comment: --message is only for a comment on a line (--path and --line)";
+
     enum CliTarget {
         Workspace(WorkspaceThreads),
         Pr(Box<LocalBackend>),
@@ -344,6 +350,7 @@ pub(crate) mod cli {
                     root,
                     head,
                     base,
+                    ..
                 },
         }) = parsed.command
         else {
@@ -429,6 +436,7 @@ pub(crate) mod cli {
                 agent_session,
                 local,
                 draft,
+                message,
                 workspace,
                 root,
                 head,
@@ -469,6 +477,9 @@ pub(crate) mod cli {
                                     .to_owned(),
                             ));
                         }
+                        if *message && (path.is_none() || line.is_none() || commit_meta.is_some()) {
+                            return Err(Error::LocalPr(MESSAGE_NEEDS_LINE.to_owned()));
+                        }
                         if matches!(side, ReviewSide::Old) {
                             return Err(Error::LocalPr(
                                 "Workspace files have no old side".to_owned(),
@@ -485,7 +496,10 @@ pub(crate) mod cli {
                                         "Couldn't comment: {path}:{line} is not a line of {path}"
                                     )));
                                 }
-                                ws.add_comment(path, *line, &body)?;
+                                let thread = ws.start_thread(path, *line, &body)?;
+                                if *message {
+                                    ws.ask_agent_to_respond(&thread, &body)?;
+                                }
                             }
                             (Some(path), None) => {
                                 ws.add_file_comment(path, &body)?;
@@ -497,6 +511,9 @@ pub(crate) mod cli {
                         Ok(())
                     }
                     CliTarget::Pr(pr) => {
+                        if *message {
+                            return Err(Error::LocalPr(MESSAGE_WORKSPACE_ONLY.to_owned()));
+                        }
                         let pr = with_bucket(*pr, *local, *draft);
                         if *pr_body {
                             if *draft {
@@ -549,6 +566,7 @@ pub(crate) mod cli {
                 agent_session,
                 local,
                 draft,
+                message,
                 workspace,
                 root,
                 head,
@@ -567,6 +585,11 @@ pub(crate) mod cli {
                     false,
                 )?;
                 let Some(thread) = thread else {
+                    if *message {
+                        return Err(Error::LocalPr(
+                            "--message needs a thread: give the thread's id".to_owned(),
+                        ));
+                    }
                     if *draft {
                         return Err(Error::LocalPr(
                             "An answer to a message is never posted to GitHub: give a thread's id to reply in the draft review"
@@ -586,9 +609,16 @@ pub(crate) mod cli {
                                     .to_owned(),
                             ));
                         }
-                        ws.add_reply(thread, &body)?
+                        let id = ws.add_reply(thread, &body)?;
+                        if *message {
+                            ws.ask_agent_to_respond(thread, &body)?;
+                        }
+                        id
                     }
                     CliTarget::Pr(pr) => {
+                        if *message {
+                            return Err(Error::LocalPr(MESSAGE_WORKSPACE_ONLY.to_owned()));
+                        }
                         let pr = with_bucket(*pr, *local, *draft);
                         pr.add_reply(thread, &body)?
                     }
@@ -661,16 +691,25 @@ pub(crate) mod cli {
                 CliTarget::Pr(pr) => pr.delete(comment, consent(*publish)),
             },
             ThreadsCommand::Show {
+                json,
                 workspace,
                 root,
                 head,
                 base,
             } => {
-                let markdown = match resolve_target(
+                let target = resolve_target(
                     repo, github, *workspace, root, head, base, &None, &None, false,
-                )? {
-                    CliTarget::Workspace(ws) => ws.markdown()?,
-                    CliTarget::Pr(pr) => pr.markdown()?,
+                )?;
+                let markdown = match (target, json) {
+                    (CliTarget::Workspace(ws), false) => ws.markdown()?,
+                    (CliTarget::Pr(pr), false) => pr.markdown()?,
+                    (CliTarget::Workspace(ws), true) => format!("{:#}\n", ws.json()?),
+                    (CliTarget::Pr(_), true) => {
+                        return Err(Error::LocalPr(
+                            "--json is only for workspace threads (--workspace or --root)"
+                                .to_owned(),
+                        ));
+                    }
                 };
                 out.write_all(markdown.as_bytes())
                     .map_err(|e| Error::LocalPr(format!("Couldn't print threads: {e}")))

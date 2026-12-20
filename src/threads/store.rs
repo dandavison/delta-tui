@@ -21,6 +21,21 @@ pub(crate) const QUOTE_CONTEXT: usize = 5;
 /// Status message when a comment or reply is saved as local-only.
 pub(crate) const ADDED_LOCAL: &str = "Comment added, local-only";
 
+/// The message asking an agent to respond to a thread whose latest comment is `comment`: to the
+/// agents the comment mentions, or else to any agent.
+pub(crate) fn respond_to_thread_message(comment: &str) -> String {
+    let mentions = parse_mentions(comment);
+    if mentions.is_empty() {
+        return "Please respond to this thread".to_owned();
+    }
+    let prefix = mentions
+        .iter()
+        .map(|m| format!("@{m}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("{prefix} Please respond to this thread")
+}
+
 /// Why a thread's first comment can't be deleted while it has replies.
 pub(crate) const HAS_REPLIES: &str =
     "Couldn't delete the comment: it starts a thread with replies. Delete the replies first";
