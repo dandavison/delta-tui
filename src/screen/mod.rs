@@ -2879,7 +2879,16 @@ fn layout_item<'a>(layout: &mut UiTree<'a>, screen: &'a Screen, hide_cursor: boo
     let line_sel = line_selection_highlight(style, &line, is_line_sel);
     let bg = area_sel.patch(line_sel);
 
-    layout.row_with(bg, opts().fill_x(), |layout| {
+    // Past its text, a row is painted in what the renderer erased to the end of
+    // the line in, over the selection as the row's text is.
+    let item = &screen.items[line.item_index];
+    let fill = screen
+        .standing_in_row(item)
+        .or(item.rendered.as_deref())
+        .and_then(|row| row.fill);
+    let row_bg = fill.map_or(bg, |fill| bg.patch(fill));
+
+    layout.row_with(row_bg, opts().fill_x(), |layout| {
         let gutter_char = if !hide_cursor && line.highlighted {
             gutter_char(style, is_line_sel, bg)
         } else {
@@ -2890,7 +2899,6 @@ fn layout_item<'a>(layout: &mut UiTree<'a>, screen: &'a Screen, hide_cursor: boo
         // a search is over what the row says, not over its cursor bar.
         layout.row(opts(), |layout| layout_span(layout, gutter_char));
 
-        let item = &screen.items[line.item_index];
         if let (Some(threads), ItemData::Delta { diff, file_i, .. }) = (&screen.threads, &item.data)
             && threads.pr().is_some()
         {
@@ -3240,7 +3248,7 @@ mod tests {
         for line_i in 0..lines {
             for row in 0..rows {
                 let rendered: RenderedRow =
-                    vec![(format!("line {line_i} row {row}"), Style::new())];
+                    vec![(format!("line {line_i} row {row}"), Style::new())].into();
                 items.push(Item {
                     depth: if row == 0 { 2 } else { 3 },
                     unselectable: row > 0,
@@ -3317,7 +3325,7 @@ mod tests {
     }
 
     fn row(text: &str) -> Option<Rc<RenderedRow>> {
-        Some(Rc::new(vec![(text.to_owned(), Style::new())]))
+        Some(Rc::new(vec![(text.to_owned(), Style::new())].into()))
     }
 
     /// A section folded to a row of its own shows that row alone: not the
@@ -3383,7 +3391,7 @@ mod tests {
             id: if text.is_empty() { 1 } else { 2 },
             depth,
             unselectable: true,
-            rendered: Some(Rc::new(vec![(text.to_string(), Style::new())])),
+            rendered: Some(Rc::new(vec![(text.to_string(), Style::new())].into())),
             ..Default::default()
         };
         let mut items = vec![

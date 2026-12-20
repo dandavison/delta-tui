@@ -25,7 +25,46 @@ use std::time::SystemTime;
 pub type ItemId = u64;
 
 /// A pre-rendered line as owned styled spans (e.g. one row of a renderer's output).
-pub(crate) type RenderedRow = Vec<(String, Style)>;
+#[derive(Debug, Default, Clone, PartialEq)]
+pub(crate) struct RenderedRow {
+    pub(crate) spans: Vec<(String, Style)>,
+    /// The style the rest of the row is painted in, past its spans: the
+    /// renderer erased to the end of the line in it, as delta does to extend a
+    /// line's background to the edge of the screen.
+    pub(crate) fill: Option<Style>,
+}
+
+impl RenderedRow {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl From<Vec<(String, Style)>> for RenderedRow {
+    fn from(spans: Vec<(String, Style)>) -> Self {
+        Self { spans, fill: None }
+    }
+}
+
+impl FromIterator<(String, Style)> for RenderedRow {
+    fn from_iter<I: IntoIterator<Item = (String, Style)>>(iter: I) -> Self {
+        Vec::from_iter(iter).into()
+    }
+}
+
+impl std::ops::Deref for RenderedRow {
+    type Target = Vec<(String, Style)>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.spans
+    }
+}
+
+impl std::ops::DerefMut for RenderedRow {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.spans
+    }
+}
 
 /// Everything a screen's rows depend on besides the repository: the viewport
 /// they must fit, and the renderer features in force.
@@ -332,7 +371,7 @@ pub(crate) fn headed_by_counted_stat(
         items.push(Item {
             depth,
             unselectable: true,
-            header: Some(Rc::new(vec![(summary, Style::new())])),
+            header: Some(Rc::new(vec![(summary, Style::new())].into())),
             ..Default::default()
         });
     }
@@ -451,7 +490,7 @@ impl StatLayout {
                 format!(" | {:>count_width$}", "Bin", count_width = self.count_width),
                 Style::new(),
             ));
-            return row;
+            return row.into();
         }
         row.extend([
             (
@@ -465,7 +504,7 @@ impl StatLayout {
             mark("+", added, Color::Green),
             mark("-", removed, Color::Red),
         ]);
-        row
+        row.into()
     }
 
     /// How many `+` and `-` marks a file's bar has: one per changed line, or
@@ -1374,7 +1413,8 @@ fn rows_of<'a>(lines: impl Iterator<Item = &'a crate::diff_renderer::ParsedLine>
 /// The renderer's styled runs for a line, as owned `(text, style)` spans with
 /// tabs expanded (matching the built-in hunk-line rendering).
 fn rendered_spans(line: &crate::diff_renderer::ParsedLine) -> RenderedRow {
-    line.runs
+    let spans = line
+        .runs
         .iter()
         .map(|(range, style)| {
             let text = line.text[range.clone()].replace('\t', "    ");
@@ -1389,7 +1429,11 @@ fn rendered_spans(line: &crate::diff_renderer::ParsedLine) -> RenderedRow {
             };
             (text, *style)
         })
-        .collect()
+        .collect();
+    RenderedRow {
+        spans,
+        fill: line.fill,
+    }
 }
 
 pub(crate) fn stash_list(repo: &Repository, limit: usize) -> Res<Vec<Item>> {
@@ -1945,7 +1989,7 @@ pub(crate) fn rebase_todo_items(
             TodoEntry::Other(instruction) => (
                 hash(instruction),
                 None,
-                vec![Rc::new(vec![(instruction.clone(), Style::new())])],
+                vec![Rc::new(vec![(instruction.clone(), Style::new())].into())],
             ),
         };
 
@@ -1994,7 +2038,7 @@ fn commit_row(config: &Config, repo: &Repository, oid: &str) -> RenderedRow {
         .ok()
         .and_then(|oid| repo.find_commit(oid).ok());
     let Some(commit) = commit else {
-        return vec![(oid.to_string(), Style::new())];
+        return vec![(oid.to_string(), Style::new())].into();
     };
 
     let short_id = commit
@@ -2007,6 +2051,7 @@ fn commit_row(config: &Config, repo: &Repository, oid: &str) -> RenderedRow {
         (format!("{short_id} "), Style::from(&config.style.hash)),
         (commit.summary().unwrap_or("").to_string(), Style::new()),
     ]
+    .into()
 }
 
 fn commit_data(commit: &git2::Commit, references: &[(git2::Commit, Ref)]) -> ItemData {
@@ -2035,10 +2080,9 @@ fn commit_data(commit: &git2::Commit, references: &[(git2::Commit, Ref)]) -> Ite
 pub(crate) fn error_row(config: &Config, message: String) -> Item {
     Item {
         unselectable: true,
-        rendered: Some(Rc::new(vec![(
-            message,
-            Style::from(&config.style.error_msg),
-        )])),
+        rendered: Some(Rc::new(
+            vec![(message, Style::from(&config.style.error_msg))].into(),
+        )),
         ..Default::default()
     }
 }

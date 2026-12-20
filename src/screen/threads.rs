@@ -513,13 +513,15 @@ pub(crate) fn with_threads(
         for _ in 0..layout.top_margin {
             out.push(Item {
                 unselectable: true,
-                rendered: Some(Rc::new(vec![])),
+                rendered: Some(Rc::new(vec![].into())),
                 ..Default::default()
             });
         }
         out.push(Item {
             data: ItemData::PrSummary,
-            rendered: Some(Rc::new(summary.spans(summary_style, pr_state.asking.get()))),
+            rendered: Some(Rc::new(
+                summary.spans(summary_style, pr_state.asking.get()).into(),
+            )),
             ..Default::default()
         });
         let panel = layout.panel(None, None);
@@ -561,7 +563,7 @@ pub(crate) fn with_threads(
                     .into_iter()
                     .map(|mut item| {
                         if let Some(rendered) = item.rendered.take() {
-                            item.rendered = Some(Rc::new(pad_row((*rendered).clone())));
+                            item.rendered = Some(Rc::new(pad_row(rendered.to_vec()).into()));
                         }
                         item
                     })
@@ -592,7 +594,7 @@ pub(crate) fn with_threads(
                 id: hash("pr_body_header"),
                 depth: 0,
                 data: ItemData::PrBodyHeader,
-                rendered: Some(Rc::new(pad_row(header_spans))),
+                rendered: Some(Rc::new(pad_row(header_spans).into())),
                 ..Default::default()
             });
             for thread in &pr_body_header_threads {
@@ -659,7 +661,7 @@ pub(crate) fn with_threads(
                             id: hash(("pr_body_line", line_no, row_i)),
                             depth: 1,
                             data: ItemData::PrBodyLine { line: line_no },
-                            rendered: Some(Rc::new(pad_row(row.clone()))),
+                            rendered: Some(Rc::new(pad_row(row.clone()).into())),
                             ..Default::default()
                         });
                         let is_last_of_line = rendered_rows
@@ -765,7 +767,7 @@ pub(crate) fn with_threads(
         }
         out.push(Item {
             unselectable: true,
-            rendered: Some(Rc::new(vec![])),
+            rendered: Some(Rc::new(vec![].into())),
             ..Default::default()
         });
     }
@@ -773,7 +775,7 @@ pub(crate) fn with_threads(
     for error in &options.errors {
         out.push(Item {
             unselectable: true,
-            rendered: Some(Rc::new(vec![(error.clone(), error_style)])),
+            rendered: Some(Rc::new(vec![(error.clone(), error_style)].into())),
             ..Default::default()
         });
     }
@@ -786,7 +788,7 @@ pub(crate) fn with_threads(
         for error in not_in_diff(&threads, &pr_state.viewed.borrow(), &files) {
             out.push(Item {
                 unselectable: true,
-                rendered: Some(Rc::new(vec![(error, error_style)])),
+                rendered: Some(Rc::new(vec![(error, error_style)].into())),
                 ..Default::default()
             });
         }
@@ -794,7 +796,7 @@ pub(crate) fn with_threads(
     if out.len() > notices_start {
         out.push(Item {
             unselectable: true,
-            rendered: Some(Rc::new(vec![])),
+            rendered: Some(Rc::new(vec![].into())),
             ..Default::default()
         });
     }
@@ -830,7 +832,7 @@ pub(crate) fn with_threads(
         }
         out.push(Item {
             unselectable: true,
-            rendered: Some(Rc::new(vec![])),
+            rendered: Some(Rc::new(vec![].into())),
             ..Default::default()
         });
     }
@@ -900,7 +902,7 @@ pub(crate) fn with_threads(
             .into_iter()
             .map(|error| Item {
                 unselectable: true,
-                rendered: Some(Rc::new(vec![(error, error_style)])),
+                rendered: Some(Rc::new(vec![(error, error_style)].into())),
                 ..Default::default()
             })
             .collect();
@@ -911,7 +913,7 @@ pub(crate) fn with_threads(
         {
             err_items.push(Item {
                 unselectable: true,
-                rendered: Some(Rc::new(vec![])),
+                rendered: Some(Rc::new(vec![].into())),
                 ..Default::default()
             });
         }
@@ -1034,13 +1036,16 @@ fn numbered_lines(diff: &crate::git::diff::Diff, file_i: usize, hunk_i: usize) -
 fn warning_row(text: &str) -> Item {
     Item {
         unselectable: true,
-        rendered: Some(Rc::new(vec![(
-            format!("⚠️ {text}"),
-            Style {
-                fg: Some(crate::style::Color::Yellow),
-                ..Style::new()
-            },
-        )])),
+        rendered: Some(Rc::new(
+            vec![(
+                format!("⚠️ {text}"),
+                Style {
+                    fg: Some(crate::style::Color::Yellow),
+                    ..Style::new()
+                },
+            )]
+            .into(),
+        )),
         ..Default::default()
     }
 }
@@ -1535,7 +1540,7 @@ fn thread_rows(
                         thread_id: thread.id.clone(),
                         comment_id: comment.id.clone(),
                     },
-                    rendered: Some(Rc::new(row)),
+                    rendered: Some(Rc::new(row.into())),
                     image,
                     ..Default::default()
                 }
@@ -1578,7 +1583,7 @@ fn thread_rows(
                 continue;
             }
             headed = true;
-            let header = Rc::new(row);
+            let header = Rc::new(crate::items::RenderedRow::from(row));
             items.push(Item {
                 id: hash(("review_thread", &thread.id)),
                 depth,
@@ -1618,7 +1623,7 @@ fn blank_item(id: ItemId, depth: usize, row: Row) -> Item {
         id,
         depth,
         unselectable: true,
-        rendered: Some(Rc::new(row)),
+        rendered: Some(Rc::new(row.into())),
         ..Default::default()
     }
 }
@@ -1657,14 +1662,16 @@ pub(crate) fn thread_view(
         if !items.is_empty() {
             items.push(Item {
                 unselectable: true,
-                rendered: Some(Rc::new(vec![])),
+                rendered: Some(Rc::new(vec![].into())),
                 ..Default::default()
             });
         }
         items.push(Item {
             id: hash(("thread_view_place", &thread.id)),
             unselectable: true,
-            rendered: Some(Rc::new(vec![(place(thread, repo, version), heading)])),
+            rendered: Some(Rc::new(
+                vec![(place(thread, repo, version), heading)].into(),
+            )),
             ..Default::default()
         });
         items.extend(thread_rows(
@@ -1685,7 +1692,9 @@ pub(crate) fn thread_view(
     if items.is_empty() {
         items.push(Item {
             unselectable: true,
-            rendered: Some(Rc::new(vec![("No thread matches".to_owned(), heading)])),
+            rendered: Some(Rc::new(
+                vec![("No thread matches".to_owned(), heading)].into(),
+            )),
             ..Default::default()
         });
     }
@@ -2067,7 +2076,7 @@ fn editor_body(
             id: hash(("review_draft", row)),
             depth,
             data: ItemData::CommentEditor { row },
-            rendered: Some(Rc::new(rendered)),
+            rendered: Some(Rc::new(rendered.into())),
             ..Default::default()
         });
     }
@@ -2178,7 +2187,7 @@ impl<'a> Frame<'a> {
             id,
             depth,
             unselectable: true,
-            rendered: Some(Rc::new(row)),
+            rendered: Some(Rc::new(row.into())),
             ..Default::default()
         }
     }
@@ -2595,11 +2604,12 @@ pub(crate) fn build_walkthrough_items(
                 step: None,
                 label: unfolded_label.clone(),
             }),
-            rendered: Some(Rc::new(vec![(
-                format!("▾ {unfolded_label}"),
-                chapter_style,
-            )])),
-            folded: Some(Rc::new(vec![(format!("▸ {folded_label}"), chapter_style)])),
+            rendered: Some(Rc::new(
+                vec![(format!("▾ {unfolded_label}"), chapter_style)].into(),
+            )),
+            folded: Some(Rc::new(
+                vec![(format!("▸ {folded_label}"), chapter_style)].into(),
+            )),
             ..Default::default()
         });
 
@@ -2637,8 +2647,12 @@ pub(crate) fn build_walkthrough_items(
                     step: Some(step_i),
                     label: step_label.clone(),
                 }),
-                rendered: Some(Rc::new(vec![(format!("▾ {step_label}"), step_style)])),
-                folded: Some(Rc::new(vec![(format!("▸ {step_label}"), step_style)])),
+                rendered: Some(Rc::new(
+                    vec![(format!("▾ {step_label}"), step_style)].into(),
+                )),
+                folded: Some(Rc::new(
+                    vec![(format!("▸ {step_label}"), step_style)].into(),
+                )),
                 ..Default::default()
             });
 
@@ -2715,7 +2729,7 @@ fn walkthrough_box(
             id,
             depth,
             unselectable: true,
-            rendered: Some(Rc::new(frame.row(content))),
+            rendered: Some(Rc::new(frame.row(content).into())),
             ..Default::default()
         });
     }

@@ -867,13 +867,16 @@ fn truncated_rows(truncated: bool, limit: u64) -> Vec<Item> {
 fn dim_row(text: String) -> Item {
     Item {
         unselectable: true,
-        rendered: Some(Rc::new(vec![(
-            text,
-            Style {
-                add_modifier: Modifier::DIM,
-                ..Style::new()
-            },
-        )])),
+        rendered: Some(Rc::new(
+            vec![(
+                text,
+                Style {
+                    add_modifier: Modifier::DIM,
+                    ..Style::new()
+                },
+            )]
+            .into(),
+        )),
         ..Default::default()
     }
 }

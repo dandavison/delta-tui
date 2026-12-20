@@ -1,7 +1,7 @@
 //! Every operation a key can be bound to, by menu: its keys, its name in
 //! config, what it does, and, if the user set its keys, the default keys.
 
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use itertools::Itertools;
 use unicode_width::UnicodeWidthStr;
@@ -64,7 +64,7 @@ fn items(config: &Config) -> Vec<Item> {
                 id: hash(("bindings", menu.as_ref(), &name)),
                 data: ItemData::Raw(name),
                 depth: 1,
-                rendered: Some(row.into()),
+                rendered: Some(Rc::new(row.into())),
                 ..Default::default()
             });
         }

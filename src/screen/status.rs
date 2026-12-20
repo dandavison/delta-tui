@@ -215,7 +215,7 @@ fn pr_items(repo: &Repository, branch: Option<&str>, config: &Config) -> Vec<Ite
             id: hash(SectionID::Pr),
             depth: 0,
             data: ItemData::Header(SectionHeader::Pr(summary.line())),
-            rendered: Some(Rc::new(summary.spans(base, false))),
+            rendered: Some(Rc::new(summary.spans(base, false).into())),
             ..Default::default()
         },
         Err(e) => {
@@ -276,7 +276,7 @@ fn listener_items(repo: &Repository, branch: Option<&str>) -> Vec<Item> {
             data: ItemData::AgentListener {
                 session: listener.session.clone(),
             },
-            rendered: Some(Rc::new(rendered)),
+            rendered: Some(Rc::new(rendered.into())),
             ..Default::default()
         });
     }

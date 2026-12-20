@@ -137,6 +137,10 @@ pub(crate) struct ParsedLine {
     /// renderer puts a record before the first cell of what it is drawn as (spec §6.1), so a
     /// side-by-side row's right column starts at its second record's column (spec §6.2).
     pub record_columns: Vec<usize>,
+    /// The style the rest of the row is painted in: the background in force where
+    /// the renderer last erased to the end of the line, as delta does to extend a
+    /// line's background to the edge of the screen.
+    pub fill: Option<Style>,
 }
 
 /// The result of parsing a renderer's output.
@@ -867,6 +871,7 @@ struct Performer {
     records: Vec<LineMetadata>,
     /// The column each of `records` starts at.
     record_columns: Vec<usize>,
+    fill: Option<Style>,
     /// Set when the current line carries the version-only handshake record. Its
     /// line is dropped, unless the renderer put content or another record on it.
     handshake_line: bool,
@@ -887,6 +892,7 @@ impl Performer {
             hyperlinks: mem::take(&mut self.hyperlinks),
             records: mem::take(&mut self.records),
             record_columns: mem::take(&mut self.record_columns),
+            fill: self.fill.take(),
         };
         if let Some((start, _)) = &mut self.hyperlink {
             *start = 0;
@@ -963,6 +969,13 @@ impl Perform for Performer {
                 .flat_map(|group| group.iter().copied())
                 .collect();
             apply_sgr(&mut self.style, &codes);
+        } else if action == b'K' && matches!(params.iter().next(), None | Some([0])) {
+            // Erase to the end of the line: a terminal paints the rest of the row
+            // in the background in force.
+            self.fill = self.style.bg.map(|bg| Style {
+                bg: Some(bg),
+                ..Style::new()
+            });
         }
     }
 

@@ -2842,3 +2842,31 @@ fn auto_leaves_a_patch_of_one_file_unfolded() {
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("@@ -1,30 +1,30 @@"), "{buffer}");
 }
+
+/// delta ends a line whose background reaches the edge of the screen by erasing to
+/// the end of the line, as a terminal paints the rest of the row in the background
+/// then in force. A line without that code, as with delta's `width = variable`,
+/// has its background stop where its text does.
+#[test]
+fn erasing_to_the_end_of_a_line_fills_the_rest_of_its_row() {
+    use crate::style::Color;
+
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", "old\n");
+    fs::write(ctx.dir.join("firstfile"), "new\n").unwrap();
+    ctx.config().general.start_folded = crate::config::StartFolded::Off;
+    ctx.config().general.diff_renderer.command = annotating_renderer()
+        .into_iter()
+        .map(|arg| {
+            arg.replace(
+                r#"hunk&&/^\+/{printf "%s;a;%d;;%s%s%s\n""#,
+                r#"hunk&&/^\+/{printf "%s;a;%d;;%s%s%s\033[44m\033[0K\033[0m\n""#,
+            )
+        })
+        .collect();
+
+    ctx.init_app_as_pager_of(&["git", "diff"]);
+
+    assert_eq!(super::pr::cell_at(&ctx, "+new", 70).bg, Color::Indexed(4));
+    assert_eq!(super::pr::cell_at(&ctx, "-old", 70).bg, Color::Reset);
+}
