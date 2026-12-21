@@ -4298,6 +4298,46 @@ fn a_thread_stops_pulsing_when_an_agent_replies_in_it() {
     assert_eq!(bar_color(&ctx, "hello"), Color::Blue);
 }
 
+/// A thread pulses for at most comment-pulse-timeout seconds from the agent's latest sign that it
+/// is working: when `listen` gave it the message, or its latest progress in the thread. An agent
+/// that keeps writing its progress keeps the thread pulsing past the timeout from when it was given
+/// the message.
+#[test]
+fn a_thread_pulses_for_the_timeout_after_the_agents_latest_progress() {
+    use crate::style::Color;
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    super::pr::with_options(&mut ctx, PULSE_OPTIONS);
+    let mut app = init_app(&mut ctx);
+    ctx.update(
+        &mut app,
+        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+    );
+    review_cli(&ctx.dir, &["listen"]);
+    // As if the agent was given the message 100 seconds ago.
+    let since = delivered_at(&ctx, 0) - chrono::Duration::seconds(100);
+    rusqlite::Connection::open(ctx.dir.join(".git/delta/delta.sqlite3"))
+        .unwrap()
+        .execute("UPDATE messages SET delivered_at = ?1", [since])
+        .unwrap();
+    let thread = review_file(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--agent", "claude"],
+        "Still reading.\n",
+    )
+    .unwrap();
+    ctx.update(&mut app, keys("gr"));
+
+    // 102 seconds after it was given the message, 2 seconds after its progress, where the pulse is
+    // red.
+    draw_at(&mut ctx, &mut app, since + chrono::Duration::seconds(102));
+    assert_eq!(bar_color(&ctx, "hello"), Color::Red);
+}
+
 /// An agent's unfinished comment, which `review progress` writes, does not end the pulse, and
 /// says it is being written while the thread pulses, and that it is unfinished once it stops.
 #[test]
