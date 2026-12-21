@@ -816,6 +816,9 @@ impl WorkspaceThreads {
                 if let Some(last) = thread.comments.last() {
                     final_id = last.id.clone();
                 }
+                if self.agent.is_some() {
+                    super::store::finish_answered(&mut file.messages, thread_id);
+                }
             }
         })?;
         if !found {
@@ -1298,7 +1301,8 @@ impl WorkspaceThreads {
     }
 
     /// All threads as JSON, for `threads show --json`: each thread's file, the line it is on now
-    /// (`null` once it has gone), and comments.
+    /// (`null` once it has gone), what an agent is doing about it (see [`super::agent_work`]), and
+    /// comments.
     pub fn json(&self) -> Res<serde_json::Value> {
         let file = self.read_file()?;
         let threads = self.threads()?;
@@ -1306,6 +1310,28 @@ impl WorkspaceThreads {
         let places: HashMap<String, Place> = threads
             .iter()
             .map(|t| (t.id.clone(), (t.line, t.start_line)))
+            .collect();
+        let working = super::store::working_messages(&file.messages);
+        let agents: HashMap<String, serde_json::Value> = threads
+            .iter()
+            .filter_map(|t| {
+                let work = match super::agent_work(t, &working)? {
+                    super::AgentWork::Waiting { since } => {
+                        serde_json::json!({ "state": "waiting", "since": since })
+                    }
+                    super::AgentWork::Working {
+                        since,
+                        active,
+                        progress,
+                    } => serde_json::json!({
+                        "state": "working",
+                        "since": since,
+                        "active": active,
+                        "progress": progress,
+                    }),
+                };
+                Some((t.id.clone(), work))
+            })
             .collect();
         let threads: Vec<serde_json::Value> = file
             .threads
@@ -1322,6 +1348,7 @@ impl WorkspaceThreads {
                     "line": line.map(|(_, n)| n),
                     "start_line": start_line,
                     "resolved": t.resolved,
+                    "agent": agents.get(&t.id),
                     "comments": t.comments.iter().map(|c| serde_json::json!({
                         "id": c.id,
                         "local_only": true,

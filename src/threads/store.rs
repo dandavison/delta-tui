@@ -754,6 +754,17 @@ pub(crate) fn answer_whole_message(
     Ok(())
 }
 
+/// Mark done the messages about `thread_id` that an agent was given and had not finished, now that
+/// an agent has replied in the thread.
+pub(crate) fn finish_answered(messages: &mut [StoredMessage], thread_id: &str) {
+    let now = chrono::Local::now().fixed_offset();
+    for m in messages.iter_mut().filter(|m| {
+        m.thread.as_deref() == Some(thread_id) && m.delivered_at.is_some() && m.done_at.is_none()
+    }) {
+        m.done_at = Some(now);
+    }
+}
+
 /// Agents' answers to messages about the whole target.
 pub(crate) fn answered_messages(messages: &[StoredMessage]) -> Vec<super::Answered> {
     messages

@@ -1951,14 +1951,23 @@ impl LocalBackend {
     }
 
     fn add_reply_with(&self, thread_id: &str, body: &str, local: bool) -> Res<String> {
-        self.add_comment(body, local, |threads, comment| {
-            let Some(thread) = threads.iter_mut().find(|t| t.id == thread_id) else {
-                return false;
-            };
-            replace_unfinished(thread, comment);
-            true
-        })?
-        .ok_or_else(|| Error::LocalPr(format!("Couldn't reply: there is no thread {thread_id}")))
+        let id = self
+            .add_comment(body, local, |threads, comment| {
+                let Some(thread) = threads.iter_mut().find(|t| t.id == thread_id) else {
+                    return false;
+                };
+                replace_unfinished(thread, comment);
+                true
+            })?
+            .ok_or_else(|| {
+                Error::LocalPr(format!("Couldn't reply: there is no thread {thread_id}"))
+            })?;
+        if self.agent.is_some() {
+            self.store.update(|file| {
+                crate::threads::store::finish_answered(&mut file.messages, thread_id)
+            })?;
+        }
+        Ok(id)
     }
 
     /// Add `body` as a reply to the review thread `thread_id`, returning the reply's id. A reply

@@ -248,6 +248,68 @@ pub(crate) struct Reactor {
     pub url: String,
 }
 
+/// What agents are doing about a thread, from the messages about it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum AgentWork {
+    /// A message about the thread, sent at `since`, waits for an agent to be given it.
+    Waiting {
+        since: chrono::DateTime<chrono::FixedOffset>,
+    },
+    /// An agent was given a message about the thread at `since`, and has not replied in it. It
+    /// last showed that it is working at `active`: when it was given the message, or when it last
+    /// wrote its progress in the thread, which `progress` is.
+    Working {
+        since: chrono::DateTime<chrono::FixedOffset>,
+        active: chrono::DateTime<chrono::FixedOffset>,
+        progress: Option<String>,
+    },
+}
+
+/// What agents are doing about `thread`, from the messages in `working`. A message about the whole
+/// PR or workspace is about each unresolved thread whose last comment, other than an agent's
+/// unfinished one, is the person's. A message stops counting once an agent comments in the thread
+/// after it, other than with its progress: an agent's reply marks the messages it was given done,
+/// but a message can also be answered without having been given, or before replies marked
+/// messages done. Working on a message counts for more than one waiting: a message sent while an
+/// agent works waits for it to listen again.
+pub(crate) fn agent_work(thread: &Thread, working: &[Working]) -> Option<AgentWork> {
+    let open = working.iter().filter(|m| {
+        let about = match &m.thread {
+            Some(id) => *id == thread.id,
+            None => {
+                !thread.resolved
+                    && thread
+                        .comments
+                        .iter()
+                        .rfind(|c| !c.unfinished)
+                        .is_some_and(|c| c.editable && c.agent.is_none())
+            }
+        };
+        let answered = thread
+            .comments
+            .iter()
+            .any(|c| c.agent.is_some() && !c.unfinished && c.created_at > m.since);
+        about && !answered
+    });
+    let (given, waiting): (Vec<&Working>, Vec<&Working>) = open.partition(|m| m.delivered);
+    if let Some(latest) = given.into_iter().max_by_key(|m| m.since) {
+        let progress = thread
+            .comments
+            .iter()
+            .filter(|c| c.agent.is_some() && c.unfinished && c.created_at >= latest.since)
+            .max_by_key(|c| c.created_at);
+        return Some(AgentWork::Working {
+            since: latest.since,
+            active: progress.map_or(latest.since, |c| c.created_at),
+            progress: progress.map(|c| c.body.clone()),
+        });
+    }
+    waiting
+        .into_iter()
+        .min_by_key(|m| m.since)
+        .map(|m| AgentWork::Waiting { since: m.since })
+}
+
 /// A message an agent is working on (or queued waiting for an agent to pick up).
 #[derive(Clone, Debug)]
 pub(crate) struct Working {

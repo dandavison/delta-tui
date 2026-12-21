@@ -200,8 +200,10 @@ pub enum ThreadsCommand {
     /// comments, with their ids.
     Show {
         /// Print workspace threads as JSON: each thread's id, file, the line it is on now (`null`
-        /// once it has gone), and comments, with whether each is an agent's progress. The format
-        /// may change between versions.
+        /// once it has gone), what an agent is doing about it (`agent`: a message `waiting` for an
+        /// agent, or an agent `working` on one, with when it was `active` last and its
+        /// `progress`), and comments, with whether each is an agent's progress. The format may
+        /// change between versions.
         #[clap(long)]
         json: bool,
         /// Target the current git worktree's workspace threads.
