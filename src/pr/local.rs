@@ -2796,9 +2796,10 @@ fn find_pr(
                 )),
                 None => match local_default_branch(repo, head) {
                     Some(base) => Ok((base, None, None, true)),
-                    None => Err(Error::LocalPr(format!(
-                        "Couldn't find {head}'s review base: there is none in this repository, \
-                         and gh couldn't say what GitHub has: {e}. Pass --base to specify it"
+                    // With nothing to review the branch into, there is no PR to review.
+                    None => Err(no_pr(&format!(
+                        "{head} has nothing to review it into in this repository, and gh \
+                         couldn't say what GitHub has: {e}. Pass --base to specify it"
                     ))),
                 },
             };

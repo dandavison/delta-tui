@@ -5899,3 +5899,36 @@ fn show_has_no_json_format() {
         assert!(crate::cli::Args::try_parse_from(args).is_err(), "{args:?}");
     }
 }
+
+/// `listen` with no target listens to workspace threads, and to the current branch's PR if it has
+/// one. On a branch with nothing to review it into, when gh can't say what GitHub has, as in a
+/// repository with no remote, there is no PR to review, as there is none when the branch has no
+/// PR: `listen` listens to workspace threads, and does not fail.
+#[test]
+fn listen_hears_workspace_messages_on_a_branch_with_nothing_to_review_it_into() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    run(&ctx.dir, &["git", "checkout", "main"]);
+    run(&ctx.dir, &["git", "branch", "-D", "feature"]);
+    run(&ctx.dir, &["git", "remote", "remove", "origin"]);
+    review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--workspace",
+            "--path",
+            "lines.txt",
+            "--line",
+            "1",
+            "--message",
+        ],
+        "make it louder",
+    )
+    .unwrap();
+    let github = FakeGitHub::new("", "");
+    *github.fails.borrow_mut() = true;
+
+    let listened = review_cli_with_github(&ctx.dir, &["listen"], "", Arc::new(github)).unwrap();
+
+    assert!(listened.contains("make it louder"), "{listened}");
+}
