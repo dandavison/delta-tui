@@ -267,11 +267,12 @@ pub(crate) enum AgentWork {
 
 /// What agents are doing about `thread`, from the messages in `working`. A message about the whole
 /// PR or workspace is about each unresolved thread whose last comment, other than an agent's
-/// unfinished one, is the person's. A message stops counting once an agent comments in the thread
-/// after it, other than with its progress: an agent's reply marks the messages it was given done,
-/// but a message can also be answered without having been given, or before replies marked
-/// messages done. Working on a message counts for more than one waiting: a message sent while an
-/// agent works waits for it to listen again.
+/// unfinished one, is the person's. A message stops counting once an agent it could be for (the
+/// one it is addressed to, or any agent if it is addressed to none) comments in the thread after
+/// it, other than with its progress: an agent's reply marks the messages it was given done, but a
+/// message can also be answered without having been given, or before replies marked messages
+/// done. Working on a message counts for more than one waiting: a message sent while an agent
+/// works waits for it to listen again.
 pub(crate) fn agent_work(thread: &Thread, working: &[Working]) -> Option<AgentWork> {
     let open = working.iter().filter(|m| {
         let about = match &m.thread {
@@ -288,7 +289,7 @@ pub(crate) fn agent_work(thread: &Thread, working: &[Working]) -> Option<AgentWo
         let answered = thread
             .comments
             .iter()
-            .any(|c| c.agent.is_some() && !c.unfinished && c.created_at > m.since);
+            .any(|c| for_message(c, m) && !c.unfinished && c.created_at > m.since);
         about && !answered
     });
     let (given, waiting): (Vec<&Working>, Vec<&Working>) = open.partition(|m| m.delivered);
@@ -296,7 +297,7 @@ pub(crate) fn agent_work(thread: &Thread, working: &[Working]) -> Option<AgentWo
         let progress = thread
             .comments
             .iter()
-            .filter(|c| c.agent.is_some() && c.unfinished && c.created_at >= latest.since)
+            .filter(|c| for_message(c, latest) && c.unfinished && c.created_at >= latest.since)
             .max_by_key(|c| c.created_at);
         return Some(AgentWork::Working {
             since: latest.since,
@@ -310,11 +311,22 @@ pub(crate) fn agent_work(thread: &Thread, working: &[Working]) -> Option<AgentWo
         .map(|m| AgentWork::Waiting { since: m.since })
 }
 
+/// Whether `comment` is by an agent the message could be for.
+fn for_message(comment: &Comment, message: &Working) -> bool {
+    match (&comment.agent, &message.to) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(agent), Some(to)) => agent == to,
+    }
+}
+
 /// A message an agent is working on (or queued waiting for an agent to pick up).
 #[derive(Clone, Debug)]
 pub(crate) struct Working {
     /// The thread the message is about, or none for the whole workspace/PR.
     pub thread: Option<String>,
+    /// The agent the message is addressed to, or none if it is for any agent.
+    pub to: Option<String>,
     /// When the agent started (`delivered_at`), or when it was queued (`created_at`) if not yet
     /// delivered.
     pub since: chrono::DateTime<chrono::FixedOffset>,

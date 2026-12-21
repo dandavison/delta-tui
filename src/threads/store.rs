@@ -681,6 +681,7 @@ pub(crate) fn working_messages(messages: &[StoredMessage]) -> Vec<Working> {
         .filter(|message| message.done_at.is_none())
         .map(|message| Working {
             thread: message.thread.clone(),
+            to: message.to.clone(),
             since: message.delivered_at.unwrap_or(message.created_at),
             delivered: message.delivered_at.is_some(),
             label: message.label.clone(),
@@ -754,12 +755,16 @@ pub(crate) fn answer_whole_message(
     Ok(())
 }
 
-/// Mark done the messages about `thread_id` that an agent was given and had not finished, now that
-/// an agent has replied in the thread.
-pub(crate) fn finish_answered(messages: &mut [StoredMessage], thread_id: &str) {
+/// Mark done the messages about `thread_id` that `agent` could have been given, and was, now that
+/// it has replied in the thread: those addressed to it or to any agent. A message addressed to
+/// another agent stays open until that agent replies.
+pub(crate) fn finish_answered(messages: &mut [StoredMessage], thread_id: &str, agent: &str) {
     let now = chrono::Local::now().fixed_offset();
     for m in messages.iter_mut().filter(|m| {
-        m.thread.as_deref() == Some(thread_id) && m.delivered_at.is_some() && m.done_at.is_none()
+        m.thread.as_deref() == Some(thread_id)
+            && m.to.as_deref().is_none_or(|to| to == agent)
+            && m.delivered_at.is_some()
+            && m.done_at.is_none()
     }) {
         m.done_at = Some(now);
     }

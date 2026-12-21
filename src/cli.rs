@@ -247,8 +247,8 @@ pub enum ThreadsCommand {
         #[clap(long)]
         draft: bool,
         /// Then send an agent a message asking it to respond to the thread, as saving a comment
-        /// with a message does in delta tui. For workspace threads only. The message waits for
-        /// `threads listen`: `send-message-command` is not run.
+        /// with a message does in delta tui. The message waits for `threads listen`:
+        /// `send-message-command` is not run.
         #[clap(long)]
         message: bool,
         /// Target the current git worktree's workspace threads.
@@ -297,8 +297,8 @@ pub enum ThreadsCommand {
         #[clap(long)]
         draft: bool,
         /// Then send an agent a message asking it to respond to the thread, as saving a reply
-        /// with a message does in delta tui. For workspace threads only. The message waits for
-        /// `threads listen`: `send-message-command` is not run.
+        /// with a message does in delta tui. The message waits for `threads listen`:
+        /// `send-message-command` is not run.
         #[clap(long)]
         message: bool,
         /// Target the current git worktree's workspace threads.

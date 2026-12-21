@@ -412,7 +412,7 @@ impl WorkspaceThreads {
         Ok(())
     }
 
-    /// Add a new file-scoped thread on `path`.
+    /// Add a new file-scoped thread on `path`, and return its id.
     pub fn add_file_comment(&self, path: &str, body: &str) -> Res<String> {
         let anchor = Anchor {
             path: path.to_owned(),
@@ -433,11 +433,12 @@ impl WorkspaceThreads {
             github: None,
             comments: vec![self.new_comment(body, false)],
         };
+        let id = thread.id.clone();
         self.update_file(|file| file.threads.push(thread))?;
-        Ok(ADDED_LOCAL.to_owned())
+        Ok(id)
     }
 
-    /// Add a new whole-workspace thread (not tied to a file).
+    /// Add a new whole-workspace thread (not tied to a file), and return its id.
     pub fn add_review_comment(&self, body: &str) -> Res<String> {
         let anchor = Anchor {
             path: String::new(),
@@ -458,12 +459,13 @@ impl WorkspaceThreads {
             github: None,
             comments: vec![self.new_comment(body, false)],
         };
+        let id = thread.id.clone();
         self.update_file(|file| file.threads.push(thread))?;
-        Ok(ADDED_LOCAL.to_owned())
+        Ok(id)
     }
 
     /// Add a new commit-level thread anchored to `oid` (with its `patch_id` and `subject` for
-    /// re-anchoring across history rewrites).
+    /// re-anchoring across history rewrites), and return its id.
     pub fn add_commit_comment(
         &self,
         oid: &str,
@@ -494,8 +496,9 @@ impl WorkspaceThreads {
             github: None,
             comments: vec![self.new_comment(body, false)],
         };
+        let id = thread.id.clone();
         self.update_file(|file| file.threads.push(thread))?;
-        Ok(ADDED_LOCAL.to_owned())
+        Ok(id)
     }
 
     /// Add a new commit-scoped diff-line thread on `(path, side, line)` of commit `oid`.
@@ -816,8 +819,8 @@ impl WorkspaceThreads {
                 if let Some(last) = thread.comments.last() {
                     final_id = last.id.clone();
                 }
-                if self.agent.is_some() {
-                    super::store::finish_answered(&mut file.messages, thread_id);
+                if let Some(agent) = &self.agent {
+                    super::store::finish_answered(&mut file.messages, thread_id, agent);
                 }
             }
         })?;
@@ -1300,9 +1303,56 @@ impl WorkspaceThreads {
         Ok(out)
     }
 
-    /// All threads as JSON, for `threads show --json`: each thread's file, the line it is on now
-    /// (`null` once it has gone), what an agent is doing about it (see [`super::agent_work`]), and
-    /// comments.
+    /// All threads in the format `threads show --json` prints (see [`Shown`]).
+    pub fn shown(&self) -> Res<Shown> {
+        let file = self.read_file()?;
+        let working = super::store::working_messages(&file.messages);
+        let threads = self
+            .threads()?
+            .iter()
+            .map(|t| ShownThread {
+                id: t.id.clone(),
+                kind: match t.subject {
+                    Subject::Line => "line",
+                    Subject::File => "file",
+                    Subject::Review => "workspace",
+                    Subject::Commit => "commit",
+                    Subject::Walkthrough => "walkthrough",
+                    Subject::PrBody => "description",
+                },
+                path: (matches!(t.subject, Subject::Line | Subject::File)).then(|| t.path.clone()),
+                line: t.line.map(|(_, n)| n),
+                agent: super::agent_work(t, &working).map(|work| match work {
+                    super::AgentWork::Waiting { since } => ShownAgent::Waiting { since },
+                    super::AgentWork::Working {
+                        since,
+                        active,
+                        progress,
+                    } => ShownAgent::Working {
+                        since,
+                        active,
+                        progress,
+                    },
+                }),
+                comments: t
+                    .comments
+                    .iter()
+                    .map(|c| ShownComment {
+                        id: c.id.clone(),
+                        author: c.author.clone(),
+                        agent: c.agent.clone(),
+                        body: c.body.clone(),
+                        created_at: c.created_at,
+                        unfinished: c.unfinished,
+                    })
+                    .collect(),
+            })
+            .collect();
+        Ok(Shown { threads })
+    }
+
+    /// All threads as JSON, for tests.
+    #[cfg(test)]
     pub fn json(&self) -> Res<serde_json::Value> {
         let file = self.read_file()?;
         let threads = self.threads()?;
@@ -1310,28 +1360,6 @@ impl WorkspaceThreads {
         let places: HashMap<String, Place> = threads
             .iter()
             .map(|t| (t.id.clone(), (t.line, t.start_line)))
-            .collect();
-        let working = super::store::working_messages(&file.messages);
-        let agents: HashMap<String, serde_json::Value> = threads
-            .iter()
-            .filter_map(|t| {
-                let work = match super::agent_work(t, &working)? {
-                    super::AgentWork::Waiting { since } => {
-                        serde_json::json!({ "state": "waiting", "since": since })
-                    }
-                    super::AgentWork::Working {
-                        since,
-                        active,
-                        progress,
-                    } => serde_json::json!({
-                        "state": "working",
-                        "since": since,
-                        "active": active,
-                        "progress": progress,
-                    }),
-                };
-                Some((t.id.clone(), work))
-            })
             .collect();
         let threads: Vec<serde_json::Value> = file
             .threads
@@ -1348,7 +1376,6 @@ impl WorkspaceThreads {
                     "line": line.map(|(_, n)| n),
                     "start_line": start_line,
                     "resolved": t.resolved,
-                    "agent": agents.get(&t.id),
                     "comments": t.comments.iter().map(|c| serde_json::json!({
                         "id": c.id,
                         "local_only": true,
@@ -1367,6 +1394,56 @@ impl WorkspaceThreads {
             "threads": threads,
         }))
     }
+}
+
+/// Workspace threads as `threads show --json` prints them: the one JSON form of delta's threads
+/// that programs may read. These types are its format; change them only on purpose. It may change
+/// between versions.
+#[derive(serde::Serialize)]
+pub(crate) struct Shown {
+    pub threads: Vec<ShownThread>,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct ShownThread {
+    pub id: String,
+    /// What the thread is on: a `line` or a whole `file`, the whole `workspace`, or a `commit`.
+    pub kind: &'static str,
+    /// The file, for a thread on a line or a file.
+    pub path: Option<String>,
+    /// The line the thread is on now, or none if it has gone, or the thread is not on a line.
+    pub line: Option<u32>,
+    /// What an agent is doing about the thread, if anything (see [`super::agent_work`]).
+    pub agent: Option<ShownAgent>,
+    pub comments: Vec<ShownComment>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub(crate) enum ShownAgent {
+    /// A message about the thread, sent at `since`, waits for an agent to be given it.
+    Waiting {
+        since: chrono::DateTime<chrono::FixedOffset>,
+    },
+    /// An agent was given a message about the thread at `since`, and last showed that it is working
+    /// at `active`, when it wrote `progress` if it has.
+    Working {
+        since: chrono::DateTime<chrono::FixedOffset>,
+        active: chrono::DateTime<chrono::FixedOffset>,
+        progress: Option<String>,
+    },
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct ShownComment {
+    pub id: String,
+    pub author: String,
+    /// The agent that wrote the comment, or none for the person.
+    pub agent: Option<String>,
+    pub body: String,
+    pub created_at: chrono::DateTime<chrono::FixedOffset>,
+    /// Whether it is an agent's progress, which its reply replaces.
+    pub unfinished: bool,
 }
 
 impl ThreadsBackend for WorkspaceThreads {
@@ -1463,15 +1540,18 @@ impl ThreadsBackend for WorkspaceThreads {
     }
 
     fn comment_file(&self, path: &str, body: &str) -> Res<String> {
-        self.add_file_comment(path, body)
+        self.add_file_comment(path, body)?;
+        Ok(ADDED_LOCAL.to_owned())
     }
 
     fn comment_review(&self, body: &str) -> Res<String> {
-        self.add_review_comment(body)
+        self.add_review_comment(body)?;
+        Ok(ADDED_LOCAL.to_owned())
     }
 
     fn comment_commit(&self, oid: &str, patch_id: &str, subject: &str, body: &str) -> Res<String> {
-        self.add_commit_comment(oid, patch_id, subject, body)
+        self.add_commit_comment(oid, patch_id, subject, body)?;
+        Ok(ADDED_LOCAL.to_owned())
     }
 
     fn comment_commit_line(
