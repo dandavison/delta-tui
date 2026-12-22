@@ -397,6 +397,42 @@ fn deleting_a_reply_keeps_the_rest_of_the_thread() {
     assert_eq!(comments[0]["body"], "hello", "{file}");
 }
 
+/// `K` on the first comment of a review thread with replies, none of them on GitHub, asks to
+/// delete the whole thread and deletes it.
+#[test]
+fn k_on_the_first_comment_of_a_local_thread_with_replies_deletes_the_thread() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--path",
+            "lines.txt",
+            "--line",
+            "2",
+            "--agent",
+            "claude",
+            "--local",
+        ],
+        "hello",
+    )
+    .unwrap();
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/claude \\[<enter>iand more<ctrl+s>"));
+
+    ctx.update(&mut app, keys("/hello<enter>K"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Delete thread (2 comments)?"), "{screen}");
+
+    ctx.update(&mut app, keys("Ky"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Thread deleted"), "{screen}");
+    assert!(!screen.contains("hello"), "{screen}");
+    assert!(!screen.contains("and more"), "{screen}");
+    assert_eq!(review_file(&ctx)["threads"], serde_json::json!([]));
+}
+
 /// The header row of a thread under the `n`th line of the screen, counting from 0, that shows
 /// `text`: the row under the top of the thread's box.
 fn header_after(ctx: &TestContext, text: &str, n: usize) -> String {

@@ -2607,8 +2607,9 @@ fn k_deletes_your_reply_on_github() {
     assert!(screen.contains("Why new?"), "{screen}");
 }
 
+/// `K` on a thread's first comment on GitHub refuses at once, without first asking to confirm.
 #[test]
-fn k_does_not_delete_a_threads_first_comment_on_github() {
+fn k_on_a_threads_first_comment_on_github_refuses_without_asking() {
     let mut ctx = setup_clone!();
     let github = setup(&ctx);
     *github.threads.borrow_mut() = vec![pending_thread()];
@@ -2616,11 +2617,42 @@ fn k_does_not_delete_a_threads_first_comment_on_github() {
     let mut app = init_app(&mut ctx, &github);
     ctx.update(&mut app, keys("RR/Why new<enter>"));
 
-    ctx.update(&mut app, keys("Ky"));
+    ctx.update(&mut app, keys("K"));
 
-    assert!(github.deleted.borrow().is_empty());
     let screen = ctx.redact_buffer();
+    assert!(!screen.contains("[y/n]"), "{screen}");
     assert!(screen.contains("starts a thread on GitHub"), "{screen}");
+    assert!(github.deleted.borrow().is_empty());
+}
+
+/// `K` on the first comment of a thread with replies on GitHub refuses at once to delete the
+/// thread, without first asking to confirm.
+#[test]
+fn k_on_the_first_comment_of_a_thread_with_replies_on_github_refuses_without_asking() {
+    let mut ctx = setup_clone!();
+    let github = setup(&ctx);
+    let mut pending = thread(
+        "t1",
+        Some((Side::New, 2)),
+        false,
+        &[("me", "Why new?"), ("alice", "Because")],
+    );
+    pending.comments[0].draft = true;
+    pending.comments[0].editable = true;
+    pending.comments[0].deletable = true;
+    *github.threads.borrow_mut() = vec![pending];
+    *github.pending.borrow_mut() = Some("R0".into());
+    let mut app = init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("RR/Why new<enter>"));
+
+    ctx.update(&mut app, keys("K"));
+
+    let screen = ctx.redact_buffer();
+    assert!(!screen.contains("[y/n]"), "{screen}");
+    assert!(screen.contains("Couldn't delete"), "{screen}");
+    assert!(screen.contains("Why new?"), "{screen}");
+    assert!(screen.contains("alice"), "{screen}");
+    assert!(github.deleted.borrow().is_empty());
 }
 
 /// The help's rows, from the one with the heading `heading` down to the next blank row, from
