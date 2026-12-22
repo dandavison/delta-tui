@@ -3,7 +3,7 @@
 //! until they submit it on GitHub.
 
 use super::{
-    Comment, Place, PrBackend, Reaction, Reactor, Side, Subject, Thread, ThreadsBackend,
+    Comment, Deletion, Place, PrBackend, Reaction, Reactor, Side, Subject, Thread, ThreadsBackend,
     ViewedState,
     remote::{self, Change, Consent, WriteToken},
 };
@@ -158,6 +158,14 @@ impl ThreadsBackend for GitHubBackend {
         _comment_id: &str,
         _consent: Consent,
     ) -> Res<&'static str> {
+        Err(written_locally())
+    }
+
+    fn deletion(&self, _thread_id: &str, _comment_id: &str) -> Res<Deletion> {
+        Err(written_locally())
+    }
+
+    fn delete_thread(&self, _thread_id: &str) -> Res<()> {
         Err(written_locally())
     }
 }
@@ -965,7 +973,6 @@ fn parse_threads(output: &str) -> serde_json::Result<Vec<Thread>> {
                             created_at: comment.created_at,
                             draft: comment.state.as_deref() == Some("PENDING"),
                             editable: comment.state.as_deref() == Some("PENDING"),
-                            deletable: comment.state.as_deref() == Some("PENDING"),
                             pending: comment.state.as_deref() == Some("PENDING"),
                             submitted: comment.state.as_deref() != Some("PENDING"),
                             local_only: false,

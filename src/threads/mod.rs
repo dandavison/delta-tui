@@ -110,6 +110,12 @@ pub(crate) trait ThreadsBackend {
         comment_id: &str,
         consent: remote::Consent,
     ) -> Res<&'static str>;
+    /// What deleting the comment `comment_id`, in the thread `thread_id`, would delete, or why
+    /// it can't be deleted.
+    fn deletion(&self, thread_id: &str, comment_id: &str) -> Res<Deletion>;
+    /// Delete the thread `thread_id` with all its comments, which [`ThreadsBackend::deletion`]
+    /// allows.
+    fn delete_thread(&self, thread_id: &str) -> Res<()>;
     /// The messages agents are working on: printed by `delta tui threads listen`, and the agent
     /// not yet listening for the next.
     fn working(&self) -> Res<Vec<Working>> {
@@ -127,6 +133,15 @@ pub(crate) trait ThreadsBackend {
     fn as_local(&self) -> Option<&local::LocalBackend> {
         None
     }
+}
+
+/// What deleting a comment would delete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Deletion {
+    /// The comment alone, or its thread if it is the thread's only comment.
+    Comment,
+    /// The comment's whole thread, of `comments` comments.
+    Thread { comments: usize },
 }
 
 /// The side of a diff a line is on: the old file's (for a removed line) or the new file's.
@@ -227,8 +242,6 @@ pub(crate) struct Comment {
     pub submitted: bool,
     /// Whether the user can edit this comment.
     pub editable: bool,
-    /// Whether the user can delete this comment.
-    pub deletable: bool,
 }
 
 /// The people who reacted to a comment on GitHub with one emoji.

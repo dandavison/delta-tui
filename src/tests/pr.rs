@@ -297,7 +297,6 @@ impl GitHub for FakeGitHub {
         };
         new.comments[0].draft = true;
         new.comments[0].editable = true;
-        new.comments[0].deletable = true;
         new.comments[0].created_at = chrono::Utc::now().fixed_offset();
         let comment_id = new.comments[0].id.clone();
         self.threads.borrow_mut().push(new);
@@ -328,7 +327,6 @@ impl GitHub for FakeGitHub {
             created_at: chrono::Utc::now().fixed_offset(),
             draft: true,
             editable: true,
-            deletable: true,
             submitted: false,
             local_only: false,
             unfinished: false,
@@ -567,7 +565,6 @@ pub(super) fn thread(
                 created_at: two_hours_ago(),
                 draft: false,
                 editable: false,
-                deletable: false,
                 submitted: true,
                 local_only: false,
                 unfinished: false,
@@ -2506,7 +2503,6 @@ fn pending_thread() -> Thread {
     let mut pending = thread("t1", Some((Side::New, 2)), false, &[("me", "Why new?")]);
     pending.comments[0].draft = true;
     pending.comments[0].editable = true;
-    pending.comments[0].deletable = true;
     pending
 }
 
@@ -2639,7 +2635,6 @@ fn k_on_the_first_comment_of_a_thread_with_replies_on_github_refuses_without_ask
     );
     pending.comments[0].draft = true;
     pending.comments[0].editable = true;
-    pending.comments[0].deletable = true;
     *github.threads.borrow_mut() = vec![pending];
     *github.pending.borrow_mut() = Some("R0".into());
     let mut app = init_app(&mut ctx, &github);

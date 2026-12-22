@@ -3,7 +3,7 @@
 //! local-only, with no git or GitHub dependency.
 
 use super::{
-    Comment, CommitResolutionCache, Side, Subject, Thread, ThreadsBackend, Working,
+    Comment, CommitResolutionCache, Deletion, Side, Subject, Thread, ThreadsBackend, Working,
     store::{
         ADDED_LOCAL, Anchor, CommitAnchor, HAS_REPLIES, ImportPayload, MarkdownThread,
         SendMessageContext, StartedMessage, StoredComment, StoredMessage, StoredThread,
@@ -565,23 +565,6 @@ impl WorkspaceThreads {
         };
         self.update_file(|file| file.threads.push(thread))?;
         Ok(ADDED_LOCAL.to_owned())
-    }
-
-    /// Delete an entire thread (including any replies), used to dismiss unattached commit threads.
-    pub fn delete_thread(&self, thread_id: &str) -> Res<()> {
-        let mut found = false;
-        self.update_file(|file| {
-            if let Some(i) = file.threads.iter().position(|t| t.id == thread_id) {
-                file.threads.remove(i);
-                found = true;
-            }
-        })?;
-        if !found {
-            return Err(Error::Threads(format!(
-                "Couldn't dismiss: no thread {thread_id}"
-            )));
-        }
-        Ok(())
     }
 
     /// Reattach commit thread `thread_id` to `target_rev` in `repo`, updating its stored OID,
@@ -1497,7 +1480,6 @@ impl ThreadsBackend for WorkspaceThreads {
                     pending: false,
                     submitted: false,
                     editable: c.agent.is_none(),
-                    deletable: true,
                 })
                 .collect();
             let commit_subject = thread
@@ -1595,6 +1577,45 @@ impl ThreadsBackend for WorkspaceThreads {
     ) -> Res<&'static str> {
         self.delete(comment_id)?;
         Ok("Comment deleted")
+    }
+
+    /// A thread's first comment deletes the thread when it has replies, or is on a commit.
+    fn deletion(&self, thread_id: &str, comment_id: &str) -> Res<Deletion> {
+        let file = self.read_file()?;
+        let thread = file
+            .threads
+            .iter()
+            .find(|t| t.id == thread_id)
+            .filter(|t| t.comments.iter().any(|c| c.id == comment_id))
+            .ok_or_else(|| {
+                Error::Threads("Couldn't delete the comment: it has been deleted".to_owned())
+            })?;
+        let first = thread.comments[0].id == comment_id;
+        Ok(
+            if first && (thread.comments.len() > 1 || thread.subject == Subject::Commit) {
+                Deletion::Thread {
+                    comments: thread.comments.len(),
+                }
+            } else {
+                Deletion::Comment
+            },
+        )
+    }
+
+    fn delete_thread(&self, thread_id: &str) -> Res<()> {
+        let mut found = false;
+        self.update_file(|file| {
+            if let Some(i) = file.threads.iter().position(|t| t.id == thread_id) {
+                file.threads.remove(i);
+                found = true;
+            }
+        })?;
+        if !found {
+            return Err(Error::Threads(
+                "Couldn't delete the thread: it has been deleted".to_owned(),
+            ));
+        }
+        Ok(())
     }
 
     fn working(&self) -> Res<Vec<Working>> {

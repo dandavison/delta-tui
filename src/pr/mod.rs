@@ -16,8 +16,8 @@ pub(crate) mod standing;
 pub(crate) mod walkthrough;
 
 pub(crate) use crate::threads::{
-    Comment, CommentEditor, EditorTarget, FILE_PREFIX_WIDTH, OpenThreads, Place, Reaction, Reactor,
-    Side, Subject, Thread, ThreadsBackend, Working, file_path, workspace,
+    Comment, CommentEditor, Deletion, EditorTarget, FILE_PREFIX_WIDTH, OpenThreads, Place,
+    Reaction, Reactor, Side, Subject, Thread, ThreadsBackend, Working, file_path, workspace,
 };
 
 use crate::Res;
