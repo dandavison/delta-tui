@@ -2143,6 +2143,95 @@ fn p_moves_a_comment_to_local_only_and_back() {
     );
 }
 
+/// A comment or reply saved with a message to an agent is local-only, as it is written to the
+/// agent; one saved without is in the draft review.
+#[test]
+fn a_comment_saved_with_a_message_is_local_only() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>iwhy this?@@"));
+    ctx.update(&mut app, keys("/new<enter>ifor colleague<ctrl+s>"));
+    ctx.update(&mut app, keys("/for colleague<enter>iand this?@@"));
+
+    assert_eq!(
+        stored_comment(&ctx, "why this?")["review"],
+        serde_json::Value::Null
+    );
+    assert_ne!(
+        stored_comment(&ctx, "for colleague")["review"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        stored_comment(&ctx, "and this?")["review"],
+        serde_json::Value::Null
+    );
+}
+
+/// `threads comment --message` and `threads reply --message` write local-only, unless `--draft`
+/// is given.
+#[test]
+fn a_comment_written_with_message_is_local_only_unless_draft() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+
+    review_cli_with_input(
+        &ctx.dir,
+        &["comment", "--path", "lines.txt", "--line", "2", "--message"],
+        "why this?",
+    )
+    .unwrap();
+    review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--path",
+            "lines.txt",
+            "--line",
+            "3",
+            "--message",
+            "--draft",
+        ],
+        "for colleague",
+    )
+    .unwrap();
+    let thread = stored_thread_of(&ctx, "for colleague");
+    review_cli_with_input(&ctx.dir, &["reply", &thread, "--message"], "and this?").unwrap();
+
+    assert_eq!(
+        stored_comment(&ctx, "why this?")["review"],
+        serde_json::Value::Null
+    );
+    assert_ne!(
+        stored_comment(&ctx, "for colleague")["review"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        stored_comment(&ctx, "and this?")["review"],
+        serde_json::Value::Null
+    );
+}
+
+/// The id of the thread holding the comment whose text is `body`.
+fn stored_thread_of(ctx: &TestContext, body: &str) -> String {
+    review_file(ctx)["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| {
+            t["comments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["body"] == body)
+        })
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
 /// A comment GitHub added, though its reply was lost, as when the network fails just after GitHub
 /// has made the change, is not posted again by the next sync: it is found in the pending review.
 #[test]
