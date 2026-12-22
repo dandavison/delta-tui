@@ -207,9 +207,8 @@ pub(crate) fn old_json_exists(database: &Path) -> Res<bool> {
 }
 
 /// Take into the new database that will be at `database` the workspace threads in the old JSON
-/// files that belong in it, leaving the files as they are, and say which files it took in.
-pub(crate) fn take_in_old_json(tx: &rusqlite::Transaction, database: &Path) -> Res<Vec<PathBuf>> {
-    let mut taken = vec![];
+/// files that belong in it, leaving the files as they are.
+pub(crate) fn take_in_old_json(tx: &rusqlite::Transaction, database: &Path) -> Res<()> {
     for (path, location) in old_json_files(database)? {
         let file = read_old_json(&path)?;
         let target = match &location {
@@ -226,9 +225,8 @@ pub(crate) fn take_in_old_json(tx: &rusqlite::Transaction, database: &Path) -> R
         let id = target.id_or_insert(tx).map_err(sql)?;
         db::save_threads(tx, id, &file.threads).map_err(sql)?;
         db::save_messages(tx, id, &file.messages).map_err(sql)?;
-        taken.push(path);
     }
-    Ok(taken)
+    Ok(())
 }
 
 /// What is recorded of the workspace threads of `root`, as JSON.

@@ -4182,10 +4182,8 @@ pub(crate) fn old_reviews_exist(dir: &Path) -> Res<bool> {
 }
 
 /// Take into a new database the reviews in the old JSON files in `dir`, leaving the files as they
-/// are, and say which files it took in. A review of a branch into itself is left out: delta no
-/// longer reads one.
-pub(crate) fn take_in_old_reviews(tx: &Transaction, dir: &Path) -> Res<Vec<PathBuf>> {
-    let mut taken = vec![];
+/// are. A review of a branch into itself is left out: delta no longer reads one.
+pub(crate) fn take_in_old_reviews(tx: &Transaction, dir: &Path) -> Res<()> {
     for path in old_review_files(dir)? {
         let fail = |e: String| Error::LocalPr(format!("Couldn't take in {}: {e}", path.display()));
         let text = fs::read_to_string(&path).map_err(|e| fail(e.to_string()))?;
@@ -4199,9 +4197,8 @@ pub(crate) fn take_in_old_reviews(tx: &Transaction, dir: &Path) -> Res<Vec<PathB
         };
         let id = target.id_or_insert(tx).map_err(|e| fail(e.to_string()))?;
         save_pr(tx, id, &file).map_err(|e| fail(e.to_string()))?;
-        taken.push(path);
     }
-    Ok(taken)
+    Ok(())
 }
 
 /// What is recorded of the local PR `target`, into `file`, which says its head and base.
