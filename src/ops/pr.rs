@@ -2717,6 +2717,18 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
         && (pr.backend.as_workspace().is_some()
             || (pr.backend.as_local().is_some() && pr.pr().and_then(|p| p.version.get()).is_some()))
     {
+        // A new comment written to an agent is local-only: `p` moves it to the draft review.
+        let mut message = message;
+        if let (Some(local), Some((_, comment_id))) = (pr.backend.as_local(), &saved)
+            && !matches!(target, EditorTarget::Edit { .. })
+            && pr
+                .comment(thread_id.as_deref().unwrap_or_default(), comment_id)
+                .is_some_and(|c| !c.local_only)
+        {
+            local.move_comment(comment_id, true)?;
+            pr.reread_threads()?;
+            message = crate::threads::store::ADDED_LOCAL.to_owned();
+        }
         let msg_body = crate::threads::store::respond_to_thread_message(&body);
         send_message_for(app, &pr, &msg_body, thread_id.as_deref())?;
         select_saved_comment(app, saved);

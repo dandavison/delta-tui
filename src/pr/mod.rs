@@ -498,7 +498,7 @@ pub(crate) mod cli {
                         Ok(())
                     }
                     CliTarget::Pr(pr) => {
-                        let pr = with_bucket(*pr, *local, *draft);
+                        let pr = with_bucket(*pr, *local || (*message && !*draft), *draft);
                         if *pr_body {
                             if *draft {
                                 return Err(Error::LocalPr(
@@ -604,7 +604,7 @@ pub(crate) mod cli {
                         id
                     }
                     CliTarget::Pr(pr) => {
-                        let pr = with_bucket(*pr, *local, *draft);
+                        let pr = with_bucket(*pr, *local || (*message && !*draft), *draft);
                         let id = pr.add_reply(thread, &body)?;
                         if *message {
                             pr.ask_agent_to_respond(thread, &body)?;
