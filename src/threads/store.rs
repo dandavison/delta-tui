@@ -21,6 +21,21 @@ pub(crate) const QUOTE_CONTEXT: usize = 5;
 /// Status message when a comment or reply is saved as local-only.
 pub(crate) const ADDED_LOCAL: &str = "Comment added, local-only";
 
+/// The message asking an agent to respond to a thread whose latest comment is `comment`: to the
+/// agents the comment mentions, or else to any agent.
+pub(crate) fn respond_to_thread_message(comment: &str) -> String {
+    let mentions = parse_mentions(comment);
+    if mentions.is_empty() {
+        return "Please respond to this thread".to_owned();
+    }
+    let prefix = mentions
+        .iter()
+        .map(|m| format!("@{m}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    format!("{prefix} Please respond to this thread")
+}
+
 /// Why a thread's first comment can't be deleted while it has replies.
 pub(crate) const HAS_REPLIES: &str =
     "Couldn't delete the comment: it starts a thread with replies. Delete the replies first";
@@ -666,6 +681,7 @@ pub(crate) fn working_messages(messages: &[StoredMessage]) -> Vec<Working> {
         .filter(|message| message.done_at.is_none())
         .map(|message| Working {
             thread: message.thread.clone(),
+            to: message.to.clone(),
             since: message.delivered_at.unwrap_or(message.created_at),
             delivered: message.delivered_at.is_some(),
             label: message.label.clone(),
@@ -737,6 +753,21 @@ pub(crate) fn answer_whole_message(
     });
     message.done_at = Some(now);
     Ok(())
+}
+
+/// Mark done the messages about `thread_id` that `agent` could have been given, and was, now that
+/// it has replied in the thread: those addressed to it or to any agent. A message addressed to
+/// another agent stays open until that agent replies.
+pub(crate) fn finish_answered(messages: &mut [StoredMessage], thread_id: &str, agent: &str) {
+    let now = chrono::Local::now().fixed_offset();
+    for m in messages.iter_mut().filter(|m| {
+        m.thread.as_deref() == Some(thread_id)
+            && m.to.as_deref().is_none_or(|to| to == agent)
+            && m.delivered_at.is_some()
+            && m.done_at.is_none()
+    }) {
+        m.done_at = Some(now);
+    }
 }
 
 /// Agents' answers to messages about the whole target.

@@ -397,6 +397,42 @@ fn deleting_a_reply_keeps_the_rest_of_the_thread() {
     assert_eq!(comments[0]["body"], "hello", "{file}");
 }
 
+/// `K` on the first comment of a review thread with replies, none of them on GitHub, asks to
+/// delete the whole thread and deletes it.
+#[test]
+fn k_on_the_first_comment_of_a_local_thread_with_replies_deletes_the_thread() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--path",
+            "lines.txt",
+            "--line",
+            "2",
+            "--agent",
+            "claude",
+            "--local",
+        ],
+        "hello",
+    )
+    .unwrap();
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/claude \\[<enter>iand more<ctrl+s>"));
+
+    ctx.update(&mut app, keys("/hello<enter>K"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Delete thread (2 comments)?"), "{screen}");
+
+    ctx.update(&mut app, keys("Ky"));
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("Thread deleted"), "{screen}");
+    assert!(!screen.contains("hello"), "{screen}");
+    assert!(!screen.contains("and more"), "{screen}");
+    assert_eq!(review_file(&ctx)["threads"], serde_json::json!([]));
+}
+
 /// The header row of a thread under the `n`th line of the screen, counting from 0, that shows
 /// `text`: the row under the top of the thread's box.
 fn header_after(ctx: &TestContext, text: &str, n: usize) -> String {
@@ -2141,6 +2177,95 @@ fn p_moves_a_comment_to_local_only_and_back() {
         stored_comment(&ctx, "hello")["review"],
         serde_json::Value::Null
     );
+}
+
+/// A comment or reply saved with a message to an agent is local-only, as it is written to the
+/// agent; one saved without is in the draft review.
+#[test]
+fn a_comment_saved_with_a_message_is_local_only() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>iwhy this?@@"));
+    ctx.update(&mut app, keys("/new<enter>ifor colleague<ctrl+s>"));
+    ctx.update(&mut app, keys("/for colleague<enter>iand this?@@"));
+
+    assert_eq!(
+        stored_comment(&ctx, "why this?")["review"],
+        serde_json::Value::Null
+    );
+    assert_ne!(
+        stored_comment(&ctx, "for colleague")["review"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        stored_comment(&ctx, "and this?")["review"],
+        serde_json::Value::Null
+    );
+}
+
+/// `threads comment --message` and `threads reply --message` write local-only, unless `--draft`
+/// is given.
+#[test]
+fn a_comment_written_with_message_is_local_only_unless_draft() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+
+    review_cli_with_input(
+        &ctx.dir,
+        &["comment", "--path", "lines.txt", "--line", "2", "--message"],
+        "why this?",
+    )
+    .unwrap();
+    review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--path",
+            "lines.txt",
+            "--line",
+            "3",
+            "--message",
+            "--draft",
+        ],
+        "for colleague",
+    )
+    .unwrap();
+    let thread = stored_thread_of(&ctx, "for colleague");
+    review_cli_with_input(&ctx.dir, &["reply", &thread, "--message"], "and this?").unwrap();
+
+    assert_eq!(
+        stored_comment(&ctx, "why this?")["review"],
+        serde_json::Value::Null
+    );
+    assert_ne!(
+        stored_comment(&ctx, "for colleague")["review"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        stored_comment(&ctx, "and this?")["review"],
+        serde_json::Value::Null
+    );
+}
+
+/// The id of the thread holding the comment whose text is `body`.
+fn stored_thread_of(ctx: &TestContext, body: &str) -> String {
+    review_file(ctx)["threads"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| {
+            t["comments"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|c| c["body"] == body)
+        })
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned()
 }
 
 /// A comment GitHub added, though its reply was lost, as when the network fails just after GitHub
@@ -4298,6 +4423,46 @@ fn a_thread_stops_pulsing_when_an_agent_replies_in_it() {
     assert_eq!(bar_color(&ctx, "hello"), Color::Blue);
 }
 
+/// A thread pulses for at most comment-pulse-timeout seconds from the agent's latest sign that it
+/// is working: when `listen` gave it the message, or its latest progress in the thread. An agent
+/// that keeps writing its progress keeps the thread pulsing past the timeout from when it was given
+/// the message.
+#[test]
+fn a_thread_pulses_for_the_timeout_after_the_agents_latest_progress() {
+    use crate::style::Color;
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    super::pr::with_options(&mut ctx, PULSE_OPTIONS);
+    let mut app = init_app(&mut ctx);
+    ctx.update(
+        &mut app,
+        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
+    );
+    review_cli(&ctx.dir, &["listen"]);
+    // As if the agent was given the message 100 seconds ago.
+    let since = delivered_at(&ctx, 0) - chrono::Duration::seconds(100);
+    rusqlite::Connection::open(ctx.dir.join(".git/delta/delta.sqlite3"))
+        .unwrap()
+        .execute("UPDATE messages SET delivered_at = ?1", [since])
+        .unwrap();
+    let thread = review_file(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--agent", "claude"],
+        "Still reading.\n",
+    )
+    .unwrap();
+    ctx.update(&mut app, keys("gr"));
+
+    // 102 seconds after it was given the message, 2 seconds after its progress, where the pulse is
+    // red.
+    draw_at(&mut ctx, &mut app, since + chrono::Duration::seconds(102));
+    assert_eq!(bar_color(&ctx, "hello"), Color::Red);
+}
+
 /// An agent's unfinished comment, which `review progress` writes, does not end the pulse, and
 /// says it is being written while the thread pulses, and that it is unfinished once it stops.
 #[test]
@@ -5858,4 +6023,37 @@ fn show_has_no_json_format() {
     ] {
         assert!(crate::cli::Args::try_parse_from(args).is_err(), "{args:?}");
     }
+}
+
+/// `listen` with no target listens to workspace threads, and to the current branch's PR if it has
+/// one. On a branch with nothing to review it into, when gh can't say what GitHub has, as in a
+/// repository with no remote, there is no PR to review, as there is none when the branch has no
+/// PR: `listen` listens to workspace threads, and does not fail.
+#[test]
+fn listen_hears_workspace_messages_on_a_branch_with_nothing_to_review_it_into() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    run(&ctx.dir, &["git", "checkout", "main"]);
+    run(&ctx.dir, &["git", "branch", "-D", "feature"]);
+    run(&ctx.dir, &["git", "remote", "remove", "origin"]);
+    review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--workspace",
+            "--path",
+            "lines.txt",
+            "--line",
+            "1",
+            "--message",
+        ],
+        "make it louder",
+    )
+    .unwrap();
+    let github = FakeGitHub::new("", "");
+    *github.fails.borrow_mut() = true;
+
+    let listened = review_cli_with_github(&ctx.dir, &["listen"], "", Arc::new(github)).unwrap();
+
+    assert!(listened.contains("make it louder"), "{listened}");
 }

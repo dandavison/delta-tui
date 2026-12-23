@@ -478,19 +478,6 @@ impl App {
         for error in watcher_errors {
             self.display_error(error);
         }
-        if crate::threads::db::has_notices() {
-            let mut databases = vec![];
-            if let Some(repo) = &self.state.repo {
-                databases.push(crate::threads::db::repository_path(repo.commondir()));
-            }
-            if let Some(root) = &self.state.workspace_root {
-                databases.push(crate::pr::workspace::store_path_for_root(root));
-            }
-            for notice in crate::threads::db::take_notices(&databases) {
-                self.display_info(notice);
-                self.stage_redraw();
-            }
-        }
         let (repo_changed, threads_changed) = match &mut self.state.file_watcher {
             Some(file_watcher) => (
                 file_watcher.pending_updates(),

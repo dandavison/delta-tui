@@ -2054,3 +2054,497 @@ fn reimporting_a_thread_for_another_file_moves_it_keeping_local_replies() {
     assert!(shown.contains("A local reply."), "{shown}");
     assert_eq!(shown.matches("Agree.").count(), 1, "{shown}");
 }
+
+/// `threads comment --message` starts a thread and sends an agent a message about it, as saving a
+/// comment with a message does in the TUI: `listen` prints it.
+#[test]
+fn threads_comment_with_message_messages_an_agent_about_the_thread() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--workspace",
+            "--path",
+            "notes.md",
+            "--line",
+            "2",
+            "--message",
+        ],
+        "make it louder",
+    )
+    .unwrap();
+
+    let thread = files_review(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let listened = review_cli(&ctx.dir, &["listen"]);
+    assert!(
+        listened.contains(&format!("about thread {thread}")),
+        "{listened}"
+    );
+    assert!(
+        listened.contains("Please respond to this thread"),
+        "{listened}"
+    );
+    assert!(listened.contains("make it louder"), "{listened}");
+}
+
+/// `threads reply --message` replies as the person and sends an agent a message about the thread.
+#[test]
+fn threads_reply_with_message_messages_an_agent_about_the_thread() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--workspace",
+            "--path",
+            "notes.md",
+            "--line",
+            "2",
+        ],
+        "make it louder",
+    )
+    .unwrap();
+    let thread = files_review(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["reply", &thread, "--workspace", "--message"],
+        "and quieter",
+    )
+    .unwrap();
+
+    let listened = review_cli(&ctx.dir, &["listen"]);
+    assert!(
+        listened.contains(&format!("about thread {thread}")),
+        "{listened}"
+    );
+    assert!(listened.contains("and quieter"), "{listened}");
+}
+
+/// A comment without `--message` sends no message.
+#[test]
+fn threads_comment_without_message_sends_none() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--workspace",
+            "--path",
+            "notes.md",
+            "--line",
+            "2",
+        ],
+        "make it louder",
+    )
+    .unwrap();
+
+    let recorded = files_review(&ctx);
+    assert!(
+        recorded["messages"].as_array().is_none_or(Vec::is_empty),
+        "{recorded}"
+    );
+}
+
+/// `threads comment --message` on a PR starts a thread in the review and sends an agent a message
+/// about it, as on workspace files.
+#[test]
+fn threads_comment_with_message_on_a_pr_messages_an_agent_about_the_thread() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["comment", "--path", "lines.txt", "--line", "2", "--message"],
+        "make it louder",
+    )
+    .unwrap();
+
+    let review = super::storage::review_store(&ctx.dir, "feature", "main");
+    let thread = review["threads"][0]["id"].as_str().unwrap().to_owned();
+    let listened = review_cli(&ctx.dir, &["listen"]);
+    assert!(
+        listened.contains(&format!("about thread {thread}")),
+        "{listened}"
+    );
+    assert!(listened.contains("make it louder"), "{listened}");
+}
+
+/// `threads reply --message` on a PR thread sends an agent a message about the thread.
+#[test]
+fn threads_reply_with_message_on_a_pr_messages_an_agent_about_the_thread() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["comment", "--path", "lines.txt", "--line", "2", "--local"],
+        "make it louder",
+    )
+    .unwrap();
+    let review = super::storage::review_store(&ctx.dir, "feature", "main");
+    let thread = review["threads"][0]["id"].as_str().unwrap().to_owned();
+
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["reply", &thread, "--message"],
+        "and quieter",
+    )
+    .unwrap();
+
+    let listened = review_cli(&ctx.dir, &["listen"]);
+    assert!(
+        listened.contains(&format!("about thread {thread}")),
+        "{listened}"
+    );
+    assert!(listened.contains("and quieter"), "{listened}");
+}
+
+/// `threads comment --message` on a whole file sends an agent a message about the thread.
+#[test]
+fn threads_comment_with_message_on_a_file_messages_an_agent_about_the_thread() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["comment", "--workspace", "--path", "notes.md", "--message"],
+        "make it louder",
+    )
+    .unwrap();
+
+    let thread = files_review(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let listened = review_cli(&ctx.dir, &["listen", "--workspace"]);
+    assert!(
+        listened.contains(&format!("about thread {thread}")),
+        "{listened}"
+    );
+}
+
+/// `threads show --json` prints each thread with the line it is on now, which follows the line as
+/// the file changes, and its comments, with the agent's progress marked unfinished.
+#[test]
+fn threads_show_json_prints_threads_on_their_lines_now() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--workspace",
+            "--path",
+            "notes.md",
+            "--line",
+            "2",
+        ],
+        "make it louder",
+    )
+    .unwrap();
+    let thread = files_review(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--workspace", "--agent", "bot"],
+        "Looking.",
+    )
+    .unwrap();
+    fs::write(
+        ctx.dir.join("notes.md"),
+        "# Notes\nnew line\nhello world\nthe end\n",
+    )
+    .unwrap();
+
+    let printed = review_cli(&ctx.dir, &["show", "--workspace", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&printed).unwrap();
+    let t = &json["threads"][0];
+    assert_eq!(t["id"], thread.as_str());
+    assert_eq!(t["path"], "notes.md");
+    assert_eq!(t["line"], 3);
+    let comments = t["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 2, "{printed}");
+    assert_eq!(comments[0]["body"], "make it louder");
+    assert_eq!(comments[0]["agent"], serde_json::Value::Null);
+    assert_eq!(comments[0]["unfinished"], false);
+    assert_eq!(comments[1]["body"], "Looking.");
+    assert_eq!(comments[1]["agent"], "bot");
+    assert_eq!(comments[1]["unfinished"], true);
+}
+
+/// A thread whose line has gone has no line in `threads show --json`.
+#[test]
+fn threads_show_json_gives_no_line_for_a_thread_whose_line_has_gone() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--workspace",
+            "--path",
+            "notes.md",
+            "--line",
+            "2",
+        ],
+        "make it louder",
+    )
+    .unwrap();
+    fs::write(ctx.dir.join("notes.md"), "# Notes\nthe end\n").unwrap();
+
+    let printed = review_cli(&ctx.dir, &["show", "--workspace", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&printed).unwrap();
+    assert_eq!(
+        json["threads"][0]["line"],
+        serde_json::Value::Null,
+        "{printed}"
+    );
+}
+
+/// `--json` is only for workspace threads: on a PR it is refused.
+#[test]
+fn threads_show_json_on_a_pr_is_refused() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+
+    let result = super::local_pr::review_cli_with_input(&ctx.dir, &["show", "--json"], "");
+
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("--json"), "{error}");
+}
+
+/// An agent's reply in a thread marks done the messages about it that `listen` gave an agent; the
+/// person's reply does not.
+#[test]
+fn an_agents_reply_in_a_thread_marks_the_messages_about_it_done() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--workspace",
+            "--path",
+            "notes.md",
+            "--line",
+            "2",
+            "--message",
+        ],
+        "make it louder",
+    )
+    .unwrap();
+    let thread = files_review(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    review_cli(&ctx.dir, &["listen", "--workspace"]);
+    assert_eq!(
+        files_review(&ctx)["messages"][0]["done_at"],
+        serde_json::Value::Null
+    );
+
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["reply", &thread, "--workspace", "--agent", "bot"],
+        "Done.",
+    )
+    .unwrap();
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["reply", &thread, "--workspace", "--message"],
+        "and quieter",
+    )
+    .unwrap();
+
+    let messages = &files_review(&ctx)["messages"];
+    assert!(messages[0]["done_at"].is_string(), "{messages}");
+    assert_eq!(
+        messages[1]["done_at"],
+        serde_json::Value::Null,
+        "{messages}"
+    );
+}
+
+/// `threads show --json` says what an agent is doing about each thread: a message about it
+/// waiting for an agent, an agent working on one, with its latest progress, or nothing once an
+/// agent has replied.
+#[test]
+fn threads_show_json_says_what_an_agent_is_doing_about_each_thread() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let agent = |ctx: &TestContext| {
+        let printed = review_cli(&ctx.dir, &["show", "--workspace", "--json"]);
+        let json: serde_json::Value = serde_json::from_str(&printed).unwrap();
+        json["threads"][0]["agent"].clone()
+    };
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--workspace",
+            "--path",
+            "notes.md",
+            "--line",
+            "2",
+            "--message",
+        ],
+        "make it louder",
+    )
+    .unwrap();
+    let thread = files_review(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(agent(&ctx)["state"], "waiting");
+
+    review_cli(&ctx.dir, &["listen", "--workspace"]);
+    let working = agent(&ctx);
+    assert_eq!(working["state"], "working");
+    assert_eq!(
+        working["since"],
+        files_review(&ctx)["messages"][0]["delivered_at"]
+    );
+    assert_eq!(working["progress"], serde_json::Value::Null);
+
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--workspace", "--agent", "bot"],
+        "Looking.",
+    )
+    .unwrap();
+    let working = agent(&ctx);
+    assert_eq!(working["state"], "working");
+    assert_eq!(working["progress"], "Looking.");
+    assert!(
+        working["active"].as_str() >= working["since"].as_str(),
+        "{working}"
+    );
+
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["reply", &thread, "--workspace", "--agent", "bot"],
+        "Done.",
+    )
+    .unwrap();
+    assert_eq!(agent(&ctx), serde_json::Value::Null);
+}
+
+/// `threads show --json` prints only the fields its help documents, not delta's internals.
+#[test]
+fn threads_show_json_prints_only_its_documented_fields() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    for args in [
+        &[
+            "comment",
+            "--workspace",
+            "--path",
+            "notes.md",
+            "--line",
+            "2",
+        ][..],
+        &["comment", "--workspace", "--path", "notes.md"][..],
+    ] {
+        super::local_pr::review_cli_with_input(&ctx.dir, args, "make it louder").unwrap();
+    }
+
+    let printed = review_cli(&ctx.dir, &["show", "--workspace", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&printed).unwrap();
+    let keys = |v: &serde_json::Value| {
+        let mut keys: Vec<String> = v.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys(&json), ["threads"]);
+    let threads = json["threads"].as_array().unwrap();
+    for t in threads {
+        assert_eq!(keys(t), ["agent", "comments", "id", "kind", "line", "path"]);
+        assert_eq!(
+            keys(&t["comments"][0]),
+            ["agent", "author", "body", "created_at", "id", "unfinished"]
+        );
+    }
+    let kinds: Vec<_> = threads.iter().map(|t| (&t["kind"], &t["line"])).collect();
+    assert_eq!(
+        kinds,
+        [
+            (&serde_json::json!("line"), &serde_json::json!(2)),
+            (&serde_json::json!("file"), &serde_json::Value::Null),
+        ]
+    );
+}
+
+/// A message about a thread addressed to several agents is one message for each; an agent's reply
+/// marks done only its own, and the thread is still being worked on until the other agent replies.
+#[test]
+fn a_reply_by_one_agent_leaves_the_message_to_another_open() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let agent = |ctx: &TestContext| {
+        let printed = review_cli(&ctx.dir, &["show", "--workspace", "--json"]);
+        let json: serde_json::Value = serde_json::from_str(&printed).unwrap();
+        json["threads"][0]["agent"].clone()
+    };
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--workspace",
+            "--path",
+            "notes.md",
+            "--line",
+            "2",
+            "--message",
+        ],
+        "@alpha @beta make it louder",
+    )
+    .unwrap();
+    let thread = files_review(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    review_cli(&ctx.dir, &["listen", "--workspace", "--agent", "alpha"]);
+    review_cli(&ctx.dir, &["listen", "--workspace", "--agent", "beta"]);
+
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["reply", &thread, "--workspace", "--agent", "alpha"],
+        "Done.",
+    )
+    .unwrap();
+
+    let messages = files_review(&ctx)["messages"].clone();
+    let done = |to: &str| {
+        messages
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["to"] == to)
+            .unwrap_or_else(|| panic!("no message to {to}: {messages}"))["done_at"]
+            .is_string()
+    };
+    assert!(done("alpha"), "{messages}");
+    assert!(!done("beta"), "{messages}");
+    assert_eq!(agent(&ctx)["state"], "working");
+
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["reply", &thread, "--workspace", "--agent", "beta"],
+        "Done too.",
+    )
+    .unwrap();
+    assert_eq!(agent(&ctx), serde_json::Value::Null);
+}

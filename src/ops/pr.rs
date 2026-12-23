@@ -11,9 +11,9 @@ use crate::{
     item_data::ItemData,
     picker::{PickerData, PickerItem, PickerState},
     pr::{
-        self, CommentEditor, EditorTarget, OpenThreads, PrBackend, Side, ViewedState,
+        self, CommentEditor, Deletion, EditorTarget, OpenThreads, PrBackend, Side, ViewedState,
         github::{GitHubPr, PrState as GitHubPrState},
-        local::{self, LocalBackend, NOT_DRAFT, Purpose},
+        local::{self, LocalBackend, Purpose},
         remote::Consent,
         workspace::WorkspaceThreads,
     },
@@ -2367,8 +2367,8 @@ const PUBLIC_EDIT: &str = "This comment is public on GitHub: change it there? [y
 const PUBLIC_DELETE: &str = "This comment is public on GitHub: delete it there? [y/n]";
 
 /// Delete a comment, once the user confirms: one in a submitted review, which others can see, as
-/// such. On any commit thread's first comment, dismisses the entire thread (including replies);
-/// on the first comment of another workspace thread with replies, deletes the entire thread.
+/// such. On a thread's first comment, the backend may delete the whole thread (on a commit
+/// thread, dismissing it), or refuse, which is said before asking anything.
 pub(crate) fn delete_comment(thread_id: String, comment_id: String) -> Action {
     Rc::new(move |app, term| {
         app.take_github_answer(true)?;
@@ -2376,63 +2376,28 @@ pub(crate) fn delete_comment(thread_id: String, comment_id: String) -> Action {
             app.display_error(NO_REVIEW);
             return Ok(());
         };
-        if pr.is_commit_thread(&thread_id)
-            && let Some(ws) = pr.backend.as_workspace()
-        {
-            let thread_len = pr
-                .threads
-                .borrow()
-                .iter()
-                .find(|t| t.id == thread_id)
-                .filter(|t| t.comments.first().is_some_and(|c| c.id == comment_id))
-                .map(|t| t.comments.len());
-            if let Some(n) = thread_len {
-                let unattached = pr.is_unattached_commit(&thread_id);
-                let kind = if unattached {
-                    "unattached thread"
-                } else {
-                    "thread"
-                };
-                let prompt = if n > 1 {
-                    format!("Dismiss {kind} ({n} comments)? [y/n]")
-                } else {
-                    format!("Dismiss {kind}? [y/n]")
-                };
-                app.confirm(term, prompt)?;
-                ws.delete_thread(&thread_id)?;
-                pr.reread_threads()?;
-                app.screen_mut().redecorate();
-                app.display_info(if unattached {
-                    "Unattached thread dismissed"
-                } else {
-                    "Thread dismissed"
-                });
-                return Ok(());
-            }
-        }
-        if let Some(ws) = pr.backend.as_workspace() {
-            let replies = pr
-                .threads
-                .borrow()
-                .iter()
-                .find(|t| t.id == thread_id)
-                .filter(|t| t.comments.first().is_some_and(|c| c.id == comment_id))
-                .map(|t| t.comments.len())
-                .filter(|&n| n > 1);
-            if let Some(n) = replies {
-                app.confirm(term, format!("Delete thread ({n} comments)? [y/n]"))?;
-                ws.delete_thread(&thread_id)?;
-                pr.reread_threads()?;
-                app.screen_mut().redecorate();
-                app.display_info("Thread deleted");
-                return Ok(());
-            }
-        }
-        if !pr
-            .comment(&thread_id, &comment_id)
-            .is_some_and(|c| c.deletable)
-        {
-            app.display_error(NOT_DRAFT);
+        if let Deletion::Thread { comments } = pr.backend.deletion(&thread_id, &comment_id)? {
+            let commit = pr.is_commit_thread(&thread_id);
+            let unattached = pr.is_unattached_commit(&thread_id);
+            let (verb, kind) = match (commit, unattached) {
+                (true, true) => ("Dismiss", "unattached thread"),
+                (true, false) => ("Dismiss", "thread"),
+                _ => ("Delete", "thread"),
+            };
+            let prompt = if comments > 1 {
+                format!("{verb} {kind} ({comments} comments)? [y/n]")
+            } else {
+                format!("{verb} {kind}? [y/n]")
+            };
+            app.confirm(term, prompt)?;
+            pr.backend.delete_thread(&thread_id)?;
+            pr.reread_threads()?;
+            app.screen_mut().redecorate();
+            app.display_info(match (commit, unattached) {
+                (true, true) => "Unattached thread dismissed",
+                (true, false) => "Thread dismissed",
+                _ => "Thread deleted",
+            });
             return Ok(());
         }
         let public = pr
@@ -2717,17 +2682,19 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
         && (pr.backend.as_workspace().is_some()
             || (pr.backend.as_local().is_some() && pr.pr().and_then(|p| p.version.get()).is_some()))
     {
-        let mentions = crate::threads::store::parse_mentions(&body);
-        let msg_body = if mentions.is_empty() {
-            "Please respond to this thread".to_owned()
-        } else {
-            let prefix = mentions
-                .iter()
-                .map(|m| format!("@{m}"))
-                .collect::<Vec<_>>()
-                .join(" ");
-            format!("{prefix} Please respond to this thread")
-        };
+        // A new comment written to an agent is local-only: `p` moves it to the draft review.
+        let mut message = message;
+        if let (Some(local), Some((_, comment_id))) = (pr.backend.as_local(), &saved)
+            && !matches!(target, EditorTarget::Edit { .. })
+            && pr
+                .comment(thread_id.as_deref().unwrap_or_default(), comment_id)
+                .is_some_and(|c| !c.local_only)
+        {
+            local.move_comment(comment_id, true)?;
+            pr.reread_threads()?;
+            message = crate::threads::store::ADDED_LOCAL.to_owned();
+        }
+        let msg_body = crate::threads::store::respond_to_thread_message(&body);
         send_message_for(app, &pr, &msg_body, thread_id.as_deref())?;
         select_saved_comment(app, saved);
         app.display_info(format!("{message}; message sent"));

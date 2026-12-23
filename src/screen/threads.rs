@@ -1144,8 +1144,10 @@ pub(crate) const OPTIONS: [CommentOption; 16] = [
     },
     CommentOption {
         name: "comment-pulse-timeout",
-        description: "How many seconds a thread pulses for at most, from when an agent starts on \
-                      a message about it. It stops sooner when an agent replies in the thread.",
+        description: "How many seconds a thread pulses for at most after the agent working on a \
+                      message about it last showed that it is working: when it was given the \
+                      message, or when it last wrote its progress in the thread. It stops sooner \
+                      when an agent replies in the thread.",
         default: Some("600"),
     },
     CommentOption {
@@ -1813,52 +1815,30 @@ fn line_in(repo: &Repository, commit: git2::Oid, path: &str, n: u32) -> Option<S
 const PULSE_PERIOD_SECONDS: f64 = 2.0;
 
 /// How far through its pulse each thread an agent is working on is at `now`, by id, from 0, as
-/// comment-decoration-style draws it, to 1, as comment-pulse-style does. A thread pulses from
-/// when `listen` prints a message about it to an agent, or, for a message about the whole PR,
-/// each unresolved thread whose last comment, other than an agent's unfinished one, is the
-/// user's, until an agent comments in it, other than with an unfinished comment, or `timeout`
-/// has passed.
+/// comment-decoration-style draws it, to 1, as comment-pulse-style does. A thread pulses while an
+/// agent works on a message about it (see [`crate::threads::agent_work`]), until `timeout` has
+/// passed since the agent last showed that it is working: when it was given the message, or when
+/// it last wrote its progress in the thread.
 fn pulses(
     threads: &[Thread],
     working: &[pr::Working],
     now: chrono::DateTime<chrono::FixedOffset>,
     timeout: chrono::Duration,
 ) -> HashMap<String, f64> {
-    let mut since: HashMap<String, chrono::DateTime<chrono::FixedOffset>> = HashMap::new();
-    for message in working
+    threads
         .iter()
-        .filter(|m| m.delivered && now - m.since < timeout)
-    {
-        for thread in threads {
-            let about = match &message.thread {
-                Some(id) => *id == thread.id,
-                None => {
-                    !thread.resolved
-                        && thread
-                            .comments
-                            .iter()
-                            .rfind(|c| !c.unfinished)
-                            .is_some_and(|c| c.editable && c.agent.is_none())
+        .filter_map(
+            |thread| match crate::threads::agent_work(thread, working)? {
+                crate::threads::AgentWork::Working { since, active, .. }
+                    if now - active < timeout =>
+                {
+                    let elapsed = (now - since).as_seconds_f64();
+                    let angle = std::f64::consts::TAU * elapsed / PULSE_PERIOD_SECONDS;
+                    Some((thread.id.clone(), (1.0 + angle.cos()) / 2.0))
                 }
-            };
-            let answered = thread
-                .comments
-                .iter()
-                .any(|c| c.agent.is_some() && !c.unfinished && c.created_at > message.since);
-            if about && !answered {
-                // The latest message's pulse, when several are about the thread.
-                let latest = since.entry(thread.id.clone()).or_insert(message.since);
-                *latest = (*latest).max(message.since);
-            }
-        }
-    }
-    since
-        .into_iter()
-        .map(|(id, since)| {
-            let elapsed = (now - since).as_seconds_f64();
-            let angle = std::f64::consts::TAU * elapsed / PULSE_PERIOD_SECONDS;
-            (id, (1.0 + angle.cos()) / 2.0)
-        })
+                _ => None,
+            },
+        )
         .collect()
 }
 

@@ -16,8 +16,8 @@ pub(crate) mod standing;
 pub(crate) mod walkthrough;
 
 pub(crate) use crate::threads::{
-    Comment, CommentEditor, EditorTarget, FILE_PREFIX_WIDTH, OpenThreads, Place, Reaction, Reactor,
-    Side, Subject, Thread, ThreadsBackend, Working, file_path, workspace,
+    Comment, CommentEditor, Deletion, EditorTarget, FILE_PREFIX_WIDTH, OpenThreads, Place,
+    Reaction, Reactor, Side, Subject, Thread, ThreadsBackend, Working, file_path, workspace,
 };
 
 use crate::Res;
@@ -302,7 +302,7 @@ impl PrState {
 /// the TUI.
 pub(crate) mod cli {
     use super::{
-        Side, ThreadsBackend,
+        Side,
         github::{GitHub, GitHubBackend},
         local::{ListenTarget, LocalBackend},
         workspace::WorkspaceThreads,
@@ -344,6 +344,7 @@ pub(crate) mod cli {
                     root,
                     head,
                     base,
+                    ..
                 },
         }) = parsed.command
         else {
@@ -429,6 +430,7 @@ pub(crate) mod cli {
                 agent_session,
                 local,
                 draft,
+                message,
                 workspace,
                 root,
                 head,
@@ -474,30 +476,29 @@ pub(crate) mod cli {
                                 "Workspace files have no old side".to_owned(),
                             ));
                         }
-                        if let Some((oid, patch_id, subject)) = commit_meta {
-                            ws.add_commit_comment(&oid, &patch_id, &subject, &body)?;
-                            return Ok(());
-                        }
-                        match (path.as_deref(), line) {
-                            (Some(path), Some(line)) => {
-                                if !ws.has_line(path, *line)? {
-                                    return Err(Error::LocalPr(format!(
-                                        "Couldn't comment: {path}:{line} is not a line of {path}"
-                                    )));
+                        let thread = if let Some((oid, patch_id, subject)) = commit_meta {
+                            ws.add_commit_comment(&oid, &patch_id, &subject, &body)?
+                        } else {
+                            match (path.as_deref(), line) {
+                                (Some(path), Some(line)) => {
+                                    if !ws.has_line(path, *line)? {
+                                        return Err(Error::LocalPr(format!(
+                                            "Couldn't comment: {path}:{line} is not a line of {path}"
+                                        )));
+                                    }
+                                    ws.start_thread(path, *line, &body)?
                                 }
-                                ws.add_comment(path, *line, &body)?;
+                                (Some(path), None) => ws.add_file_comment(path, &body)?,
+                                (None, _) => ws.add_review_comment(&body)?,
                             }
-                            (Some(path), None) => {
-                                ws.add_file_comment(path, &body)?;
-                            }
-                            (None, _) => {
-                                ws.add_review_comment(&body)?;
-                            }
+                        };
+                        if *message {
+                            ws.ask_agent_to_respond(&thread, &body)?;
                         }
                         Ok(())
                     }
                     CliTarget::Pr(pr) => {
-                        let pr = with_bucket(*pr, *local, *draft);
+                        let pr = with_bucket(*pr, *local || (*message && !*draft), *draft);
                         if *pr_body {
                             if *draft {
                                 return Err(Error::LocalPr(
@@ -510,10 +511,13 @@ pub(crate) mod cli {
                                     "PR description has no old side".to_owned(),
                                 ));
                             }
-                            pr.comment_pr_body(*line, &body)?;
+                            let (_, thread) = pr.start_pr_body_thread(*line, &body)?;
+                            if *message {
+                                pr.ask_agent_to_respond(&thread, &body)?;
+                            }
                             return Ok(());
                         }
-                        match (path.as_deref(), line) {
+                        let (_, thread) = match (path.as_deref(), line) {
                             (Some(path), Some(line)) => {
                                 let (side, old) = match side {
                                     ReviewSide::New => (Side::New, ""),
@@ -524,11 +528,9 @@ pub(crate) mod cli {
                                         "Couldn't comment: {path}:{line}{old} is not in the review's diff"
                                     )));
                                 }
-                                pr.comment(path, (side, *line), &body)?;
+                                pr.start_line_thread(path, (side, *line), &body)?
                             }
-                            (Some(path), None) => {
-                                pr.comment_file(path, &body)?;
-                            }
+                            (Some(path), None) => pr.start_file_thread(path, &body)?,
                             (None, _) => {
                                 if *draft {
                                     return Err(Error::LocalPr(
@@ -536,8 +538,11 @@ pub(crate) mod cli {
                                             .to_owned(),
                                     ));
                                 }
-                                pr.comment_review(&body)?;
+                                pr.start_review_thread(&body)?
                             }
+                        };
+                        if *message {
+                            pr.ask_agent_to_respond(&thread, &body)?;
                         }
                         Ok(())
                     }
@@ -549,6 +554,7 @@ pub(crate) mod cli {
                 agent_session,
                 local,
                 draft,
+                message,
                 workspace,
                 root,
                 head,
@@ -567,6 +573,11 @@ pub(crate) mod cli {
                     false,
                 )?;
                 let Some(thread) = thread else {
+                    if *message {
+                        return Err(Error::LocalPr(
+                            "--message needs a thread: give the thread's id".to_owned(),
+                        ));
+                    }
                     if *draft {
                         return Err(Error::LocalPr(
                             "An answer to a message is never posted to GitHub: give a thread's id to reply in the draft review"
@@ -586,11 +597,19 @@ pub(crate) mod cli {
                                     .to_owned(),
                             ));
                         }
-                        ws.add_reply(thread, &body)?
+                        let id = ws.add_reply(thread, &body)?;
+                        if *message {
+                            ws.ask_agent_to_respond(thread, &body)?;
+                        }
+                        id
                     }
                     CliTarget::Pr(pr) => {
-                        let pr = with_bucket(*pr, *local, *draft);
-                        pr.add_reply(thread, &body)?
+                        let pr = with_bucket(*pr, *local || (*message && !*draft), *draft);
+                        let id = pr.add_reply(thread, &body)?;
+                        if *message {
+                            pr.ask_agent_to_respond(thread, &body)?;
+                        }
+                        id
                     }
                 };
                 writeln!(out, "{id}")
@@ -661,16 +680,30 @@ pub(crate) mod cli {
                 CliTarget::Pr(pr) => pr.delete(comment, consent(*publish)),
             },
             ThreadsCommand::Show {
+                json,
                 workspace,
                 root,
                 head,
                 base,
             } => {
-                let markdown = match resolve_target(
+                let target = resolve_target(
                     repo, github, *workspace, root, head, base, &None, &None, false,
-                )? {
-                    CliTarget::Workspace(ws) => ws.markdown()?,
-                    CliTarget::Pr(pr) => pr.markdown()?,
+                )?;
+                let markdown = match (target, json) {
+                    (CliTarget::Workspace(ws), false) => ws.markdown()?,
+                    (CliTarget::Pr(pr), false) => pr.markdown()?,
+                    (CliTarget::Workspace(ws), true) => {
+                        let shown = serde_json::to_string_pretty(&ws.shown()?).map_err(|e| {
+                            Error::LocalPr(format!("Couldn't print threads as JSON: {e}"))
+                        })?;
+                        format!("{shown}\n")
+                    }
+                    (CliTarget::Pr(_), true) => {
+                        return Err(Error::LocalPr(
+                            "--json is only for workspace threads (--workspace or --root)"
+                                .to_owned(),
+                        ));
+                    }
                 };
                 out.write_all(markdown.as_bytes())
                     .map_err(|e| Error::LocalPr(format!("Couldn't print threads: {e}")))

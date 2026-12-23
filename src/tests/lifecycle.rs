@@ -208,7 +208,6 @@ impl GitHub for User {
                             created_at: chrono::Utc::now().fixed_offset(),
                             draft: *visible.get(id.as_str())?,
                             editable: *visible.get(id.as_str())?,
-                            deletable: *visible.get(id.as_str())?,
                             // Shown to the user as a draft only while in their pending review.
                             pending: *visible.get(id.as_str())?,
                             submitted: !*visible.get(id.as_str())?,

@@ -110,6 +110,12 @@ pub(crate) trait ThreadsBackend {
         comment_id: &str,
         consent: remote::Consent,
     ) -> Res<&'static str>;
+    /// What deleting the comment `comment_id`, in the thread `thread_id`, would delete, or why
+    /// it can't be deleted.
+    fn deletion(&self, thread_id: &str, comment_id: &str) -> Res<Deletion>;
+    /// Delete the thread `thread_id` with all its comments, which [`ThreadsBackend::deletion`]
+    /// allows.
+    fn delete_thread(&self, thread_id: &str) -> Res<()>;
     /// The messages agents are working on: printed by `delta tui threads listen`, and the agent
     /// not yet listening for the next.
     fn working(&self) -> Res<Vec<Working>> {
@@ -127,6 +133,15 @@ pub(crate) trait ThreadsBackend {
     fn as_local(&self) -> Option<&local::LocalBackend> {
         None
     }
+}
+
+/// What deleting a comment would delete.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Deletion {
+    /// The comment alone, or its thread if it is the thread's only comment.
+    Comment,
+    /// The comment's whole thread, of `comments` comments.
+    Thread { comments: usize },
 }
 
 /// The side of a diff a line is on: the old file's (for a removed line) or the new file's.
@@ -227,8 +242,6 @@ pub(crate) struct Comment {
     pub submitted: bool,
     /// Whether the user can edit this comment.
     pub editable: bool,
-    /// Whether the user can delete this comment.
-    pub deletable: bool,
 }
 
 /// The people who reacted to a comment on GitHub with one emoji.
@@ -248,11 +261,85 @@ pub(crate) struct Reactor {
     pub url: String,
 }
 
+/// What agents are doing about a thread, from the messages about it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum AgentWork {
+    /// A message about the thread, sent at `since`, waits for an agent to be given it.
+    Waiting {
+        since: chrono::DateTime<chrono::FixedOffset>,
+    },
+    /// An agent was given a message about the thread at `since`, and has not replied in it. It
+    /// last showed that it is working at `active`: when it was given the message, or when it last
+    /// wrote its progress in the thread, which `progress` is.
+    Working {
+        since: chrono::DateTime<chrono::FixedOffset>,
+        active: chrono::DateTime<chrono::FixedOffset>,
+        progress: Option<String>,
+    },
+}
+
+/// What agents are doing about `thread`, from the messages in `working`. A message about the whole
+/// PR or workspace is about each unresolved thread whose last comment, other than an agent's
+/// unfinished one, is the person's. A message stops counting once an agent it could be for (the
+/// one it is addressed to, or any agent if it is addressed to none) comments in the thread after
+/// it, other than with its progress: an agent's reply marks the messages it was given done, but a
+/// message can also be answered without having been given, or before replies marked messages
+/// done. Working on a message counts for more than one waiting: a message sent while an agent
+/// works waits for it to listen again.
+pub(crate) fn agent_work(thread: &Thread, working: &[Working]) -> Option<AgentWork> {
+    let open = working.iter().filter(|m| {
+        let about = match &m.thread {
+            Some(id) => *id == thread.id,
+            None => {
+                !thread.resolved
+                    && thread
+                        .comments
+                        .iter()
+                        .rfind(|c| !c.unfinished)
+                        .is_some_and(|c| c.editable && c.agent.is_none())
+            }
+        };
+        let answered = thread
+            .comments
+            .iter()
+            .any(|c| for_message(c, m) && !c.unfinished && c.created_at > m.since);
+        about && !answered
+    });
+    let (given, waiting): (Vec<&Working>, Vec<&Working>) = open.partition(|m| m.delivered);
+    if let Some(latest) = given.into_iter().max_by_key(|m| m.since) {
+        let progress = thread
+            .comments
+            .iter()
+            .filter(|c| for_message(c, latest) && c.unfinished && c.created_at >= latest.since)
+            .max_by_key(|c| c.created_at);
+        return Some(AgentWork::Working {
+            since: latest.since,
+            active: progress.map_or(latest.since, |c| c.created_at),
+            progress: progress.map(|c| c.body.clone()),
+        });
+    }
+    waiting
+        .into_iter()
+        .min_by_key(|m| m.since)
+        .map(|m| AgentWork::Waiting { since: m.since })
+}
+
+/// Whether `comment` is by an agent the message could be for.
+fn for_message(comment: &Comment, message: &Working) -> bool {
+    match (&comment.agent, &message.to) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(agent), Some(to)) => agent == to,
+    }
+}
+
 /// A message an agent is working on (or queued waiting for an agent to pick up).
 #[derive(Clone, Debug)]
 pub(crate) struct Working {
     /// The thread the message is about, or none for the whole workspace/PR.
     pub thread: Option<String>,
+    /// The agent the message is addressed to, or none if it is for any agent.
+    pub to: Option<String>,
     /// When the agent started (`delivered_at`), or when it was queued (`created_at`) if not yet
     /// delivered.
     pub since: chrono::DateTime<chrono::FixedOffset>,

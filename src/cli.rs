@@ -199,6 +199,13 @@ pub enum ThreadsCommand {
     /// Print threads as markdown: each thread's file and line, the lines it is on, and its
     /// comments, with their ids.
     Show {
+        /// Print workspace threads as JSON: each thread's id, file, the line it is on now (`null`
+        /// once it has gone), what an agent is doing about it (`agent`: a message `waiting` for an
+        /// agent, or an agent `working` on one, with when it was `active` last and its
+        /// `progress`), and comments, with whether each is an agent's progress. The format may
+        /// change between versions.
+        #[clap(long)]
+        json: bool,
         /// Target the current git worktree's workspace threads.
         #[clap(long, conflicts_with_all = ["root", "head", "base"])]
         workspace: bool,
@@ -239,6 +246,11 @@ pub enum ThreadsCommand {
         /// Put the comment in your PR draft review, which sync posts to GitHub.
         #[clap(long)]
         draft: bool,
+        /// Then send an agent a message asking it to respond to the thread, as saving a comment
+        /// with a message does in delta tui. The comment is local-only unless `--draft` is given.
+        /// The message waits for `threads listen`: `send-message-command` is not run.
+        #[clap(long)]
+        message: bool,
         /// Target the current git worktree's workspace threads.
         #[clap(long, conflicts_with_all = ["root", "head", "base"])]
         workspace: bool,
@@ -284,6 +296,11 @@ pub enum ThreadsCommand {
         /// Put the reply in your PR draft review, which sync posts to GitHub.
         #[clap(long)]
         draft: bool,
+        /// Then send an agent a message asking it to respond to the thread, as saving a reply
+        /// with a message does in delta tui. The reply is local-only unless `--draft` is given.
+        /// The message waits for `threads listen`: `send-message-command` is not run.
+        #[clap(long)]
+        message: bool,
         /// Target the current git worktree's workspace threads.
         #[clap(long, conflicts_with_all = ["root", "head", "base"])]
         workspace: bool,

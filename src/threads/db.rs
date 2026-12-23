@@ -179,66 +179,21 @@ fn create(path: &Path, migrations: &[&str]) -> Res<()> {
         let tx = connection
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(|e| sql_error(&partial, e))?;
-        let mut taken = crate::pr::local::take_in_old_reviews(&tx, &old_reviews_dir(path))?;
-        taken.extend(super::workspace::take_in_old_json(&tx, path)?);
-        tx.commit().map_err(|e| sql_error(&partial, e))?;
-        Ok(taken)
+        crate::pr::local::take_in_old_reviews(&tx, &old_reviews_dir(path))?;
+        super::workspace::take_in_old_json(&tx, path)?;
+        tx.commit().map_err(|e| sql_error(&partial, e))
     })();
-    let taken = match made {
-        Ok(taken) => taken,
-        Err(e) => {
-            let _ = fs::remove_file(&partial);
-            return Err(e);
-        }
-    };
+    if let Err(e) = made {
+        let _ = fs::remove_file(&partial);
+        return Err(e);
+    }
     let linked = match fs::hard_link(&partial, path) {
         // Another delta made it first, and took the JSON files in.
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(false),
-        linked => linked.map(|()| true),
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        linked => linked,
     };
     fs::remove_file(&partial).map_err(fail)?;
-    if linked.map_err(fail)? && !taken.is_empty() {
-        let files: Vec<String> = taken
-            .iter()
-            .map(|file| format!("  {}", file.display()))
-            .collect();
-        NOTICES.lock().expect("no thread panics holding it").push((
-            path.to_owned(),
-            format!(
-                "Copied threads from JSON files into {}:\n{}",
-                path.display(),
-                files.join("\n")
-            ),
-        ));
-    }
-    Ok(())
-}
-
-/// What delta has done that the user should be told of, for the TUI to show, by the database it
-/// was done to: the JSON files a new database took in.
-static NOTICES: std::sync::Mutex<Vec<(PathBuf, String)>> = std::sync::Mutex::new(vec![]);
-
-/// Whether there is anything to tell the user of.
-pub(crate) fn has_notices() -> bool {
-    !NOTICES
-        .lock()
-        .expect("no thread panics holding it")
-        .is_empty()
-}
-
-/// What the user should be told of, since last asked, about the databases at `databases`.
-pub(crate) fn take_notices(databases: &[PathBuf]) -> Vec<String> {
-    let canonical = |path: &Path| fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
-    let databases: Vec<PathBuf> = databases.iter().map(|path| canonical(path)).collect();
-    let mut notices = NOTICES.lock().expect("no thread panics holding it");
-    let (theirs, others) = std::mem::take(&mut *notices)
-        .into_iter()
-        .partition(|(path, _)| databases.contains(&canonical(path)));
-    *notices = others;
-    theirs
-        .into_iter()
-        .map(|(_, notice)| notice)
-        .collect::<Vec<_>>()
+    linked.map_err(fail)
 }
 
 /// Put the database at `path` in WAL mode, which is kept in the database once it is set.

@@ -3,7 +3,7 @@
 //! local-only, with no git or GitHub dependency.
 
 use super::{
-    Comment, CommitResolutionCache, Side, Subject, Thread, ThreadsBackend, Working,
+    Comment, CommitResolutionCache, Deletion, Side, Subject, Thread, ThreadsBackend, Working,
     store::{
         ADDED_LOCAL, Anchor, CommitAnchor, HAS_REPLIES, ImportPayload, MarkdownThread,
         SendMessageContext, StartedMessage, StoredComment, StoredMessage, StoredThread,
@@ -207,9 +207,8 @@ pub(crate) fn old_json_exists(database: &Path) -> Res<bool> {
 }
 
 /// Take into the new database that will be at `database` the workspace threads in the old JSON
-/// files that belong in it, leaving the files as they are, and say which files it took in.
-pub(crate) fn take_in_old_json(tx: &rusqlite::Transaction, database: &Path) -> Res<Vec<PathBuf>> {
-    let mut taken = vec![];
+/// files that belong in it, leaving the files as they are.
+pub(crate) fn take_in_old_json(tx: &rusqlite::Transaction, database: &Path) -> Res<()> {
     for (path, location) in old_json_files(database)? {
         let file = read_old_json(&path)?;
         let target = match &location {
@@ -226,9 +225,8 @@ pub(crate) fn take_in_old_json(tx: &rusqlite::Transaction, database: &Path) -> R
         let id = target.id_or_insert(tx).map_err(sql)?;
         db::save_threads(tx, id, &file.threads).map_err(sql)?;
         db::save_messages(tx, id, &file.messages).map_err(sql)?;
-        taken.push(path);
     }
-    Ok(taken)
+    Ok(())
 }
 
 /// What is recorded of the workspace threads of `root`, as JSON.
@@ -382,6 +380,12 @@ impl WorkspaceThreads {
 
     /// Add a new thread on `line` of `path`.
     pub fn add_comment(&self, path: &str, line: u32, body: &str) -> Res<String> {
+        self.start_thread(path, line, body)?;
+        Ok(ADDED_LOCAL.to_owned())
+    }
+
+    /// Start a thread on `path`'s `line` with the comment `body`, and return the thread's id.
+    pub fn start_thread(&self, path: &str, line: u32, body: &str) -> Res<String> {
         let lines = self.file_lines(path)?;
         let anchor = build_anchor(&lines, path, Side::New, line, String::new());
         let thread = StoredThread {
@@ -392,11 +396,21 @@ impl WorkspaceThreads {
             github: None,
             comments: vec![self.new_comment(body, false)],
         };
+        let id = thread.id.clone();
         self.update_file(|file| file.threads.push(thread))?;
-        Ok(ADDED_LOCAL.to_owned())
+        Ok(id)
     }
 
-    /// Add a new file-scoped thread on `path`.
+    /// Send an agent a message asking it to respond to `thread_id`, whose latest comment is
+    /// `comment`, as saving a comment with a message does in the TUI. The message waits for
+    /// `threads listen`: `send-message-command` is not run.
+    pub fn ask_agent_to_respond(&self, thread_id: &str, comment: &str) -> Res<()> {
+        let body = super::store::respond_to_thread_message(comment);
+        self.start_message_commands_with_label(&body, Some(thread_id), None, None)?;
+        Ok(())
+    }
+
+    /// Add a new file-scoped thread on `path`, and return its id.
     pub fn add_file_comment(&self, path: &str, body: &str) -> Res<String> {
         let anchor = Anchor {
             path: path.to_owned(),
@@ -417,11 +431,12 @@ impl WorkspaceThreads {
             github: None,
             comments: vec![self.new_comment(body, false)],
         };
+        let id = thread.id.clone();
         self.update_file(|file| file.threads.push(thread))?;
-        Ok(ADDED_LOCAL.to_owned())
+        Ok(id)
     }
 
-    /// Add a new whole-workspace thread (not tied to a file).
+    /// Add a new whole-workspace thread (not tied to a file), and return its id.
     pub fn add_review_comment(&self, body: &str) -> Res<String> {
         let anchor = Anchor {
             path: String::new(),
@@ -442,12 +457,13 @@ impl WorkspaceThreads {
             github: None,
             comments: vec![self.new_comment(body, false)],
         };
+        let id = thread.id.clone();
         self.update_file(|file| file.threads.push(thread))?;
-        Ok(ADDED_LOCAL.to_owned())
+        Ok(id)
     }
 
     /// Add a new commit-level thread anchored to `oid` (with its `patch_id` and `subject` for
-    /// re-anchoring across history rewrites).
+    /// re-anchoring across history rewrites), and return its id.
     pub fn add_commit_comment(
         &self,
         oid: &str,
@@ -478,8 +494,9 @@ impl WorkspaceThreads {
             github: None,
             comments: vec![self.new_comment(body, false)],
         };
+        let id = thread.id.clone();
         self.update_file(|file| file.threads.push(thread))?;
-        Ok(ADDED_LOCAL.to_owned())
+        Ok(id)
     }
 
     /// Add a new commit-scoped diff-line thread on `(path, side, line)` of commit `oid`.
@@ -548,23 +565,6 @@ impl WorkspaceThreads {
         };
         self.update_file(|file| file.threads.push(thread))?;
         Ok(ADDED_LOCAL.to_owned())
-    }
-
-    /// Delete an entire thread (including any replies), used to dismiss unattached commit threads.
-    pub fn delete_thread(&self, thread_id: &str) -> Res<()> {
-        let mut found = false;
-        self.update_file(|file| {
-            if let Some(i) = file.threads.iter().position(|t| t.id == thread_id) {
-                file.threads.remove(i);
-                found = true;
-            }
-        })?;
-        if !found {
-            return Err(Error::Threads(format!(
-                "Couldn't dismiss: no thread {thread_id}"
-            )));
-        }
-        Ok(())
     }
 
     /// Reattach commit thread `thread_id` to `target_rev` in `repo`, updating its stored OID,
@@ -799,6 +799,9 @@ impl WorkspaceThreads {
                 replace_unfinished(thread, comment);
                 if let Some(last) = thread.comments.last() {
                     final_id = last.id.clone();
+                }
+                if let Some(agent) = &self.agent {
+                    super::store::finish_answered(&mut file.messages, thread_id, agent);
                 }
             }
         })?;
@@ -1281,6 +1284,54 @@ impl WorkspaceThreads {
         Ok(out)
     }
 
+    /// All threads in the format `threads show --json` prints (see [`Shown`]).
+    pub fn shown(&self) -> Res<Shown> {
+        let file = self.read_file()?;
+        let working = super::store::working_messages(&file.messages);
+        let threads = self
+            .threads()?
+            .iter()
+            .map(|t| ShownThread {
+                id: t.id.clone(),
+                kind: match t.subject {
+                    Subject::Line => "line",
+                    Subject::File => "file",
+                    Subject::Review => "workspace",
+                    Subject::Commit => "commit",
+                    Subject::Walkthrough => "walkthrough",
+                    Subject::PrBody => "description",
+                },
+                path: (matches!(t.subject, Subject::Line | Subject::File)).then(|| t.path.clone()),
+                line: t.line.map(|(_, n)| n),
+                agent: super::agent_work(t, &working).map(|work| match work {
+                    super::AgentWork::Waiting { since } => ShownAgent::Waiting { since },
+                    super::AgentWork::Working {
+                        since,
+                        active,
+                        progress,
+                    } => ShownAgent::Working {
+                        since,
+                        active,
+                        progress,
+                    },
+                }),
+                comments: t
+                    .comments
+                    .iter()
+                    .map(|c| ShownComment {
+                        id: c.id.clone(),
+                        author: c.author.clone(),
+                        agent: c.agent.clone(),
+                        body: c.body.clone(),
+                        created_at: c.created_at,
+                        unfinished: c.unfinished,
+                    })
+                    .collect(),
+            })
+            .collect();
+        Ok(Shown { threads })
+    }
+
     /// All threads as JSON, for tests.
     #[cfg(test)]
     pub fn json(&self) -> Res<serde_json::Value> {
@@ -1324,6 +1375,56 @@ impl WorkspaceThreads {
             "threads": threads,
         }))
     }
+}
+
+/// Workspace threads as `threads show --json` prints them: the one JSON form of delta's threads
+/// that programs may read. These types are its format; change them only on purpose. It may change
+/// between versions.
+#[derive(serde::Serialize)]
+pub(crate) struct Shown {
+    pub threads: Vec<ShownThread>,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct ShownThread {
+    pub id: String,
+    /// What the thread is on: a `line` or a whole `file`, the whole `workspace`, or a `commit`.
+    pub kind: &'static str,
+    /// The file, for a thread on a line or a file.
+    pub path: Option<String>,
+    /// The line the thread is on now, or none if it has gone, or the thread is not on a line.
+    pub line: Option<u32>,
+    /// What an agent is doing about the thread, if anything (see [`super::agent_work`]).
+    pub agent: Option<ShownAgent>,
+    pub comments: Vec<ShownComment>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "state", rename_all = "lowercase")]
+pub(crate) enum ShownAgent {
+    /// A message about the thread, sent at `since`, waits for an agent to be given it.
+    Waiting {
+        since: chrono::DateTime<chrono::FixedOffset>,
+    },
+    /// An agent was given a message about the thread at `since`, and last showed that it is working
+    /// at `active`, when it wrote `progress` if it has.
+    Working {
+        since: chrono::DateTime<chrono::FixedOffset>,
+        active: chrono::DateTime<chrono::FixedOffset>,
+        progress: Option<String>,
+    },
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct ShownComment {
+    pub id: String,
+    pub author: String,
+    /// The agent that wrote the comment, or none for the person.
+    pub agent: Option<String>,
+    pub body: String,
+    pub created_at: chrono::DateTime<chrono::FixedOffset>,
+    /// Whether it is an agent's progress, which its reply replaces.
+    pub unfinished: bool,
 }
 
 impl ThreadsBackend for WorkspaceThreads {
@@ -1379,7 +1480,6 @@ impl ThreadsBackend for WorkspaceThreads {
                     pending: false,
                     submitted: false,
                     editable: c.agent.is_none(),
-                    deletable: true,
                 })
                 .collect();
             let commit_subject = thread
@@ -1420,15 +1520,18 @@ impl ThreadsBackend for WorkspaceThreads {
     }
 
     fn comment_file(&self, path: &str, body: &str) -> Res<String> {
-        self.add_file_comment(path, body)
+        self.add_file_comment(path, body)?;
+        Ok(ADDED_LOCAL.to_owned())
     }
 
     fn comment_review(&self, body: &str) -> Res<String> {
-        self.add_review_comment(body)
+        self.add_review_comment(body)?;
+        Ok(ADDED_LOCAL.to_owned())
     }
 
     fn comment_commit(&self, oid: &str, patch_id: &str, subject: &str, body: &str) -> Res<String> {
-        self.add_commit_comment(oid, patch_id, subject, body)
+        self.add_commit_comment(oid, patch_id, subject, body)?;
+        Ok(ADDED_LOCAL.to_owned())
     }
 
     fn comment_commit_line(
@@ -1474,6 +1577,45 @@ impl ThreadsBackend for WorkspaceThreads {
     ) -> Res<&'static str> {
         self.delete(comment_id)?;
         Ok("Comment deleted")
+    }
+
+    /// A thread's first comment deletes the thread when it has replies, or is on a commit.
+    fn deletion(&self, thread_id: &str, comment_id: &str) -> Res<Deletion> {
+        let file = self.read_file()?;
+        let thread = file
+            .threads
+            .iter()
+            .find(|t| t.id == thread_id)
+            .filter(|t| t.comments.iter().any(|c| c.id == comment_id))
+            .ok_or_else(|| {
+                Error::Threads("Couldn't delete the comment: it has been deleted".to_owned())
+            })?;
+        let first = thread.comments[0].id == comment_id;
+        Ok(
+            if first && (thread.comments.len() > 1 || thread.subject == Subject::Commit) {
+                Deletion::Thread {
+                    comments: thread.comments.len(),
+                }
+            } else {
+                Deletion::Comment
+            },
+        )
+    }
+
+    fn delete_thread(&self, thread_id: &str) -> Res<()> {
+        let mut found = false;
+        self.update_file(|file| {
+            if let Some(i) = file.threads.iter().position(|t| t.id == thread_id) {
+                file.threads.remove(i);
+                found = true;
+            }
+        })?;
+        if !found {
+            return Err(Error::Threads(
+                "Couldn't delete the thread: it has been deleted".to_owned(),
+            ));
+        }
+        Ok(())
     }
 
     fn working(&self) -> Res<Vec<Working>> {
