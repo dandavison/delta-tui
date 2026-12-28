@@ -244,10 +244,9 @@ fn watch(
             }
         }
     };
-    // Symlinks are not followed: where directories link to each other, as a pnpm workspace's
-    // packages do, there are exponentially many paths through the links, and inotify's watcher
-    // would walk and keep every one of them. A change in a linked directory inside the work tree
-    // is still seen at the directory's own path.
+    // Symlinks are not followed, as git doesn't look through a symlink to a directory. Where
+    // directories link to each other, as a pnpm workspace's packages do, there are exponentially
+    // many paths through the links, and inotify's watcher would walk and keep every one of them.
     let mut watcher = RecommendedWatcher::new(
         handler,
         notify::Config::default().with_follow_symlinks(false),
