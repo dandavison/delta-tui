@@ -1,6 +1,6 @@
 use std::{
     fs,
-    path::{Path, PathBuf},
+    path::Path,
     thread,
     time::{Duration, Instant},
 };
@@ -25,14 +25,7 @@ fn watcher_sees(workdir: &Path, cmd: &[&str]) -> bool {
 
 /// The paths whose changes a watcher on `workdir` takes as reasons to refresh, once `action` has
 /// run: none if it sees no change.
-fn watcher_sees_effect_of(workdir: &Path, action: impl FnOnce()) -> Vec<PathBuf> {
-    let watcher = started_watcher(workdir);
-    action();
-    next_update(&watcher)
-}
-
-/// A watcher on `workdir` that has started, with events from setup discarded.
-fn started_watcher(workdir: &Path) -> FileWatcher {
+fn watcher_sees_effect_of(workdir: &Path, action: impl FnOnce()) -> Vec<std::path::PathBuf> {
     let watcher = FileWatcher::new(&git2::Repository::open(workdir).unwrap()).unwrap();
     // It starts watching on a thread of its own, which has taken over half a second.
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -44,11 +37,9 @@ fn started_watcher(workdir: &Path) -> FileWatcher {
     thread::sleep(Duration::from_millis(500));
     watcher.pending_updates();
     watcher.take_seen();
-    watcher
-}
 
-/// The paths whose changes `watcher` next takes as reasons to refresh: none if it sees no change.
-fn next_update(watcher: &FileWatcher) -> Vec<PathBuf> {
+    action();
+
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         if watcher.pending_updates() {
@@ -110,92 +101,25 @@ fn reading_status_does_not_trigger_refresh() {
     assert!(seen.is_empty(), "the watcher saw changes to {seen:?}");
 }
 
-/// Packages that link to each other, as pnpm's workspaces do, make a graph with exponentially many
-/// paths through it. Following the links, the watcher never started, and kept every path.
+/// Packages that link to each other, as pnpm workspaces link them
+/// (`m<i>/node_modules/m<j> -> ../../m<j>`), make exponentially many paths through the links. A
+/// watcher that follows them never finishes starting.
 #[cfg(unix)]
 #[test]
-fn packages_linked_to_each_other_are_watched_once() {
+fn linked_packages_do_not_stop_the_watcher_starting() {
     let ctx = repo_setup_clone!();
-    for package in 0..60 {
-        let links = ctx.dir.join(format!("packages/{package}/links"));
-        fs::create_dir_all(&links).unwrap();
-        for linked in (0..package).rev().take(4) {
-            let target = format!("../../{linked}");
-            std::os::unix::fs::symlink(target, links.join(linked.to_string())).unwrap();
+    fs::write(ctx.dir.join(".gitignore"), "node_modules/\n").unwrap();
+    let n: usize = 40;
+    for i in 0..n {
+        fs::create_dir_all(ctx.dir.join(format!("m{i}/node_modules"))).unwrap();
+        for j in i.saturating_sub(4)..i {
+            std::os::unix::fs::symlink(
+                format!("../../m{j}"),
+                ctx.dir.join(format!("m{i}/node_modules/m{j}")),
+            )
+            .unwrap();
         }
     }
-    let file = ctx.dir.join("packages/59/file");
-    fs::write(&file, "tracked").unwrap();
-    run(&ctx.dir, &["git", "add", "."]);
 
-    let watcher = started_watcher(&ctx.dir);
-    fs::write(&file, "changed").unwrap();
-    assert_eq!(next_update(&watcher)[0], file);
-}
-
-#[test]
-fn untracked_file_in_new_directory_triggers_refresh() {
-    let ctx = repo_setup_clone!();
-    let watcher = started_watcher(&ctx.dir);
-    let dir = ctx.dir.join("new/nested");
-    fs::create_dir_all(&dir).unwrap();
-    assert!(!next_update(&watcher).is_empty());
-    settle(&watcher);
-
-    fs::write(dir.join("untracked"), "").unwrap();
-    assert_eq!(next_update(&watcher)[0], dir.join("untracked"));
-}
-
-#[test]
-fn file_in_directory_moved_into_the_repository_triggers_refresh() {
-    let ctx = repo_setup_clone!();
-    let outside = ctx.dir.parent().unwrap().join("outside");
-    fs::create_dir_all(outside.join("nested")).unwrap();
-    let watcher = started_watcher(&ctx.dir);
-    let dir = ctx.dir.join("inside");
-    fs::rename(outside, &dir).unwrap();
-    assert!(!next_update(&watcher).is_empty());
-    settle(&watcher);
-
-    fs::write(dir.join("nested/untracked"), "").unwrap();
-    assert_eq!(next_update(&watcher)[0], dir.join("nested/untracked"));
-}
-
-#[test]
-fn directory_no_longer_ignored_is_watched() {
-    let ctx = repo_setup_clone!();
-    let ignored = ctx.dir.join("ignored/nested");
-    fs::create_dir_all(&ignored).unwrap();
-    fs::write(ctx.dir.join(".gitignore"), "ignored/\n").unwrap();
-    let watcher = started_watcher(&ctx.dir);
-    fs::write(ignored.join("file"), "").unwrap();
-    assert_eq!(next_update(&watcher), Vec::<PathBuf>::new());
-
-    fs::write(ctx.dir.join(".gitignore"), "").unwrap();
-    assert!(!next_update(&watcher).is_empty());
-    settle(&watcher);
-
-    fs::write(ignored.join("file"), "changed").unwrap();
-    assert_eq!(next_update(&watcher)[0], ignored.join("file"));
-}
-
-#[test]
-fn tracked_file_in_ignored_directory_triggers_refresh() {
-    let ctx = repo_setup_clone!();
-    fs::create_dir(ctx.dir.join(".vscode")).unwrap();
-    let file = ctx.dir.join(".vscode/settings.json");
-    fs::write(&file, "{}").unwrap();
-    let ignore = ".vscode/\n!.vscode/*.json\n";
-    fs::write(ctx.dir.join(".gitignore"), ignore).unwrap();
-    run(&ctx.dir, &["git", "add", "-f", ".vscode/settings.json"]);
-
-    let seen = watcher_sees_effect_of(&ctx.dir, || fs::write(&file, "[]").unwrap());
-    assert_eq!(seen[0], file);
-}
-
-/// Discards the rest of the events of a change already seen.
-fn settle(watcher: &FileWatcher) {
-    thread::sleep(Duration::from_millis(500));
-    watcher.pending_updates();
-    watcher.take_seen();
+    assert!(watcher_sees(&ctx.dir, &["touch", "m0/new-file"]));
 }

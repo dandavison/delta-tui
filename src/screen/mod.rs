@@ -35,9 +35,6 @@ pub(crate) mod threads;
 
 const BOTTOM_CONTEXT_LINES: usize = 2;
 
-/// How many items no longer on a screen can have their folds remembered, for if they come back.
-const MAX_GONE_ITEMS: usize = 4096;
-
 /// What to set when the renderer marked no commit in a log.
 pub(crate) const UNMARKED_COMMITS_HINT: &str = "when using a custom `git log`  or `git show` format, set delta.commit-regex to match each commit's first line";
 
@@ -295,9 +292,8 @@ pub(crate) struct Screen {
     /// Memoized `item_height`, indexed like `items`. Dropped by `invalidate`.
     item_heights: RefCell<Vec<Option<u16>>>,
     collapsed: HashSet<u64>,
-    /// The items this screen has had, but for those `forget_gone_items` forgot.
-    /// Only an item not seen before starts folded by default; whether one seen
-    /// before is folded is the user's.
+    /// Every item this screen has had. Only an item not seen before starts
+    /// folded by default; whether one seen before is folded is the user's.
     seen: HashSet<ItemId>,
     /// The sections the user has unfolded on this screen, which `fold_or_back`
     /// folds again rather than leave the screen. Unfolding all sections at once
@@ -1116,10 +1112,10 @@ impl Screen {
             });
         self.rendered_width = self.params.size.0;
         let Items { now, later } = (self.refresh_items)(self.render_params())?;
-        self.later = later;
         self.take_items(now);
         self.enqueue_difftastic_prefetch();
         self.ensure_difftastic_for_unfolded();
+        self.later = later;
 
         self.invalidate();
         let found = was_on
@@ -1625,25 +1621,6 @@ impl Screen {
                     && diff_position(&item.data) == Some(position)
             })
         });
-        self.forget_gone_items();
-    }
-
-    /// Forget the folds of the items no longer on the screen once there are many. A hunk that is
-    /// edited is another item, so there is no end to them while the screen is refreshed.
-    fn forget_gone_items(&mut self) {
-        // The items drawn so far may lack some that are still there.
-        if self.is_drawing() || self.seen.len() <= self.items.len() + MAX_GONE_ITEMS {
-            return;
-        }
-        let here = self.items.iter().map(|item| item.id).collect();
-        let mut gone = std::mem::replace(&mut self.seen, here);
-        gone.retain(|id| !self.seen.contains(id));
-        // A section configured to start folded does so whenever it comes.
-        for section in &self.config().general.collapsed_sections {
-            gone.remove(&hash(section));
-        }
-        self.collapsed.retain(|id| !gone.contains(id));
-        self.unfolded.retain(|id| !gone.contains(id));
     }
 
     /// Drops everything derived from `items` and `size`. The accessors below
@@ -3318,47 +3295,6 @@ mod tests {
         screen.toggle_section().unwrap();
 
         assert_eq!(screen.shown_row_texts(), ["a | 1 +", "───", "b", "+line"]);
-    }
-
-    /// Each refresh after an edit brings a hunk the screen has not had. They are not all
-    /// remembered, but the folds of what is still there are.
-    #[test]
-    fn folds_are_kept_and_edited_hunks_forgotten() {
-        let refreshes = std::cell::Cell::new(100);
-        let section = |id| Item {
-            id,
-            data: ItemData::Header(SectionHeader::Tags),
-            ..Default::default()
-        };
-        let mut screen = Screen::new(
-            RenderParams {
-                size: (80, 10),
-                config: Arc::new(init_test_config().unwrap()),
-                ..Default::default()
-            },
-            Box::new(move |_params| {
-                refreshes.set(refreshes.get() + 1);
-                let edited = Item {
-                    id: refreshes.get(),
-                    depth: 1,
-                    default_collapsed: true,
-                    ..Default::default()
-                };
-                Ok(vec![section(1), edited, section(2)])
-            }),
-        )
-        .unwrap();
-        screen.toggle_section().unwrap();
-        assert!(screen.is_collapsed(&screen.items[0]));
-
-        for _ in 0..3 * MAX_GONE_ITEMS {
-            screen.refresh().unwrap();
-        }
-
-        assert!(screen.seen.len() <= MAX_GONE_ITEMS + 3);
-        assert!(screen.collapsed.len() <= MAX_GONE_ITEMS + 3);
-        assert!(screen.is_collapsed(&screen.items[0]));
-        assert!(!screen.is_collapsed(&screen.items[2]));
     }
 
     /// Splicing in a file's difftastic hunks keeps the blank row that ends
