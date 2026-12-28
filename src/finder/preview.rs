@@ -227,7 +227,7 @@ impl Preview {
 
     /// Show `wanted`: as it is if it is still current, from the cache if that is, or else
     /// rendered on another thread, unless it is being rendered already. With nothing wanted, show
-    /// nothing.
+    /// nothing. A preview being rendered for another item is no longer waited for.
     pub(crate) fn show(
         &mut self,
         wanted: Option<Wanted>,
@@ -254,10 +254,12 @@ impl Preview {
             .as_ref()
             .is_some_and(|shown| shown.wanted == wanted && shown.stamp == now && !shown.stale)
         {
+            self.pending = None;
             return;
         }
         if let Some(made) = self.cache.get(&wanted).filter(|made| made.stamp == now) {
             self.shown = Some(shown(view(made.content.clone(), &wanted, repo, params)));
+            self.pending = None;
             return;
         }
         if self

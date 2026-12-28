@@ -6,7 +6,6 @@ use crate::{
     screen::SearchDirection,
     term::Term,
 };
-use std::process::Command;
 use std::rc::Rc;
 
 pub(crate) fn search() -> Option<Action> {
@@ -37,26 +36,6 @@ pub(crate) fn search_repo() -> Option<Action> {
 
 pub(crate) fn command_palette() -> Option<Action> {
     Some(Rc::new(crate::finder::palette::open))
-}
-
-/// rgi, kept on its own key so that it can be compared with the finder's search.
-pub(crate) fn search_rgi() -> Option<Action> {
-    Some(Rc::new(run_rgi))
-}
-
-fn run_rgi(app: &mut App, term: &mut Term) -> Res<()> {
-    let rg_cmd = app.state.config.general.diff_renderer.rg_command.clone();
-    let Some((exe, args)) = rg_cmd.split_first() else {
-        return Err(Error::NoRgCommand);
-    };
-    let mut cmd = Command::new(exe);
-    cmd.args(args);
-    match app.run_cmd_interactive(term, cmd) {
-        Ok(()) => Ok(()),
-        // fzf exits 130 on Esc / Ctrl+C; treat cancellation as a normal return.
-        Err(Error::CmdBadExit(_, Some(130), _)) => Ok(()),
-        Err(err) => Err(err),
-    }
 }
 
 fn prompt_search(app: &mut App, term: &mut Term, direction: SearchDirection) -> Res<()> {

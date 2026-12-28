@@ -172,5 +172,5 @@ fn a_feature_with_conflicting_bindings_says_so_when_turned_on() {
     ctx.update(&mut app, keys("w"));
 
     let screen = ctx.redact_buffer();
-    assert!(screen.contains("Fix these key bindings"), "{screen}");
+    assert!(screen.contains("Fix these in git config"), "{screen}");
 }

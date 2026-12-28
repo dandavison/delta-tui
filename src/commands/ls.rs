@@ -50,7 +50,8 @@ pub(super) const LS: Program = Program {
         flag("-i --inode").to(Effect::NotRows),
         valued("-I --ignore"),
         flag("-k --kibibytes"),
-        flag("-l").to(Effect::NotRows),
+        // --long is uutils' own.
+        flag("-l --long").to(Effect::NotRows),
         flag("-L --dereference"),
         flag("-m").to(Effect::NotRows),
         flag("-n --numeric-uid-gid").to(Effect::NotRows),
@@ -90,6 +91,8 @@ pub(super) const LS: Program = Program {
         flag("-y"),
         flag("-%"),
         flag("-,"),
+        // Cygwin's own, which Git for Windows has: still a path a row.
+        flag("--append-exe"),
     ],
 };
 
@@ -194,7 +197,8 @@ mod tests {
         assert_eq!(ok("ls --frob").output, Output::Paths);
     }
 
-    /// GNU ls's help lists every option; BSD ls has no `--help`, and prints its usage line.
+    /// GNU ls's help lists every option, as uutils' (Ubuntu's since 25.10) does; BSD ls has no
+    /// `--help`, and prints its usage line.
     #[test]
     fn the_table_has_every_option_of_the_ls_installed() {
         let Some(help) = help("ls", &["--help"]) else {
@@ -205,7 +209,7 @@ mod tests {
             let shorts = usage.split(']').next().unwrap();
             options.extend(shorts.chars().map(|c| format!("-{c}")));
         } else {
-            assert!(help.contains("GNU"), "{help}");
+            assert!(help.contains("Usage: ls [OPTION]... [FILE]..."), "{help}");
         }
         assert!(options.len() > 5, "{help}");
         assert_knows(&LS, &options);

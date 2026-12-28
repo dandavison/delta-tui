@@ -27,11 +27,24 @@ macro_rules! repo_setup_clone {
 
 impl RepoTestContext {
     /// A remote with one commit, and a clone of it, for the test `test_name`: a copy of the pair
-    /// [`template`] makes once a run, with the clone's remote its own.
+    /// [`template`] makes once a run, with the clone's remote its own. A test that makes more than
+    /// one has each in a directory of its own, as on Windows a directory a process of the one
+    /// before is still running in can't be removed.
     pub fn setup_clone(test_name: &str) -> Self {
+        static MADE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        let name = test_name.replace(":", "_");
+        let made = {
+            let mut made = MADE.lock().unwrap();
+            made.push(name.clone());
+            made.iter().filter(|made| **made == name).count()
+        };
+        let name = match made {
+            1 => name,
+            n => format!("{name}_{n}"),
+        };
         fs::create_dir_all("testfiles").unwrap();
         let testfiles = fs::canonicalize("testfiles").unwrap();
-        let dir = &testfiles.join(test_name.replace(":", "_"));
+        let dir = &testfiles.join(name);
         fs::create_dir_all(dir).unwrap();
         fs::remove_dir_all(dir).unwrap();
 

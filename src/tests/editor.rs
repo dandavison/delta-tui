@@ -446,7 +446,6 @@ fn a_letter_in_the_feature_list_sets_the_selected_features_key() {
     assert_eq!(
         saved_feature_keys(&path),
         [
-            ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
             ("render-markdown".into(), '#'),
             ("side-by-side".into(), 't')
@@ -465,7 +464,6 @@ fn the_same_letter_again_unsets_the_key() {
     assert_eq!(
         saved_feature_keys(&path),
         [
-            ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
             ("render-markdown".into(), '#')
         ]
@@ -486,7 +484,6 @@ fn another_letter_replaces_the_key() {
     assert_eq!(
         saved_feature_keys(&path),
         [
-            ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
             ("render-markdown".into(), '#'),
             ("side-by-side".into(), 'w')
@@ -505,7 +502,6 @@ fn a_key_set_for_one_feature_is_taken_from_another() {
     assert_eq!(
         saved_feature_keys(&path),
         [
-            ("difftastic".into(), '*'),
             ("line-numbers".into(), 't'),
             ("render-markdown".into(), '#')
         ]
@@ -521,7 +517,6 @@ fn the_default_features_have_keys_by_default() {
     assert_eq!(
         saved_feature_keys(&path),
         [
-            ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
             ("render-markdown".into(), '#'),
             ("side-by-side".into(), 'S')
@@ -543,7 +538,6 @@ fn a_users_feature_keys_are_set_over_the_default_ones() {
     assert_eq!(
         saved_feature_keys(&path),
         [
-            ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
             ("my-command".into(), 'X'),
             ("render-markdown".into(), '#'),
@@ -562,7 +556,6 @@ fn a_users_feature_key_takes_a_default_key() {
     assert_eq!(
         saved_feature_keys(&path),
         [
-            ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
             ("my-command".into(), 'S'),
             ("render-markdown".into(), '#')
@@ -579,7 +572,6 @@ fn a_feature_key_of_none_unsets_a_default_key() {
     assert_eq!(
         saved_feature_keys(&path),
         [
-            ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
             ("render-markdown".into(), '#')
         ]
@@ -596,7 +588,6 @@ fn a_default_key_unset_in_the_list_stays_unset() {
     assert_eq!(
         saved_feature_keys(&path),
         [
-            ("difftastic".into(), '*'),
             ("line-numbers".into(), 'L'),
             ("render-markdown".into(), '#')
         ]

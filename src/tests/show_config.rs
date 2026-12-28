@@ -297,3 +297,19 @@ fn the_list_of_settings_is_not_made_on_every_start() {
     assert!(command.get_after_help().is_none());
     assert!(command.get_after_long_help().is_none());
 }
+
+/// `--show-config` says what is wrong with the config, as the TUI does when it starts, so that a
+/// person or an agent can check a config without opening the TUI: an app with a field inside a
+/// command's quotes, and a key bound to an action that doesn't exist.
+#[test]
+fn show_config_says_what_is_wrong_with_the_config() {
+    let config = crate::config::configured(
+        "",
+        "[delta]\n\tapp = bad source rg {query}\n\tapp = \"bad ctrl+o run open '{url}'\"\n\tbind = root.no-such-action ctrl+g\n",
+    );
+    let wrong = show_config::wrong(&config).unwrap();
+    assert!(wrong.contains("bad"), "{wrong}");
+    assert!(wrong.contains("no-such-action"), "{wrong}");
+
+    assert_eq!(show_config::wrong(&crate::config::configured("", "")), None);
+}

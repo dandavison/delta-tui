@@ -81,7 +81,8 @@ pub(super) const GREP: Program = Program {
         flag("-O"),
         flag("-S"),
         flag("-p"),
-        flag("-u"),
+        // BSD's, and GNU's before 3.8 as --unix-byte-offsets, which Git for Windows has.
+        flag("-u --unix-byte-offsets"),
     ],
 };
 

@@ -438,10 +438,6 @@ pub struct DiffRendererConfig {
     /// ANSI-colored output carrying OSC 1717 V1 metadata without synthetic `@@` hunk headers.
     #[serde(skip)]
     pub cat_command: Vec<String>,
-    /// Command for interactive repository-wide search (e.g. `[delta, "rg"]`),
-    /// set by `delta tui`. Launched interactively via `,`.
-    #[serde(skip)]
-    pub rg_command: Vec<String>,
     /// Command that runs a search command given after it as its own subcommand and draws the
     /// rows, one per match, with OSC 1717 records (e.g. `[delta, "--paging=never",
     /// "--grep-output-type=classic"]`), set by `delta tui`.
@@ -924,7 +920,6 @@ impl Config {
         let DiffRendererConfig {
             command,
             cat_command,
-            rg_command,
             grep_command,
             color_mode,
             enabled_features,
@@ -941,7 +936,6 @@ impl Config {
         let resolved = &mut config.general.diff_renderer;
         resolved.command = command.clone();
         resolved.cat_command = cat_command.clone();
-        resolved.rg_command = rg_command.clone();
         resolved.grep_command = grep_command.clone();
         resolved.color_mode = *color_mode;
         resolved.enabled_features = enabled_features.clone();
@@ -1639,7 +1633,6 @@ mod tests {
             "cat".into(),
             "--color=always".into(),
         ];
-        config.general.diff_renderer.rg_command = vec!["delta".into(), "rgi".into()];
         config.general.diff_renderer.grep_command = vec!["delta".into(), "--paging=never".into()];
 
         let resolved = config.resolved(dir.path(), None).unwrap();
@@ -1647,10 +1640,6 @@ mod tests {
         assert_eq!(
             resolved.general.diff_renderer.cat_command,
             vec!["delta", "--paging=never", "cat", "--color=always"]
-        );
-        assert_eq!(
-            resolved.general.diff_renderer.rg_command,
-            vec!["delta", "rgi"]
         );
         assert_eq!(
             resolved.general.diff_renderer.grep_command,

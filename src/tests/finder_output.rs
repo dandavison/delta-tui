@@ -36,7 +36,8 @@ fn given(ctx: &mut TestContext, command: &[&str]) -> App {
 fn a_path_with_a_hyphen_is_shown_and_opened_as_it_is() {
     let mut ctx = setup_clone!();
     files(&ctx);
-    let mut app = given(&mut ctx, &["find", "zz-dir", "-type", "f"]);
+    // git's, as Windows has a `find` of its own.
+    let mut app = given(&mut ctx, &["git", "ls-files", "--others", "zz-dir"]);
 
     let finder = ctx.wait_for_finder(&mut app, |finder| finder.matched() == 1);
     assert_eq!(finder.items(), ["zz-dir/bench-history"]);

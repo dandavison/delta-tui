@@ -3,6 +3,7 @@
 use super::pr::{FakeGitHub, init_app, setup};
 use super::*;
 use crate::app::App;
+use crate::tests::helpers::sh_path;
 use std::sync::Arc;
 
 /// The key the tests open prs with, which has no key of its own.
@@ -43,7 +44,7 @@ esac
 "##,
     )
     .unwrap();
-    format!("sh {}", script.to_str().unwrap().replace('\\', "/"))
+    format!("sh {}", sh_path(&script))
 }
 
 /// What the stand-in for `gh` was asked, run by run.

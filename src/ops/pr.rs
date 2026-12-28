@@ -610,6 +610,16 @@ pub(crate) fn file_screen(
     Ok(screen)
 }
 
+/// `path` without the `\\?\` that canonicalizing a path gives it on Windows, where it is a
+/// drive's path, as few programs a `visit-command` runs take it.
+fn without_verbatim_prefix(path: &std::path::Path) -> std::path::PathBuf {
+    let text = path.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => std::path::PathBuf::from(rest),
+        _ => path.to_path_buf(),
+    }
+}
+
 /// Run `visit-command` for a visit to `disk_path` at `line`, in `dir`, without waiting for it.
 fn run_visit_command(
     command: &str,
@@ -618,6 +628,7 @@ fn run_visit_command(
     dir: std::path::PathBuf,
 ) {
     let path = std::fs::canonicalize(disk_path).unwrap_or_else(|_| disk_path.to_path_buf());
+    let path = without_verbatim_prefix(&path);
     let location = match line {
         Some(line) => format!("{}:{line}", path.display()),
         None => path.display().to_string(),
@@ -2349,4 +2360,28 @@ fn show_editor(app: &mut App) {
     screen.select_revealing_in_view(
         |data| matches!(data, ItemData::CommentEditor { row: r } if *r == row),
     );
+}
+
+#[cfg(test)]
+mod visit_tests {
+    use std::path::{Path, PathBuf};
+
+    /// A drive's path loses the `\\?\` canonicalizing gives it on Windows; a network share's
+    /// keeps it, as without it the path would mean something else, and any other is as it is.
+    #[test]
+    fn a_drives_path_loses_its_verbatim_prefix() {
+        for (path, plain) in [
+            (r"\\?\D:\a\notes.md", r"D:\a\notes.md"),
+            (
+                r"\\?\UNC\server\share\notes.md",
+                r"\\?\UNC\server\share\notes.md",
+            ),
+            ("/a/notes.md", "/a/notes.md"),
+        ] {
+            assert_eq!(
+                super::without_verbatim_prefix(Path::new(path)),
+                PathBuf::from(plain)
+            );
+        }
+    }
 }

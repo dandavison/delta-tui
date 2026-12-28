@@ -1,11 +1,12 @@
 //! The finder: a screen for finding something and going to it, with a preview of the selected item
 //! above a filtered list. These are the tests of `.`, the files app.
 
-use super::helpers::finder::FinderFrame;
+use super::helpers::finder::{FinderFrame, files_lists_outside_a_repository, has};
 use super::helpers::held::Held;
 use super::*;
 use crate::app::App;
 use crate::cmd_log::CmdLogEntry;
+use crate::tests::helpers::sh_path;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -38,10 +39,6 @@ done < "$path"
     )
     .unwrap();
     script
-}
-
-fn slashed(path: &std::path::Path) -> String {
-    path.to_str().unwrap().replace('\\', "/")
 }
 
 /// The arguments of each run of [`fake_cat`].
@@ -77,12 +74,12 @@ fn init(ctx: &mut TestContext, cat_command: Vec<String>) -> App {
 /// The app, rendering files with [`fake_cat`].
 pub(super) fn init_with_fake_cat(ctx: &mut TestContext) -> App {
     let cat = fake_cat(ctx);
-    init(ctx, vec!["sh".into(), slashed(&cat)])
+    init(ctx, vec!["sh".into(), sh_path(&cat)])
 }
 
 /// The app, rendering files with [`fake_cat`] held by the returned [`Held`].
 fn init_with_held_cat(ctx: &mut TestContext) -> (App, Held) {
-    let cat = slashed(&fake_cat(ctx));
+    let cat = sh_path(&fake_cat(ctx));
     let held = Held::new(&ctx.dir.parent().unwrap().join("held-cat"));
     let app = init(ctx, held.command(&["sh", &cat]));
     (app, held)
@@ -651,6 +648,10 @@ fn dot_lists_what_file_command_prints() {
 
 #[test]
 fn the_default_file_command_lists_untracked_files_and_not_ignored_ones() {
+    // Without fd, the default is find, which lists ignored files, except on Windows.
+    if !cfg!(windows) && !has("fd") {
+        return;
+    }
     let mut ctx = setup_clone!();
     fs::write(ctx.dir.join(".gitignore"), "zz-ignored.txt\n").unwrap();
     fs::write(ctx.dir.join("zz-ignored.txt"), "ignored\n").unwrap();
@@ -665,6 +666,9 @@ fn the_default_file_command_lists_untracked_files_and_not_ignored_ones() {
 
 #[test]
 fn the_default_file_command_lists_files_outside_a_repository() {
+    if !files_lists_outside_a_repository() {
+        return;
+    }
     let mut ctx = setup_clone!();
     // Outside every repository, as `testfiles` is inside this one.
     let outside = temp_dir::TempDir::new().unwrap();
@@ -893,7 +897,8 @@ fn tree_files(ctx: &mut TestContext) -> App {
     fs::write(ctx.dir.join("a").join("y.txt"), "y contents\n").unwrap();
     fs::write(ctx.dir.join("a").join("b").join("c.txt"), "c contents\n").unwrap();
     fs::write(ctx.dir.join("top.txt"), "top contents\n").unwrap();
-    init_with_file_command(ctx, "find a top.txt -type f")
+    // git's, as Windows has a `find` of its own, and in order, as find's is the directory's.
+    init_with_file_command(ctx, "git ls-files --others a top.txt")
 }
 
 /// The tree, switched to from `a/z.txt` selected in the list.
@@ -994,11 +999,14 @@ fn ctrl_l_back_puts_the_lists_cursor_on_the_file_selected_in_the_tree() {
     let mut app = tree_files(&mut ctx);
     type_and_wait(&mut ctx, &mut app, ".", 4);
     ctx.update(&mut app, keys("<ctrl+l>"));
-    // To the top, a/ folded, then into it and down to y.txt, after b/.
+    // To the top, a/ folded, then unfolded, and up from the end to y.txt, above z.txt and
+    // top.txt, whether b/ is unfolded or not.
     ctx.update(&mut app, keys(&"<up>".repeat(6)));
     ctx.update(&mut app, keys("<left>"));
     assert_eq!(tree_rows(&ctx.finder()), ["a/", "top.txt"]);
-    ctx.update(&mut app, keys("<right><right><down>"));
+    ctx.update(&mut app, keys("<right>"));
+    ctx.update(&mut app, keys(&"<down>".repeat(6)));
+    ctx.update(&mut app, keys("<up><up>"));
     assert_eq!(ctx.finder().selected().unwrap(), "y.txt");
 
     ctx.update(&mut app, keys("<ctrl+l>"));

@@ -2,6 +2,7 @@
 //! command line: grep rows and lists of paths, in one finder whatever kind the rows are.
 
 use super::*;
+use crate::tests::helpers::sh_path;
 
 /// Files `zz-a.txt`, and `zz-b.txt` in `sub/`.
 fn files(ctx: &TestContext) {
@@ -161,7 +162,7 @@ fn an_absolute_path_listed_in_a_subdirectory_opens_its_file() {
     let file = ctx.dir.join("sub").join("zz-b.txt");
     let mut args = crate::cli::try_parse_with(
         <crate::cli::Args as clap::CommandFactory>::command(),
-        ["gitu", "--", "ls", file.to_str().unwrap()],
+        ["gitu", "--", "ls", &sh_path(&file)],
     )
     .unwrap();
     args.dir = Some(ctx.dir.join("sub"));
@@ -277,15 +278,14 @@ fn ctrl_r_over_a_command_given_in_a_subdirectory_replaces_only_there() {
 fn a_pipeline_given_as_one_argument_runs_live() {
     let mut ctx = setup_clone!();
     files(&ctx);
-    let mut app = given(&mut ctx, &["ls zz-a.txt sub/zz-b.txt | sort -r"]);
+    // Not sort, as Windows has a sort of its own, which runs in its place.
+    let mut app = given(&mut ctx, &["ls zz-a.txt sub/zz-b.txt | tail -n 1"]);
 
-    let finder = ctx.wait_for_finder(&mut app, |finder| {
-        finder.items() == ["zz-a.txt", "sub/zz-b.txt"]
-    });
+    let finder = ctx.wait_for_finder(&mut app, |finder| finder.items() == ["zz-a.txt"]);
     assert!(finder.state().runs_live, "{finder:#?}");
     assert_eq!(
         input_row(&ctx),
-        "ls zz-a.txt sub/zz-b.txt | sort -r | delta filter █"
+        "ls zz-a.txt sub/zz-b.txt | tail -n 1 | delta filter █"
     );
 
     ctx.update(&mut app, keys("<enter>"));

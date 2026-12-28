@@ -109,7 +109,7 @@ diff_renderer.features = ["side-by-side", "line-numbers", "plus-minus-markers", 
 #   [delta]
 #       feature-key = side-by-side none
 #       feature-key = my-command ctrl+p
-diff_renderer.feature_keys = { side-by-side = "S", line-numbers = "L", difftastic = "*", render-markdown = "#" }
+diff_renderer.feature_keys = { side-by-side = "S", line-numbers = "L", render-markdown = "#" }
 
 # The theme overlaid on your delta configuration, after the features above, as
 # `renderer_themes` sets it. A theme is a feature defined in git config that
@@ -269,6 +269,8 @@ image_commands = {}
 # "never" - never prompt when discarding.
 confirm_discard = "line"
 
+# The format of an app, for delta tui's developers. It is not shown in help or --show-config,
+# and not documented for users, as it may change.
 # Apps, by name: configured live pipelines, each run in a finder. `.` opens `files`;
 # `feature-key = <name> <key>` opens any app with a key. A finder's line is a live pipeline: the
 # app's command, then `| delta filter `, its filter. The line is edited as plain text, and its
@@ -313,6 +315,10 @@ confirm_discard = "line"
 # prints.
 # files and search are one kind of line, a command and a filter, started differently: files
 # listing every file, to filter; search searching with a query, starting as `.`, every line.
+
+# Apps, by name: what each finder lists, previews and does. `.` opens `files` and `,` opens
+# `search`; `feature-key = <name> <key>` opens any app with a key. The format of an app may
+# change, and is not documented.
 [general.apps.files]
 preview = "file {file} {line}"
 enter = "open {file} {line}"
@@ -570,7 +576,6 @@ root.scroll_view_up = ["ctrl+y"]
 root.scroll_view_down = ["ctrl+e"]
 root.search = ["/"]
 root.search_repo = [","]
-root.search_rgi = [";"]
 root.command_palette = ["alt+/"]
 root.search_backward = []
 root.search_next = ["n"]

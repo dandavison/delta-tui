@@ -1,17 +1,11 @@
 use super::*;
+use crate::tests::helpers::sh_path;
 use std::path::Path;
 
 /// A change difftastic sees as the code's structure changing around expressions that stay the
 /// same: a boolean expression rewritten as a `match`.
 const OLD: &str = include_str!("fixtures/difftastic/match/old.rs");
 const NEW: &str = include_str!("fixtures/difftastic/match/new.rs");
-
-/// A path formatted for MSYS2 `sh` on Windows as well as Unix: without the `\\?\` prefix
-/// `fs::canonicalize` adds on Windows, and with forward slashes.
-fn sh_path(path: &Path) -> String {
-    let s = path.to_string_lossy();
-    s.strip_prefix(r"\\?\").unwrap_or(&s).replace('\\', "/")
-}
 
 /// difftastic as the tests run it: whatever it is asked, it prints the output real difftastic
 /// printed for the fixture `name`.
@@ -25,9 +19,19 @@ fn recorded_difftastic(name: &str) -> Vec<String> {
         .to_vec()
 }
 
+/// `ctx` with `*` toggling difftastic, which has no key by default.
+fn on_star(ctx: &mut TestContext) {
+    ctx.config()
+        .general
+        .diff_renderer
+        .feature_keys
+        .insert("difftastic".to_owned(), '*'.into());
+}
+
 #[test]
 fn unstaged_change_as_difftastic_sees_it() {
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     commit(&ctx.dir, "src.rs", OLD);
     fs::write(ctx.dir.join("src.rs"), NEW).unwrap();
     ctx.config().general.difftastic.command = recorded_difftastic("match");
@@ -37,6 +41,7 @@ fn unstaged_change_as_difftastic_sees_it() {
 #[test]
 fn unstaged_change_as_git_sees_it_after_toggling_twice() {
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     commit(&ctx.dir, "src.rs", OLD);
     fs::write(ctx.dir.join("src.rs"), NEW).unwrap();
     ctx.config().general.difftastic.command = recorded_difftastic("match");
@@ -48,6 +53,7 @@ fn unstaged_change_as_git_sees_it_after_toggling_twice() {
 #[test]
 fn stage_a_line_of_difftastics_hunk() {
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     commit(&ctx.dir, "src.rs", OLD);
     fs::write(ctx.dir.join("src.rs"), NEW).unwrap();
     ctx.config().general.difftastic.command = recorded_difftastic("match");
@@ -68,6 +74,7 @@ fn stage_a_line_of_difftastics_hunk() {
 #[test]
 fn commit_as_difftastic_sees_it() {
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     commit(&ctx.dir, "src.rs", OLD);
     commit(&ctx.dir, "src.rs", NEW);
     ctx.config().general.difftastic.command = recorded_difftastic("match");
@@ -81,6 +88,7 @@ fn commit_as_difftastic_sees_it() {
 #[test]
 fn difftastic_not_found() {
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     commit(&ctx.dir, "src.rs", OLD);
     fs::write(ctx.dir.join("src.rs"), NEW).unwrap();
     ctx.config().general.difftastic.command = vec!["no-such-difftastic".to_owned()];
@@ -92,6 +100,7 @@ fn difftastic_not_found() {
 #[test]
 fn enabled_by_the_users_config() {
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     commit(&ctx.dir, "src.rs", OLD);
     fs::write(ctx.dir.join("src.rs"), NEW).unwrap();
     ctx.config().general.difftastic.command = recorded_difftastic("match");
@@ -105,6 +114,7 @@ fn enabled_by_the_users_config() {
 #[test]
 fn a_changed_line_with_nothing_removed_is_shown_once() {
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     commit(
         &ctx.dir,
         "fields.rs",
@@ -128,6 +138,7 @@ fn a_changed_line_with_nothing_removed_is_shown_once() {
 #[test]
 fn a_changed_line_is_shown_once_where_side_by_side_needs_a_wider_screen() {
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     commit(
         &ctx.dir,
         "fields.rs",
@@ -155,6 +166,7 @@ fn a_changed_line_is_shown_once_where_side_by_side_needs_a_wider_screen() {
 #[test]
 fn stage_a_changed_line_shown_once() {
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     let old = include_str!("fixtures/difftastic/optional-field/old.rs");
     let new = include_str!("fixtures/difftastic/optional-field/new.rs");
     commit(&ctx.dir, "fields.rs", old);
@@ -171,6 +183,7 @@ fn stage_a_changed_line_shown_once() {
 #[test]
 fn lines_joined_into_one_are_drawn_once() {
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     commit(
         &ctx.dir,
         "join.rs",
@@ -191,6 +204,7 @@ fn lines_joined_into_one_are_drawn_once() {
 #[test]
 fn plus_minus_markers_are_refused_in_difftastics_view() {
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     commit(&ctx.dir, "src.rs", OLD);
     fs::write(ctx.dir.join("src.rs"), NEW).unwrap();
     ctx.config().general.difftastic.command = recorded_difftastic("match");
@@ -270,6 +284,7 @@ fn difftastic_streams_first_files_before_later_files_finish() {
     use std::time::{Duration, Instant};
 
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     let old = include_str!("fixtures/difftastic/optional-field/old.rs");
     let new = include_str!("fixtures/difftastic/optional-field/new.rs");
     for i in 1..=15 {
@@ -344,6 +359,7 @@ fn folded_diff_prefetches_difftastic_in_background_without_blocking_open() {
     use std::time::{Duration, Instant};
 
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     let old = include_str!("fixtures/difftastic/optional-field/old.rs");
     let new = include_str!("fixtures/difftastic/optional-field/new.rs");
     commit(&ctx.dir, "a.rs", old);
@@ -398,6 +414,7 @@ fn folded_show_prefetches_difftastic_in_background_without_blocking_open() {
     use std::time::{Duration, Instant};
 
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     let old = include_str!("fixtures/difftastic/optional-field/old.rs");
     let new = include_str!("fixtures/difftastic/optional-field/new.rs");
     commit(&ctx.dir, "a.rs", old);
@@ -444,6 +461,7 @@ fn status_prefetches_difftastic_in_background_without_blocking_open() {
     use std::time::{Duration, Instant};
 
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     let old = include_str!("fixtures/difftastic/optional-field/old.rs");
     let new = include_str!("fixtures/difftastic/optional-field/new.rs");
     commit(&ctx.dir, "a.rs", old);
@@ -487,6 +505,7 @@ fn unfolding_before_background_difftastic_finishes_blocks_and_shows_difftastic()
     use std::time::{Duration, Instant};
 
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     let old = include_str!("fixtures/difftastic/optional-field/old.rs");
     let new = include_str!("fixtures/difftastic/optional-field/new.rs");
     commit(&ctx.dir, "a.rs", old);
@@ -524,6 +543,7 @@ fn unfolding_before_background_difftastic_finishes_blocks_and_shows_difftastic()
 #[test]
 fn unfolding_all_files_runs_difftastic_for_all_of_them() {
     let mut ctx = setup_clone!();
+    on_star(&mut ctx);
     let old = include_str!("fixtures/difftastic/optional-field/old.rs");
     let new = include_str!("fixtures/difftastic/optional-field/new.rs");
     commit(&ctx.dir, "a.rs", old);
@@ -550,4 +570,14 @@ fn unfolding_all_files_runs_difftastic_for_all_of_them() {
     let screen = ctx.redact_buffer();
     assert!(screen.contains("pub lhs_name: Option<String>,"), "{screen}");
     assert!(!screen.contains("pub lhs_name: String,"), "{screen}");
+}
+
+/// difftastic needs a program of its own, difft, so it has no key until the user gives it one.
+#[test]
+fn difftastic_has_no_key_by_default() {
+    let config = crate::config::configured("", "");
+    assert_eq!(
+        config.general.diff_renderer.feature_keys.get("difftastic"),
+        None
+    );
 }

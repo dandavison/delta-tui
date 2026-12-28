@@ -65,8 +65,8 @@ impl Held {
         let ticks = (self.give_up_after.as_millis() / 10).max(1);
         [
             "sh".to_owned(),
-            slashed(&self.dir.join("held.sh")),
-            slashed(&self.dir),
+            super::sh_path(&self.dir.join("held.sh")),
+            super::sh_path(&self.dir),
             ticks.to_string(),
         ]
         .into_iter()
@@ -123,11 +123,6 @@ impl Drop for Held {
     fn drop(&mut self) {
         self.release();
     }
-}
-
-/// `path` with forward slashes, as `sh` on Windows (MSYS2's) takes it.
-fn slashed(path: &Path) -> String {
-    path.to_str().unwrap().replace('\\', "/")
 }
 
 #[cfg(test)]

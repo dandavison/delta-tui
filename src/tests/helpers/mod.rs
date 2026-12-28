@@ -8,6 +8,16 @@ pub mod ui;
 pub use repo::*;
 pub use ui::*;
 
+/// `path` as `sh` and the programs Git for Windows has take it, as well as on Unix: with forward
+/// slashes, and without the `\\?\` prefix `fs::canonicalize` gives a path on Windows, which they
+/// misread.
+pub fn sh_path(path: &std::path::Path) -> String {
+    let path = path.to_string_lossy();
+    path.strip_prefix(r"\\?\")
+        .unwrap_or(&path)
+        .replace('\\', "/")
+}
+
 /// Set in the process [`run_alone`] starts.
 const RUN_ALONE: &str = "GITU_TEST_RUN_ALONE";
 

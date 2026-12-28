@@ -4,6 +4,7 @@
 
 use super::finder::{init_with_file_command, settle};
 use super::finder_search::{cursor_row, has_rg, init_with_source, needles, rows};
+use super::helpers::finder::has;
 use super::*;
 use crate::app::App;
 use crate::finder::list::Kind;
@@ -23,19 +24,6 @@ fn kind(app: &App) -> Option<Kind> {
 /// Replace the finder's line with `line`.
 fn type_line(ctx: &mut TestContext, app: &mut App, line: &str) {
     ctx.update(app, keys(&format!("<ctrl+a><ctrl+k>{line}")));
-}
-
-/// Whether `program` is installed. Without it, a test that needs it checks nothing, unless
-/// `GITU_REQUIRE_COMMANDS` is set and the program is rg or fd, as in CI.
-fn has(program: &str) -> bool {
-    let found = crate::finder::app::installed(program);
-    assert!(
-        found
-            || std::env::var_os("GITU_REQUIRE_COMMANDS").is_none()
-            || !["rg", "fd"].contains(&program),
-        "{program} is not installed"
-    );
-    found
 }
 
 /// Search, its line replaced by `line`, once it has listed `matched` rows.

@@ -838,8 +838,44 @@ enum Plan {
 fn argv_process(argv: &[String]) -> Command {
     let mut process = Command::new(&argv[0]);
     // grep before 3.6 takes options from GREP_OPTIONS, which a command's check doesn't see.
-    process.args(&argv[1..]).env_remove("GREP_OPTIONS");
+    process.env_remove("GREP_OPTIONS");
+    // On Windows, Git's and MSYS2's programs expand globs and braces in an argument that is not
+    // quoted on their command line, so that what runs would not be what was checked: each is
+    // quoted. (`MSYS=noglob` would stop the expanding, but also unescaping `\"`.)
+    #[cfg(windows)]
+    for arg in &argv[1..] {
+        std::os::windows::process::CommandExt::raw_arg(&mut process, windows_quoted(arg));
+    }
+    #[cfg(not(windows))]
+    process.args(&argv[1..]);
     process
+}
+
+/// `arg` in double quotes as a Windows program's command line has it, read back as `arg` by the
+/// C runtime's rules, which MSYS2's follow: backslashes are doubled before a quote and at the end.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn windows_quoted(arg: &str) -> String {
+    let mut quoted = String::from('"');
+    let mut backslashes = 0;
+    for c in arg.chars() {
+        match c {
+            '\\' => backslashes += 1,
+            '"' => {
+                quoted.extend(std::iter::repeat_n('\\', backslashes * 2 + 1));
+                backslashes = 0;
+            }
+            _ => {
+                quoted.extend(std::iter::repeat_n('\\', backslashes));
+                backslashes = 0;
+            }
+        }
+        if c != '\\' {
+            quoted.push(c);
+        }
+    }
+    quoted.extend(std::iter::repeat_n('\\', backslashes * 2));
+    quoted.push('"');
+    quoted
 }
 
 /// The processes that run `exec`, each piped to the next: none if it runs nothing.
@@ -1172,6 +1208,23 @@ fn broken_pipe(status: &std::process::ExitStatus) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// Each argument is quoted, as the C runtime reads it back: backslashes are doubled only
+    /// before a quote and at the end.
+    #[test]
+    fn a_windows_argument_is_quoted_as_the_c_runtime_reads_it() {
+        for (arg, quoted) in [
+            ("t{1}s", r#""t{1}s""#),
+            ("", r#""""#),
+            ("a b", r#""a b""#),
+            (r#"a"b"#, r#""a\"b""#),
+            (r"a\b", r#""a\b""#),
+            ("a\\", r#""a\\""#),
+            (r#"a\"b"#, r#""a\\\"b""#),
+        ] {
+            assert_eq!(super::windows_quoted(arg), quoted, "{arg}");
+        }
+    }
+
     use super::*;
 
     /// A command with an option its model doesn't know is read by its rows, as that option may

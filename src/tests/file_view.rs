@@ -2586,10 +2586,20 @@ fn visits_logged(log: &std::path::Path, count: usize) -> Vec<String> {
     }
 }
 
+/// `path` as `{location}` gives it: on Windows without the `\\?\` that canonicalizing gives it.
+fn as_located(path: &std::path::Path) -> String {
+    let path = path.display().to_string();
+    path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
+}
+
 /// A `visit-command` that appends its `{location}` to a log in the repository's git directory.
 fn log_visits(ctx: &mut TestContext) -> std::path::PathBuf {
     let log = ctx.dir.join(".git").join("visits.log");
-    ctx.config().general.visit_command = Some(format!("echo {{location}} >> '{}'", log.display()));
+    // printf, as the echo of Git for Windows' sh reads a `\\` in the location as an escape.
+    ctx.config().general.visit_command = Some(format!(
+        "printf '%s\\n' {{location}} >> '{}'",
+        crate::tests::helpers::sh_path(&log)
+    ));
     log
 }
 
@@ -2631,11 +2641,10 @@ fn visit_command_runs_with_the_location_dot_opens() {
         panic!("expected one visit, got {logged:?}");
     };
     let (path, line) = location.rsplit_once(':').unwrap();
-    let dir = fs::canonicalize(&ctx.dir).unwrap();
+    let dir = as_located(&fs::canonicalize(&ctx.dir).unwrap());
     assert!(
         std::path::Path::new(path).starts_with(&dir),
-        "{location} is not in {}",
-        dir.display()
+        "{location} is not in {dir}"
     );
     assert!(line.parse::<u32>().is_ok(), "{location} has no line");
 }
@@ -2680,5 +2689,5 @@ fn visit_command_runs_for_a_file_picked_in_a_finder_but_not_for_its_preview() {
 
     ctx.update(&mut app, keys("<enter>"));
 
-    assert_eq!(visits_logged(&log, 1), vec![notes.display().to_string()]);
+    assert_eq!(visits_logged(&log, 1), vec![as_located(&notes)]);
 }

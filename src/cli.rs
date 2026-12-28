@@ -62,7 +62,8 @@ pub struct Args {
     /// Print version
     pub version: bool,
 
-    /// Print instructions for an AI agent on using delta to review code with a person, as a
+    /// Print instructions for an AI agent on helping a person use delta and delta tui: what they
+    /// can do, setting them up and configuring them, and reviewing code with the person, as a
     /// skill: markdown with YAML front matter, which can be saved as a SKILL.md.
     #[clap(long, action)]
     pub agent_instructions: bool,
@@ -74,6 +75,8 @@ pub struct Args {
 
     /// Print every setting the TUI takes from git config's [delta] section, with what it does
     /// and its value here, as git config (the default), or as JSON with `--show-config=json`.
+    /// What is wrong with the config, as the TUI says when it starts, goes to stderr, with exit
+    /// status 1.
     #[clap(
         long,
         value_enum,

@@ -519,3 +519,13 @@ pub(crate) fn json(settings: &[Shown]) -> serde_json::Value {
         })
         .collect()
 }
+
+/// What is wrong with `config`, as the TUI says when it starts, if anything.
+pub(crate) fn wrong(config: &Config) -> Option<String> {
+    (!config.binding_errors.is_empty()).then(|| {
+        format!(
+            "Fix these in git config or delta tui's config file:\n{}",
+            config.binding_errors.join("\n")
+        )
+    })
+}

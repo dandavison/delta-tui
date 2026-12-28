@@ -157,6 +157,11 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
                 serde_json::to_string_pretty(&show_config::json(&settings)).expect("JSON")
             ),
         }
+        // As the TUI says when it starts, so that a config can be checked without opening it.
+        if let Some(wrong) = show_config::wrong(&config) {
+            eprintln!("{wrong}");
+            return Ok(1);
+        }
         return Ok(0);
     }
     if let Some(cli::DiagramFormat::D2) = args.pr_state_machine_diagram {

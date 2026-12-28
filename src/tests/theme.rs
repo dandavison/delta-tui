@@ -69,11 +69,13 @@ fn rendered_after(keys_: &str) -> Vec<String> {
 /// What the screen is rendered with and what is on it after `keys_`, with
 /// delta in `mode`, in a repository named for `test` and the rest.
 fn after_in(test: &str, mode: Option<ColorMode>, keys_: &str) -> (Vec<String>, String) {
-    let name: String = format!("{test}_{mode:?}_{keys_}")
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { '_' })
-        .collect();
-    let mut ctx = TestContext::setup_clone(&format!("theme_after_{name}"));
+    // The test's name without its module, and a hash of the mode and keys: on Windows, libgit2
+    // refuses to open a repository at a long path.
+    let test = test.rsplit("::").next().unwrap();
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&(format!("{mode:?}"), keys_), &mut hasher);
+    let hash = std::hash::Hasher::finish(&hasher);
+    let mut ctx = TestContext::setup_clone(&format!("theme_after_{test}_{hash:016x}"));
     with_themes(&ctx);
     ctx.config().general.diff_renderer.color_mode = mode;
     let mut app = ctx.init_app();

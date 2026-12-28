@@ -158,7 +158,7 @@ fn a_failed_runs_message_goes_once_the_line_runs_again() {
 /// built-in apps have nothing user apps cannot have.
 #[test]
 fn an_app_defined_as_files_is_drawn_as_files_is() {
-    fn finder_after(open: &str, name: &str) -> Vec<String> {
+    fn finder_after(open: &str) -> Vec<String> {
         let mut ctx = setup_clone!();
         fs::create_dir_all(ctx.dir.join("zz-dir")).unwrap();
         fs::write(ctx.dir.join("zz-dir").join("zz-one.txt"), "one contents\n").unwrap();
@@ -193,15 +193,9 @@ fn an_app_defined_as_files_is_drawn_as_files_is() {
         });
         drawn.push(ctx.redact_buffer());
         drawn
-            .into_iter()
-            .map(|frame| frame.replace(name, "NAME"))
-            .collect()
     }
 
-    assert_eq!(
-        finder_after(&KEY.to_string(), "filez"),
-        finder_after(".", "files")
-    );
+    assert_eq!(finder_after(&KEY.to_string()), finder_after("."));
 }
 
 #[test]
@@ -821,6 +815,9 @@ fn search_given_on_the_command_line_searches_the_repository() {
 /// it was given in.
 #[test]
 fn an_app_given_outside_a_repository_lists_where_it_was_given() {
+    if !super::helpers::finder::files_lists_outside_a_repository() {
+        return;
+    }
     let mut ctx = setup_clone!();
     let outside = temp_dir::TempDir::new().unwrap();
     fs::write(outside.path().join("zz-notes.txt"), "zzneedle\n").unwrap();
@@ -927,4 +924,44 @@ fn a_slow_preview_shows_a_spinner_and_its_command_until_it_arrives() {
     ctx.wait_for_finder(&mut app, |finder| {
         finder.preview.first().map(|row| row.trim()) == Some("preview of two")
     });
+}
+
+/// Moving from an item whose preview is slow to one whose preview is cached shows the cached one
+/// at once.
+#[test]
+fn moving_from_a_slow_preview_to_a_cached_one_shows_the_cached_one() {
+    let mut ctx = setup_clone!();
+    let held = Held::new(&ctx.dir.parent().unwrap().join("held-preview"));
+    let preview = format!(
+        "rows {} preview of {{text}}",
+        shell_words::join(held.command(&["echo"]))
+    );
+    let mut app = init_with_app(
+        &mut ctx,
+        &[
+            ("source", &printing(&["one", "two"])),
+            ("preview", &preview),
+        ],
+    );
+    held.release();
+    open(&mut ctx, &mut app, 2);
+    ctx.wait_for_finder(&mut app, |finder| {
+        finder.preview.first().map(|row| row.trim()) == Some("preview of one")
+    });
+    held.hold();
+    ctx.update(&mut app, keys("<down>"));
+    wait_for_runs(&mut ctx, &mut app, &held, 2);
+    std::thread::sleep(Duration::from_millis(300));
+    settle(&mut ctx, &mut app);
+
+    ctx.update(&mut app, keys("<up>"));
+    settle(&mut ctx, &mut app);
+
+    let finder = ctx.finder();
+    assert_eq!(
+        finder.preview.first().map(|row| row.trim()),
+        Some("preview of one"),
+        "{}",
+        finder.preview_text()
+    );
 }

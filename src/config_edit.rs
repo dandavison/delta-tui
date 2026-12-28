@@ -298,7 +298,6 @@ mod tests {
         assert_eq!(
             repo.feature_keys("global.gitconfig"),
             [
-                ("difftastic".into(), '*'),
                 ("line-numbers".into(), 'L'),
                 ("render-markdown".into(), '#'),
                 ("side-by-side".into(), 'e')
@@ -326,7 +325,6 @@ mod tests {
         assert_eq!(
             repo.feature_keys("delta.gitconfig"),
             [
-                ("difftastic".into(), '*'),
                 ("line-numbers".into(), 'L'),
                 ("render-markdown".into(), '#'),
                 ("side-by-side".into(), 'e')
@@ -374,7 +372,6 @@ mod tests {
         assert_eq!(
             repo.feature_keys("global.gitconfig"),
             [
-                ("difftastic".into(), '*'),
                 ("line-numbers".into(), 'w'),
                 ("render-markdown".into(), '#'),
                 ("side-by-side".into(), 'e')
@@ -395,7 +392,6 @@ mod tests {
         assert_eq!(
             repo.feature_keys("global.gitconfig"),
             [
-                ("difftastic".into(), '*'),
                 ("line-numbers".into(), 'w'),
                 ("render-markdown".into(), '#')
             ]
@@ -415,7 +411,6 @@ mod tests {
         assert_eq!(
             repo.feature_keys("global.gitconfig"),
             [
-                ("difftastic".into(), '*'),
                 ("line-numbers".into(), 'e'),
                 ("render-markdown".into(), '#')
             ]
@@ -436,7 +431,6 @@ mod tests {
         assert_eq!(
             repo.feature_keys_with("global.gitconfig", Some("+other")),
             [
-                ("difftastic".into(), '*'),
                 ("line-numbers".into(), 'Q'),
                 ("render-markdown".into(), '#'),
                 ("side-by-side".into(), 'W')
@@ -457,7 +451,6 @@ mod tests {
         assert_eq!(
             repo.feature_keys("global.gitconfig"),
             [
-                ("difftastic".into(), '*'),
                 ("line-numbers".into(), 'Q'),
                 ("render-markdown".into(), '#'),
                 ("side-by-side".into(), 'S')
@@ -567,7 +560,6 @@ mod tests {
         assert_eq!(
             repo.feature_keys("dotfiles.gitconfig"),
             [
-                ("difftastic".into(), '*'),
                 ("line-numbers".into(), 'L'),
                 ("render-markdown".into(), '#'),
                 ("side-by-side".into(), 'e')

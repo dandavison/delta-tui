@@ -356,6 +356,10 @@ mod tests {
         assert_eq!(errors, Vec::<String>::new());
         assert!(models.0.len() >= 7, "{:?}", models.0.keys());
         for (program, model) in &models.0 {
+            // Windows has a sort of its own, an unrelated program, before Git's on PATH.
+            if cfg!(windows) && program == "sort" {
+                continue;
+            }
             let mut helps = vec![];
             helps.extend(crate::commands::tests::help(program, &["--help"]));
             #[cfg(target_os = "macos")]

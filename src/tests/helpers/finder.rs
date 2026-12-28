@@ -192,3 +192,22 @@ impl TestContext {
         frame
     }
 }
+
+/// Whether `program` is installed. Without it, a test that needs it checks nothing, unless
+/// `GITU_REQUIRE_COMMANDS` is set and the program is rg or fd, as in CI.
+pub fn has(program: &str) -> bool {
+    let found = crate::finder::app::installed(program);
+    assert!(
+        found
+            || std::env::var_os("GITU_REQUIRE_COMMANDS").is_none()
+            || !["rg", "fd"].contains(&program),
+        "{program} is not installed"
+    );
+    found
+}
+
+/// Whether the files app's default command lists files outside a git repository: on Windows
+/// without fd it is `git ls-files`, which lists only in one.
+pub fn files_lists_outside_a_repository() -> bool {
+    !cfg!(windows) || has("fd")
+}
