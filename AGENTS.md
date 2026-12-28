@@ -311,7 +311,6 @@ Decisions for the owner:
 - `H`: the command palette filtered to features, or its columns presentation where a letter gives the selected feature that key.
 - `?`: the help menu, or the command palette.
 - Default keys for prs, issues and config.
-- When to retire rgi (`;`, the `rgi` crate, fzf), and whether `delta rgi` then opens search.
 - Whether a modelled command given files after a pipe (`fd | grep x a.txt`), which ignores what is piped to it, should run rather than be refused.
 - Whether ctrl+u, which kills the whole line in every text input, should kill only back to the line's start, as readline's does; clearing the filter alone takes backspaces.
 
@@ -331,7 +330,7 @@ Not built:
 
 ## Risk
 
-- The finder rebuilds part of fzf. The risk is polish: fzf stays responsive on huge inputs and slow commands. rgi stays on `;` for comparing until search is as good.
+- The finder rebuilds part of fzf. The risk is polish: fzf stays responsive on huge inputs and slow commands.
 - The app format is one users write: changing it later breaks their apps.
 
 

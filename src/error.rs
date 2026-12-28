@@ -39,7 +39,6 @@ pub enum Error {
     Clipboard(arboard::Error),
     FindGitRev(git2::Error),
     NoEditorSet,
-    NoRgCommand,
     CmdAlreadyRunning,
     StashWorkTreeEmpty,
     CouldntAwaitCmd(io::Error),
@@ -162,7 +161,6 @@ impl Display for Error {
                 "No editor environment variable set ({})",
                 crate::ops::show::EDITOR_VARS.join(", ")
             )),
-            Error::NoRgCommand => f.write_str("No rg command configured"),
             Error::CmdAlreadyRunning => f.write_str("A command is already running"),
             Error::StashWorkTreeEmpty => f.write_str("Cannot stash: working tree is empty"),
             Error::CouldntAwaitCmd(e) => f.write_fmt(format_args!("Couldn't await command: {e}")),
