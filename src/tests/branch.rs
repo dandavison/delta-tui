@@ -155,12 +155,43 @@ fn the_selected_item_is_highlighted_across_its_row() {
             text.starts_with("▌feature")
         })
         .unwrap_or_else(|| panic!("no selected item:\n{}", ctx.redact_buffer()));
+    // As a screen's selected line is: in `selection_line`, which is bold.
     let last = row.last().unwrap();
-    assert!(last.modifier.contains(Modifier::REVERSED), "the row's end");
+    assert!(last.modifier.contains(Modifier::BOLD), "the row's end");
     let matched = &row[1];
     assert_eq!(matched.symbol, "f");
     assert!(
-        matched.modifier.contains(Modifier::REVERSED),
+        matched.modifier.contains(Modifier::BOLD),
         "a matched letter"
+    );
+    assert_eq!(
+        matched.bg,
+        crate::config::TEST_SEARCH_HIGHLIGHT_BG,
+        "a matched letter is marked as a search match"
+    );
+}
+
+/// Choosing a branch is a finder, on the screen stack over the screen it was opened from, which
+/// stays drawn above it.
+#[test]
+fn checkout_chooses_with_a_finder_over_the_screen() {
+    let mut ctx = setup_picker(setup_clone!());
+    let mut app = ctx.init_app();
+
+    ctx.update(&mut app, keys("bb"));
+
+    assert!(app.state.screens.last().unwrap().finder.is_some());
+    let finder = ctx.finder();
+    assert!(
+        finder.preview_text().contains("Recent commits"),
+        "{finder:#?}"
+    );
+
+    ctx.update(&mut app, keys("feature-b<enter>"));
+    assert!(app.state.screens.last().unwrap().finder.is_none());
+    assert_eq!(app.state.screens.len(), 1);
+    assert_eq!(
+        run(&ctx.dir, &["git", "branch", "--show-current"]).trim(),
+        "feature-b"
     );
 }

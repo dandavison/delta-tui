@@ -24,7 +24,6 @@ pub(crate) enum ItemData {
     Delta {
         diff: Rc<Diff>,
         file_i: usize,
-        commit: Option<String>,
     },
     Hunk {
         diff: Rc<Diff>,
@@ -179,6 +178,27 @@ impl ItemData {
                 | ItemData::HunkLine { details: true, .. }
                 | ItemData::MarkdownBody
         )
+    }
+
+    /// The diff and index of the file that a file's header, hunk or line in a patch is of.
+    pub(crate) fn diff_file(&self) -> Option<(&Rc<Diff>, usize)> {
+        match self {
+            ItemData::Delta { diff, file_i, .. }
+            | ItemData::Hunk { diff, file_i, .. }
+            | ItemData::HunkLine { diff, file_i, .. } => Some((diff, *file_i)),
+            _ => None,
+        }
+    }
+
+    /// The path of the file a row is of: an untracked file, or the file of a file's header, hunk
+    /// or line in a patch, a deleted file by the path it had.
+    pub(crate) fn file(&self) -> Option<String> {
+        match self {
+            ItemData::Untracked(path) => Some(path.to_string_lossy().into_owned()),
+            _ => self
+                .diff_file()
+                .map(|(diff, file_i)| crate::threads::file_path(diff, file_i)),
+        }
     }
 
     pub(crate) fn rev(&self) -> Option<Rev> {

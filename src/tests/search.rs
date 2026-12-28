@@ -16,20 +16,36 @@ fn the_search_prompt_is_a_slash() {
     assert_eq!(ctx.prompt_line(), "/|");
 }
 
-/// As in less, up and down at the search prompt bring back earlier searches,
-/// also those of an earlier run.
+/// alt+up and alt+down at the search prompt bring back earlier searches, also those of an
+/// earlier run, as they do in every prompt and finder.
 #[test]
-fn up_brings_back_earlier_searches() {
+fn alt_up_brings_back_earlier_searches() {
     let mut ctx = setup(setup_clone!());
     let mut app = ctx.init_app();
     ctx.update(&mut app, keys("/first<enter>/second<enter>"));
     drop(app);
 
     let mut app = ctx.init_app();
-    ctx.update(&mut app, keys("/<up>"));
+    ctx.update(&mut app, keys("/<alt+up>"));
     assert_eq!(ctx.prompt_line(), "/second|");
-    ctx.update(&mut app, keys("/<up><up>"));
+    ctx.update(&mut app, keys("/<alt+up><alt+up>"));
     assert_eq!(ctx.prompt_line(), "/first|");
+}
+
+/// A search made more than once is stepped through once, where it was last made, as in every
+/// prompt and finder.
+#[test]
+fn alt_up_brings_back_each_earlier_search_once() {
+    let mut ctx = setup(setup_clone!());
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys("/first<enter>/second<enter>/first<enter>"));
+
+    ctx.update(&mut app, keys("/<alt+up>"));
+    assert_eq!(ctx.prompt_line(), "/first|");
+    ctx.update(&mut app, keys("/<alt+up><alt+up>"));
+    assert_eq!(ctx.prompt_line(), "/second|");
+    ctx.update(&mut app, keys("/<alt+up><alt+up><alt+up>"));
+    assert_eq!(ctx.prompt_line(), "/second|");
 }
 
 /// As in neovim, the cursor moves to the first match while the query is being
@@ -235,19 +251,51 @@ fn a_context_line_is_marked() {
 }
 
 #[test]
-fn comma_errors_when_rg_command_is_not_configured() {
+fn semicolon_errors_when_rg_command_is_not_configured() {
     let mut ctx = setup_clone!();
     let mut app = ctx.init_app();
-    ctx.update(&mut app, keys(","));
+    ctx.update(&mut app, keys(";"));
     let screen = ctx.redact_buffer();
     assert!(
         screen.contains("No rg command configured"),
-        "expected missing rg command error on `,`:\n{screen}"
+        "expected missing rg command error on `;`:\n{screen}"
     );
 }
 
 #[test]
-fn comma_runs_rg_command_in_workspace_root() {
+fn semicolon_ignores_fzf_cancel_exit_code_130() {
+    let mut ctx = setup_clone!();
+    ctx.config().general.diff_renderer.rg_command =
+        vec!["sh".into(), "-c".into(), "exit 130".into()];
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys(";"));
+    let screen = ctx.redact_buffer();
+    assert!(
+        !screen.contains("! "),
+        "exit 130 should not display an error:\n{screen}"
+    );
+}
+
+#[test]
+fn semicolon_shows_error_on_rg_command_failure() {
+    let mut ctx = setup_clone!();
+    ctx.config().general.diff_renderer.rg_command = vec![
+        "sh".into(),
+        "-c".into(),
+        "echo 'fzf not found' >&2; exit 2".into(),
+    ];
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys(";"));
+    let screen = ctx.redact_buffer();
+    assert!(
+        screen.contains("fzf not found"),
+        "expected stderr error to surface on screen:\n{screen}"
+    );
+}
+
+/// rgi stays on `;` while the finder's search replaces it on `,`, so that the two can be compared.
+#[test]
+fn semicolon_runs_rg_command_in_workspace_root() {
     let mut ctx = setup_clone!();
     let marker = ctx.dir.join("rg-ran");
     ctx.config().general.diff_renderer.rg_command = vec![
@@ -257,7 +305,7 @@ fn comma_runs_rg_command_in_workspace_root() {
     ];
     ctx.resolve_config();
     let mut app = ctx.init_app();
-    ctx.update(&mut app, keys(","));
+    ctx.update(&mut app, keys(";"));
     assert!(
         marker.exists(),
         "expected rg_command to run:\n{}",
@@ -270,33 +318,14 @@ fn comma_runs_rg_command_in_workspace_root() {
     );
 }
 
+/// up and down move a list's cursor, and a prompt has no list.
 #[test]
-fn comma_ignores_fzf_cancel_exit_code_130() {
-    let mut ctx = setup_clone!();
-    ctx.config().general.diff_renderer.rg_command =
-        vec!["sh".into(), "-c".into(), "exit 130".into()];
+fn up_at_the_search_prompt_does_not_bring_back_a_search() {
+    let mut ctx = setup(setup_clone!());
     let mut app = ctx.init_app();
-    ctx.update(&mut app, keys(","));
-    let screen = ctx.redact_buffer();
-    assert!(
-        !screen.contains("! "),
-        "exit 130 should not display an error:\n{screen}"
-    );
-}
+    ctx.update(&mut app, keys("/first<enter>"));
 
-#[test]
-fn comma_shows_error_on_rg_command_failure() {
-    let mut ctx = setup_clone!();
-    ctx.config().general.diff_renderer.rg_command = vec![
-        "sh".into(),
-        "-c".into(),
-        "echo 'fzf not found' >&2; exit 2".into(),
-    ];
-    let mut app = ctx.init_app();
-    ctx.update(&mut app, keys(","));
-    let screen = ctx.redact_buffer();
-    assert!(
-        screen.contains("fzf not found"),
-        "expected stderr error to surface on screen:\n{screen}"
-    );
+    ctx.update(&mut app, keys("/<up>"));
+
+    assert_eq!(ctx.prompt_line(), "/|");
 }

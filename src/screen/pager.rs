@@ -37,98 +37,199 @@ pub struct Paged {
     pub truncated: bool,
 }
 
+/// The view of what git piped, or of the command git ran, with the workspace's threads where it
+/// shows the working tree or commits.
 pub(crate) fn create(
-    config: Arc<Config>,
     repo: Option<Rc<Repository>>,
     workspace_root: Option<std::path::PathBuf>,
     params: RenderParams,
     paged: Paged,
 ) -> Res<Screen> {
-    create_decorated(config, repo, workspace_root, params, paged, None)
-}
-
-/// Rows of gitu's own added to those built from the output, each time they are
-/// built: given the rows built so far and what they were rendered with, it
-/// returns them with its own among them.
-pub(crate) type Decorate = Rc<dyn Fn(&RenderParams, Vec<Item>) -> Vec<Item>>;
-
-fn create_decorated(
-    config: Arc<Config>,
-    repo: Option<Rc<Repository>>,
-    workspace_root: Option<std::path::PathBuf>,
-    params: RenderParams,
-    paged: Paged,
-    decorate: Option<Decorate>,
-) -> Res<Screen> {
-    let source = Source::of(paged, &config.general.hide);
-    let workspace = if decorate.is_none() {
-        if let Some(repo) = repo.as_deref() {
-            if repo.workdir().is_some()
-                && let Some(git) = source.git_command()
-            {
-                let git = git.borrow();
-                if git.is_workdir_diff(repo) {
-                    Some(crate::ops::pr::open_workspace_threads(repo)?)
-                } else if git.is_commit_view() {
-                    Some(crate::ops::pr::open_commit_threads(repo, git.is_log())?)
-                } else {
-                    None
-                }
+    let source = Source::of(paged, &params.config.general.hide);
+    let threads = if let Some(repo) = repo.as_deref() {
+        if repo.workdir().is_some()
+            && let Some(git) = source.git_command()
+        {
+            let git = git.borrow();
+            if git.is_workdir_diff(repo) {
+                Some(crate::ops::pr::open_workspace_threads(repo)?)
+            } else if git.is_commit_view() {
+                Some(crate::ops::pr::open_commit_threads(repo, git.is_log())?)
             } else {
                 None
             }
-        } else if matches!(source, Source::Patch { .. })
-            && let Some(root) = workspace_root
-        {
-            Some(crate::ops::pr::open_workspace_threads_for_root(root)?)
         } else {
             None
         }
+    } else if matches!(source, Source::Patch { .. })
+        && let Some(root) = workspace_root
+    {
+        Some(crate::ops::pr::open_workspace_threads_for_root(root)?)
     } else {
         None
     };
-    let (threads, decorate) = match workspace {
-        Some((threads, decorator)) => (Some(threads), Some(decorator)),
-        None => (None, decorate),
-    };
-    let mut screen = of_source(config, repo, params, source, decorate)?;
-    if let Some(threads) = threads {
-        screen.show_threads(threads);
-    }
-    Ok(screen)
+    of_source(repo, params, source, threads)
 }
 
 /// A screen showing the file at `disk_path` whole (displayed as `display_path`), as a patch every
-/// line of which is context, so that its lines are numbered and take threads as a diff's do,
-/// with gitu's own rows added by `decorate`. Works with or without a git repository.
+/// line of which is context, so that its lines are numbered and take `threads` as a diff's do.
+/// Works with or without a git repository.
 pub(crate) fn whole(
-    config: Arc<Config>,
     repo: Option<Rc<Repository>>,
     params: RenderParams,
     disk_path: std::path::PathBuf,
     display_path: String,
-    decorate: Decorate,
+    threads: Rc<crate::threads::OpenThreads>,
 ) -> Res<Screen> {
     let source = Source::File {
         disk_path,
         display_path,
     };
-    of_source(config, repo, params, source, Some(decorate))
+    of_source(repo, params, source, Some(threads))
+}
+
+/// A file's first lines, as rendered on another thread for a finder's preview: the patch the
+/// rendered rows stand for, and what the renderer printed.
+pub(crate) struct RenderedFile {
+    pub(crate) patch: String,
+    pub(crate) rendered: Result<String, String>,
+}
+
+/// The first `lines` of the file at `disk_path`, rendered as the file view renders it, for a
+/// finder's preview. It runs on another thread, so it takes only what can be sent there: the
+/// [`file_renderer`] the main thread chose for it.
+pub(crate) fn render_file(
+    renderer: FileRenderer,
+    disk_path: &std::path::Path,
+    display_path: &str,
+    lines: usize,
+    killer: &crate::diff_renderer::Killer,
+) -> Result<RenderedFile, String> {
+    let raw = whole_file_content(disk_path, display_path).map_err(|e| e.to_string())?;
+    let raw: String = raw
+        .lines()
+        .take(lines)
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let patch = whole_file_patch(display_path, &raw);
+    let rendered = renderer.render(&raw, &patch, display_path, killer);
+    Ok(RenderedFile { patch, rendered })
+}
+
+/// What renders a file whole: chosen, and its command built, on the main thread, to be run there
+/// or on another.
+pub(crate) enum FileRenderer {
+    Markdown {
+        renderer: crate::config::MarkdownRenderer,
+        width: usize,
+        features: Vec<String>,
+    },
+    /// `cat-command`.
+    Command(std::process::Command),
+    /// The diff renderer, given the file as a patch.
+    Patch(std::process::Command),
+    None,
+}
+
+impl FileRenderer {
+    /// What renders `raw`, the text of the file `display_path`, whose patch is `patch`.
+    fn render(
+        self,
+        raw: &str,
+        patch: &str,
+        display_path: &str,
+        killer: &crate::diff_renderer::Killer,
+    ) -> Result<String, String> {
+        match self {
+            FileRenderer::Markdown {
+                renderer,
+                width,
+                features,
+            } => renderer
+                .render(
+                    raw,
+                    width,
+                    display_path,
+                    crate::config::MarkdownSubject::File,
+                    &features,
+                )
+                .unwrap_or_else(|| Err("the markdown renderer is not set".to_owned())),
+            FileRenderer::Command(command) => {
+                crate::diff_renderer::run_renderer(command, None, killer)
+            }
+            FileRenderer::Patch(command) => {
+                crate::diff_renderer::run_renderer(command, Some(patch), killer)
+            }
+            FileRenderer::None => Err("no renderer for files is set".to_owned()),
+        }
+    }
+}
+
+/// What renders the file `display_path` at `disk_path` whole, as the file view and a finder's
+/// preview do, asking for only its first `lines` if given, and with the line `highlight`
+/// highlighted.
+pub(crate) fn file_renderer(
+    config: &Config,
+    repo: Option<&Repository>,
+    params: &RenderParams,
+    disk_path: &std::path::Path,
+    display_path: &str,
+    lines: Option<usize>,
+    highlight: Option<u32>,
+) -> FileRenderer {
+    // A line to highlight is in the file's source, so markdown is shown as source then.
+    if highlight.is_none()
+        && crate::diff_renderer::is_markdown_path(display_path)
+        && !params.features.iter().any(|f| f == "-render-markdown")
+        && config.general.markdown_renderer.is_set()
+    {
+        return FileRenderer::Markdown {
+            renderer: config.general.markdown_renderer.clone(),
+            width: params.width(),
+            features: params.features.to_vec(),
+        };
+    }
+    let dir = repo.and_then(|r| r.workdir());
+    let renderer = &config.general.diff_renderer;
+    if let Some(command) = crate::diff_renderer::file_renderer_command(
+        &renderer.cat_command,
+        params,
+        dir,
+        display_path,
+        disk_path,
+        lines,
+        highlight,
+    ) {
+        return FileRenderer::Command(command);
+    }
+    match crate::diff_renderer::renderer_command(&renderer.command, params, dir) {
+        Some(command) => FileRenderer::Patch(command),
+        None => FileRenderer::None,
+    }
+}
+
+/// The file view's rows for `file`, rendered ahead of time (see [`render_file`]).
+pub(crate) fn rendered(
+    repo: Option<Rc<Repository>>,
+    params: RenderParams,
+    file: Rc<RenderedFile>,
+) -> Res<Screen> {
+    of_source(repo, params, Source::Rendered(file), None)
 }
 
 fn of_source(
-    config: Arc<Config>,
     repo: Option<Rc<Repository>>,
     params: RenderParams,
     source: Source,
-    decorate: Option<Decorate>,
+    threads: Option<Rc<crate::threads::OpenThreads>>,
 ) -> Res<Screen> {
+    let starts_folded = params.config.general.start_folded == StartFolded::On;
     let git_command = source.git_command();
     let screen_repo = repo.clone();
 
     let mut screen = Screen::streamed(
-        Arc::clone(&config),
         params,
+        threads,
         Box::new(move |params: RenderParams| {
             // The config in force when the rows are built, which follows the features in force.
             let config = Arc::clone(&params.config);
@@ -141,21 +242,14 @@ fn of_source(
             }
         }),
     )?;
-    if let Some(decorate) = decorate {
-        screen.set_decorate(decorate);
-    }
     screen.git_command = git_command;
-    let lazy_difftastic = config.general.start_folded == StartFolded::On
+    let lazy_difftastic = starts_folded
         || screen
             .git_command
             .as_ref()
             .is_some_and(|git| git.borrow().stat() == Stat::Folded);
-    if let Some(screen_repo) = screen_repo {
-        if lazy_difftastic {
-            screen.enable_lazy_difftastic(screen_repo);
-        } else {
-            screen.repo = Some(screen_repo);
-        }
+    if lazy_difftastic && let Some(screen_repo) = screen_repo {
+        screen.enable_lazy_difftastic(screen_repo);
     }
     // With its files folded there is no hunk to start on; the first file is
     // where the one wanted is chosen from.
@@ -167,26 +261,20 @@ fn of_source(
 }
 
 /// The view `git show <reference>` gives with gitu as git's pager.
-pub(crate) fn show(
-    config: Arc<Config>,
-    repo: Rc<Repository>,
-    params: RenderParams,
-    reference: &str,
-) -> Res<Screen> {
+pub(crate) fn show(repo: Rc<Repository>, params: RenderParams, reference: &str) -> Res<Screen> {
     let git_argv = ["git", "show"]
         .into_iter()
-        .chain(config.general.show_args.iter().map(String::as_str))
+        .chain(params.config.general.show_args.iter().map(String::as_str))
         .chain([reference])
         .map(String::from)
         .collect();
-    live(config, repo, params, git_argv)
+    live(repo, params, git_argv)
 }
 
 /// The view `git log` gives with gitu as git's pager: of `revs`, or of `HEAD`
 /// if there are none, at most `limit` commits, and only those whose message
 /// matches `msg_regex`.
 pub(crate) fn log(
-    config: Arc<Config>,
     repo: Rc<Repository>,
     params: RenderParams,
     limit: usize,
@@ -196,7 +284,7 @@ pub(crate) fn log(
     let mut git_argv: Vec<String> = ["git", "log"]
         .into_iter()
         .map(String::from)
-        .chain(config.general.log_args.iter().cloned())
+        .chain(params.config.general.log_args.iter().cloned())
         .collect();
     // "No limit" is `u32::MAX`, which git rejects as not an integer; leaving the
     // option off is what an unrepresentable limit means anyway.
@@ -208,51 +296,57 @@ pub(crate) fn log(
         git_argv.push(format!("--grep={regex}"));
     }
     git_argv.extend(revs);
-    live(config, repo, params, git_argv)
+    live(repo, params, git_argv)
 }
 
 /// The view of a git command gitu runs itself, as though git had been run with
 /// gitu as its pager.
 pub(crate) fn live(
-    config: Arc<Config>,
     repo: Rc<Repository>,
     params: RenderParams,
     git_argv: Vec<String>,
 ) -> Res<Screen> {
-    live_in(config, repo, params, git_argv, String::new())
+    live_in(repo, params, git_argv, String::new())
 }
 
-/// A PR screen backed by `pr`, switching between its full diff, its since-last-reviewed diff,
-/// and its guided walkthrough view on rebuild.
-pub(crate) fn pr_decorated(
-    config: Arc<Config>,
+/// A review's screen, with its threads, switching between its full diff, its since-last-reviewed
+/// diff, and its guided walkthrough view on rebuild.
+pub(crate) fn review(
     repo: Rc<Repository>,
     params: RenderParams,
     pr: Rc<crate::pr::OpenThreads>,
     git_argv: Vec<String>,
-    decorate: Decorate,
 ) -> Res<Screen> {
     let git = GitCommand::of(git_argv)
         .ok_or_else(|| Error::LocalPr("Invalid git diff command".into()))?;
     let mut patterns = git.file_patterns();
-    patterns.extend(config.general.hide.iter().map(|glob| format!("!{glob}")));
+    patterns.extend(
+        params
+            .config
+            .general
+            .hide
+            .iter()
+            .map(|glob| format!("!{glob}")),
+    );
     let source = Source::Pr {
-        pr,
+        pr: Rc::clone(&pr),
         git: Rc::new(RefCell::new(git.asking_for(&patterns))),
     };
-    of_source(config, Some(repo), params, source, Some(decorate))
+    let mut screen = of_source(Some(repo), params, source, Some(pr))?;
+    // A review starts on its first file, not on the first hunk as other diffs do, with the PR's
+    // title and description above it in view when they fit.
+    screen.select_matching_from_top(|data| matches!(data, ItemData::Delta { .. }));
+    Ok(screen)
 }
 
 /// [`live`], for a command run in `prefix` (see [`GitCommand::prefix`]).
 pub(crate) fn live_in(
-    config: Arc<Config>,
     repo: Rc<Repository>,
     params: RenderParams,
     git_argv: Vec<String>,
     prefix: String,
 ) -> Res<Screen> {
     create(
-        config,
         Some(repo),
         None,
         params,
@@ -324,6 +418,8 @@ enum Source {
         disk_path: std::path::PathBuf,
         display_path: String,
     },
+    /// A file's first lines, rendered ahead of time for a finder's preview.
+    Rendered(Rc<RenderedFile>),
     /// A PR screen that renders either its full diff, its since-last-reviewed diff, or its
     /// guided walkthrough chapters depending on `pr.view`.
     Pr {
@@ -373,7 +469,10 @@ impl Source {
     fn git_command(&self) -> Option<Rc<RefCell<GitCommand>>> {
         match self {
             Source::Live { git, .. } | Source::Pr { git, .. } => Some(Rc::clone(git)),
-            Source::Patch { .. } | Source::Unstructured { .. } | Source::File { .. } => None,
+            Source::Patch { .. }
+            | Source::Unstructured { .. }
+            | Source::File { .. }
+            | Source::Rendered(_) => None,
         }
     }
 
@@ -440,11 +539,7 @@ impl Source {
                     && stat == Stat::No
                     && (config.general.start_folded != StartFolded::On || params.difftastic_all)
                 {
-                    Some(crate::difftastic::Options {
-                        repo_path: repo.path().to_owned(),
-                        command: config.general.difftastic.command.clone(),
-                        layout: crate::difftastic::Layout::of(params, config, repo),
-                    })
+                    Some(crate::difftastic::Options::of(params, repo))
                 } else {
                     None
                 };
@@ -477,46 +572,39 @@ impl Source {
                 disk_path,
                 display_path,
             } => {
-                let mut shape = Shape::Diff {
-                    diff_type: DiffType::TreeToTree,
-                    named_commit: false,
-                    show_commit: None,
-                    stat: Stat::No,
-                    truncated: false,
-                    whole_file: true,
-                    images_in: None,
-                    log: false,
-                };
                 let raw = whole_file_content(disk_path, display_path)?;
                 let patch = whole_file_patch(display_path, &raw);
-                if crate::diff_renderer::is_markdown_path(display_path)
-                    && !params.features.iter().any(|f| f == "-render-markdown")
-                    && let Some(rendered) = config.general.markdown_renderer.render(
-                        &raw,
-                        params.width(),
-                        display_path,
-                        crate::config::MarkdownSubject::File,
-                        &params.features,
-                    )
-                {
-                    if config.general.inline_images == crate::config::InlineImages::Sixel
-                        && let Shape::Diff { images_in, .. } = &mut shape
-                    {
-                        *images_in = disk_path.parent().map(std::path::Path::to_owned);
+                let renderer =
+                    file_renderer(config, repo, params, disk_path, display_path, None, None);
+                match renderer {
+                    // The diff renderer streams the patch, as it does a diff's.
+                    FileRenderer::Patch(_) | FileRenderer::None => {
+                        (Input::Text(patch), whole_file_shape(None), None)
                     }
-                    return Ok((Stream::from_rendered(patch, rendered), shape));
+                    renderer => {
+                        let images_in = match renderer {
+                            FileRenderer::Markdown { .. }
+                                if config.general.inline_images
+                                    == crate::config::InlineImages::Sixel =>
+                            {
+                                disk_path.parent().map(std::path::Path::to_owned)
+                            }
+                            _ => None,
+                        };
+                        let rendered = renderer.render(
+                            &raw,
+                            &patch,
+                            display_path,
+                            &crate::diff_renderer::Killer::default(),
+                        );
+                        let stream = Stream::from_rendered(patch, rendered);
+                        return Ok((stream, whole_file_shape(images_in)));
+                    }
                 }
-                if !config.general.diff_renderer.cat_command.is_empty() {
-                    let rendered = crate::diff_renderer::render_file_with_cat(
-                        &config.general.diff_renderer.cat_command,
-                        params,
-                        repo.and_then(|r| r.workdir()),
-                        display_path,
-                        disk_path,
-                    );
-                    return Ok((Stream::from_rendered(patch, rendered), shape));
-                }
-                (Input::Text(patch), shape, None)
+            }
+            Source::Rendered(file) => {
+                let stream = Stream::from_rendered(file.patch.clone(), file.rendered.clone());
+                return Ok((stream, whole_file_shape(None)));
             }
             Source::Unstructured { text, truncated } => (
                 Input::Text(text.clone()),
@@ -580,6 +668,20 @@ impl Source {
         )
         .map_err(Error::GitDiff)?;
         Ok((stream, shape))
+    }
+}
+
+/// The shape of a file whole (see [`Source::File`]), whose images in `images_in` are drawn.
+fn whole_file_shape(images_in: Option<std::path::PathBuf>) -> Shape {
+    Shape::Diff {
+        diff_type: DiffType::TreeToTree,
+        named_commit: false,
+        show_commit: None,
+        stat: Stat::No,
+        truncated: false,
+        whole_file: true,
+        images_in,
+        log: false,
     }
 }
 
@@ -763,7 +865,6 @@ fn built(
                     !snapshot.done && !folded_to_stat_rows,
                     0,
                     fold,
-                    None,
                 );
                 if let Some(preamble) = preamble(&snapshot.text, &diff.text) {
                     items.extend(items::plain_rows(&render(config, params, &preamble)));
@@ -978,7 +1079,6 @@ mod tests {
 
     fn screen_of(ctx: &RepoTestContext, patch: &str) -> Screen {
         create(
-            Arc::new(config::init_test_config().unwrap()),
             Some(Rc::new(Repository::open(&ctx.dir).unwrap())),
             None,
             RenderParams {
@@ -989,7 +1089,7 @@ mod tests {
                 difftastic_all: false,
                 markdown: false,
                 streaming: false,
-                config: Default::default(),
+                config: Arc::new(config::init_test_config().unwrap()),
             },
             paged(patch, None),
         )
@@ -1374,7 +1474,6 @@ mod tests {
         let argv = ["git", "diff", "--stat"].map(String::from).to_vec();
 
         create(
-            Arc::new(config::init_test_config().unwrap()),
             Some(Rc::new(Repository::open(&ctx.dir).unwrap())),
             None,
             RenderParams {
@@ -1385,7 +1484,7 @@ mod tests {
                 difftastic_all: false,
                 markdown: false,
                 streaming: false,
-                config: Default::default(),
+                config: Arc::new(config::init_test_config().unwrap()),
             },
             paged(&run(&ctx.dir, &["git", "diff", "--stat"]), Some(argv)),
         )

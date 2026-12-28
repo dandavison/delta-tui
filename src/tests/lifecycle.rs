@@ -546,7 +546,10 @@ impl World {
                     reference.symbolic_target()
                 ));
             }
-            let head = repo.head().ok().and_then(|h| h.name().map(str::to_owned));
+            let head = repo
+                .head()
+                .ok()
+                .and_then(|h| h.name().ok().map(str::to_owned));
             state.push(format!("{dir:?} HEAD {head:?}"));
             if !repo.is_bare() {
                 let mut options = git2::StatusOptions::new();

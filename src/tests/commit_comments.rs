@@ -203,6 +203,31 @@ fn unattached_commit_thread_can_be_reattached_and_dismissed() {
     assert!(!screen.contains("unattached"), "{screen}");
 }
 
+/// The help on an unattached commit thread offers `a` as reattaching it and `K` as dismissing it.
+#[test]
+fn help_on_an_unattached_commit_thread_offers_to_reattach_and_dismiss_it() {
+    let mut ctx = TestContext::setup_clone_sized(function_name!(), (160, 60));
+    commit_file(&ctx.dir, "a.txt", "1\n", "first work");
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("ll/first work<enter>irethink this<ctrl+s>"));
+
+    fs::write(ctx.dir.join("a.txt"), "completely different\n").unwrap();
+    run(&ctx.dir, &["git", "add", "a.txt"]);
+    run(
+        &ctx.dir,
+        &["git", "commit", "--amend", "-m", "totally new commit"],
+    );
+
+    ctx.update(&mut app, keys("gr/rethink this<enter>"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("unattached"), "{screen}");
+
+    ctx.update(&mut app, keys("?"));
+    let screen = super::pr::screen_text(&ctx);
+    assert!(screen.contains("Reattach to commit"), "{screen}");
+    assert!(screen.contains("Dismiss thread"), "{screen}");
+}
+
 /// In `git log -p`, pressing `i` on a diff line creates a commit-scoped diff-line comment, and
 /// pressing `i` on a commit row creates a commit thread.
 #[test]
@@ -273,12 +298,7 @@ fn log_view_stays_still_when_commit_thread_above_viewport_grows_and_shrinks() {
         "line 1\nline 2\nline 3\nline 4\n",
     )
     .unwrap();
-    app.screen()
-        .threads
-        .as_ref()
-        .unwrap()
-        .reread_threads()
-        .unwrap();
+    app.screen().threads().unwrap().reread_threads().unwrap();
     app.screen_mut().redecorate();
     ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
 
@@ -300,12 +320,7 @@ fn log_view_stays_still_when_commit_thread_above_viewport_grows_and_shrinks() {
         "Done.\n",
     )
     .unwrap();
-    app.screen()
-        .threads
-        .as_ref()
-        .unwrap()
-        .reread_threads()
-        .unwrap();
+    app.screen().threads().unwrap().reread_threads().unwrap();
     app.screen_mut().redecorate();
     ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
 
@@ -340,7 +355,7 @@ fn scrolling_past_cursor_while_thread_pulses_does_not_jump_viewport_or_cursor() 
         &mut app,
         keys("ll/commit 20<enter>iquestion<ctrl+s>/question<enter>@go<enter>"),
     );
-    assert!(app.screen().threads.as_ref().unwrap().pulsing.get());
+    assert!(app.screen().threads().unwrap().pulsing.get());
 
     // Scroll the viewport down with ctrl+e until the cursor (on commit 20's thread) is off screen.
     for _ in 0..15 {
@@ -507,7 +522,7 @@ fn workspace_threads_write_sets_thread_updates_not_repo_updates() {
     let _ = watcher.pending_thread_updates();
 
     let ws = crate::threads::workspace::WorkspaceThreads::for_repo(&repo).unwrap();
-    ws.add_comment("file-one", 1, "hello").unwrap();
+    ws.start_thread("file-one", 1, "hello").unwrap();
 
     let mut saw_thread_update = false;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

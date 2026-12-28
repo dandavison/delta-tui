@@ -5,23 +5,25 @@ expression: ctx.redact_buffer()
 ▌Branch: main                                                                                                                                         |
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────|
  Commands                                                                   Submenus         Section                                                  |
- &                Files                   n              Next match         A Cherry-pick    right Unfold                                             |
- +                Wider context           N              Previous match     b Branch         tab   Fold                                               |
- ,                Search repo             pagedown/space Scroll page down   c Commit                                                                  |
- -                Narrower context        pageup         Scroll page up     f Fetch          Comment editor                                           |
- .                Open a file             q/esc          Quit/Close         F Pull           enter/ctrl+s       Save comment                          |
- /                Search                  shift+down     Select down        l Log            shift+enter/ctrl+j Insert newline                        |
- :                Edit git command        shift+tab      Fold all           m Merge          @@                 Save comment and message agent        |
- ?                Key bindings            shift+up       Select up          M Remote         esc                Close / discard                       |
- alt+h/alt+left   Parent section          T              Themes             P Push                                                                    |
- alt+j/alt+down   Next section            U              Diff context       r Rebase                                                                  |
- alt+k/alt+up     Prev section            Y              Show Refs          R Review                                                                  |
- ctrl+d           Scroll half page down                                     V Revert                                                                  |
- ctrl+e           Scroll view down                                          X Reset                                                                   |
- ctrl+j/ctrl+down Down                                                      z Stash                                                                   |
- ctrl+k/ctrl+up   Up                                                                                                                                  |
- ctrl+u           Scroll half page up                                       Hotkeys                                                                   |
- ctrl+y           Scroll view up                                            t side-by-side                                                            |
+ &                Files                   k/up           Up line            A Cherry-pick    right Unfold                                             |
+ +                Wider context           left           Back               b Branch         tab   Fold                                               |
+ ,                Search repo             n              Next match         c Commit                                                                  |
+ -                Narrower context        N              Previous match     f Fetch          Comment editor                                           |
+ .                Open a file             pagedown/space Scroll page down   F Pull           enter/ctrl+s       Save comment                          |
+ /                Search                  pageup         Scroll page up     l Log            shift+enter/ctrl+j Insert newline                        |
+ :                Edit git command        q/esc          Quit/Close         m Merge          @@                 Save comment and message agent        |
+ ;                Search repo with rgi    shift+down     Select down        M Remote         esc                Close / discard                       |
+ ?                Key bindings            shift+tab      Fold all           P Push                                                                    |
+ alt+/            Keys                    shift+up       Select up          r Rebase                                                                  |
+ alt+h/alt+left   Parent section          T              Themes             R Review                                                                  |
+ alt+j/alt+down   Next section            U              Diff context       V Revert                                                                  |
+ alt+k/alt+up     Prev section            Y              Show Refs          X Reset                                                                   |
+ ctrl+d           Scroll half page down                                     z Stash                                                                   |
+ ctrl+e           Scroll view down                                                                                                                    |
+ ctrl+j/ctrl+down Down                                                      Hotkeys                                                                   |
+ ctrl+k/ctrl+up   Up                                                        t side-by-side                                                            |
+ ctrl+u           Scroll half page up                                                                                                                 |
+ ctrl+y           Scroll view up                                                                                                                      |
  ctrl+z           Suspend                                                                                                                             |
  G                Bottom                                                                                                                              |
  g+g              Top                                                                                                                                 |
@@ -30,6 +32,4 @@ expression: ctx.redact_buffer()
  H                Hotkeys                                                                                                                             |
  j/down           Down line                                                                                                                           |
  k                Describe a key                                                                                                                      |
- k/up             Up line                                                                                                                             |
- left             Back                                                                                                                                |
-styles_hash: 76eade44a7567972
+styles_hash: 5e24a8ae0167513f

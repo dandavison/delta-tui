@@ -3,26 +3,19 @@ use std::{
     collections::{BTreeMap, btree_map::Entry},
     iter,
     rc::Rc,
-    sync::Arc,
 };
 
 use super::Screen;
 use crate::{
     Res,
-    config::Config,
     error::Error,
     item_data::{ItemData, Rev, SectionHeader},
     items::{self, Item, hash},
 };
 use git2::{Reference, Repository};
 
-pub(crate) fn create(
-    config: Arc<Config>,
-    repo: Rc<Repository>,
-    params: RenderParams,
-) -> Res<Screen> {
+pub(crate) fn create(repo: Rc<Repository>, params: RenderParams) -> Res<Screen> {
     Screen::new(
-        Arc::clone(&config),
         params,
         Box::new(move |_params: RenderParams| {
             Ok(iter::once(Item {
@@ -133,7 +126,8 @@ fn create_prefix(repo: &Repository, reference: &Reference) -> &'static str {
         return "? ";
     }
 
-    let reference_names_match = reference.name() == head.as_ref().and_then(Reference::name);
+    let reference_names_match =
+        reference.name().ok() == head.as_ref().and_then(|head| head.name().ok());
 
     if reference_names_match {
         return "* ";

@@ -8,10 +8,9 @@ use crate::{
     error::Error,
     item_data::{ItemData, Ref},
     prompt::HistoryKind,
-    screen,
+    screen, template,
     term::Term,
 };
-use std::sync::Arc;
 
 /// Run the command `name`, with what it asks for filled in from the item under
 /// the cursor, and `{input}` from a prompt, as a fetch is run: in the
@@ -24,21 +23,37 @@ pub(crate) fn run(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
         app.display_error(format!("{name}: there is no command of that name"));
         return Ok(());
     };
-    let mut template = template.clone();
-    if template.contains(COMMAND) {
-        let Some((line, _)) = shown_command(app) else {
-            app.display_error(no_command(name));
-            return Ok(());
-        };
-        // Already as a shell takes it.
-        template = template.replace(COMMAND, &line);
+    let template = template.clone();
+    // A value is quoted for the shell where it is filled in, so inside the template's own quotes
+    // it would end them, and a file or branch name could run what follows.
+    if let Err(placeholder) =
+        template::placeholders_outside_quotes(&template, |name| QUOTED.contains(&name))
+    {
+        app.display_error(format!(
+            "{name}: {{{placeholder}}} is inside quotes: put it outside them"
+        ));
+        return Ok(());
     }
+    let shown = match template::uses(&template, COMMAND) {
+        true => match shown_command(app) {
+            Some((line, _)) => Some(line),
+            None => {
+                app.display_error(no_command(name));
+                return Ok(());
+            }
+        },
+        false => None,
+    };
     let Some(values) = values_or_say_why(app, term, name, &template)? else {
         return Ok(());
     };
-    let command = filled_in(&template, &values, |value| {
-        shell_words::quote(value).into_owned()
-    });
+    let mut values: Vec<(&str, String)> = values
+        .into_iter()
+        .map(|(name, value)| (name, shell_words::quote(&value).into_owned()))
+        .collect();
+    // Already as a shell takes it.
+    values.extend(shown.map(|line| (COMMAND, line)));
+    let command = template::fill_known(&template, &values);
 
     // A delta it runs draws as gitu draws the screen.
     let params = app.render_params(term.size().map_err(Error::Term)?);
@@ -63,17 +78,18 @@ pub(crate) fn open_view(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
     };
     // The command shown is several words, so it is a word of its own here, and
     // stands for those words.
+    let command_word = format!("{{{COMMAND}}}");
     if words
         .iter()
-        .any(|word| word != COMMAND && word.contains(COMMAND))
+        .any(|word| *word != command_word && template::uses(word, COMMAND))
     {
-        app.display_error(format!("{name}: {COMMAND} must be a word of its own"));
+        app.display_error(format!("{name}: {command_word} must be a word of its own"));
         return Ok(());
     }
     let mut prefix = String::new();
     let mut spliced = Vec::new();
     for word in words {
-        if word != COMMAND {
+        if word != command_word {
             spliced.push(word);
             continue;
         }
@@ -92,7 +108,7 @@ pub(crate) fn open_view(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
     // Word by word, so that a value with spaces stays one word.
     let argv: Vec<String> = spliced
         .iter()
-        .map(|word| filled_in(word, &values, |value| value.to_owned()))
+        .map(|word| template::fill_known(word, &values))
         .collect();
     if GitCommand::of(argv.clone()).is_none() {
         app.display_error(format!(
@@ -102,22 +118,19 @@ pub(crate) fn open_view(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
     }
 
     let params = app.render_params(term.size().map_err(Error::Term)?);
-    let screen = screen::pager::live_in(
-        Arc::clone(&app.state.config),
-        app.state.repo()?,
-        params,
-        argv,
-        prefix,
-    )?;
+    let screen = screen::pager::live_in(app.state.repo()?, params, argv, prefix)?;
     app.state.screens.push(screen);
     Ok(())
 }
 
 /// The placeholder for the git command the screen is showing.
-const COMMAND: &str = "{command}";
+const COMMAND: &str = "command";
 
 /// The placeholder for what is typed at the prompt the command's key opens.
-const INPUT: &str = "{input}";
+const INPUT: &str = "input";
+
+/// The placeholders whose values a command is given quoted for the shell.
+const QUOTED: [&str; 6] = ["commit", "file", "line", "branch", "agent-session", INPUT];
 
 /// The git command the screen in view is showing, as `:` shows it, and where it
 /// was run (see [`GitCommand::prefix`]). `None` for a screen that is not a git
@@ -131,15 +144,15 @@ fn shown_command(app: &App) -> Option<(String, String)> {
 }
 
 fn no_command(name: &str) -> String {
-    format!("{name}: this screen shows no git command, for {COMMAND}")
+    format!("{name}: this screen shows no git command, for {{{COMMAND}}}")
 }
 
 /// What to say when the command or view `name` asks for `placeholder` and the
 /// cursor is on nothing that has one.
 fn nothing_for(app: &App, name: &str, placeholder: &str) -> String {
-    let message = format!("{name}: nothing under the cursor for {placeholder}");
+    let message = format!("{name}: nothing under the cursor for {{{placeholder}}}");
     match app.screen().unmarked_commits_hint() {
-        Some(hint) if placeholder == "{commit}" => format!("{message}: {hint}"),
+        Some(hint) if placeholder == "commit" => format!("{message}: {hint}"),
         _ => message,
     }
 }
@@ -158,21 +171,21 @@ fn values_or_say_why(
     let target = &app.screen().get_selected_item().data;
     let mut values = vec![];
     for (placeholder, value) in [
-        ("{commit}", commit_of(target)),
+        ("commit", commit_of(target)),
         (
-            "{file}",
-            file_of(target).or_else(|| file_of_comment(app, target)),
+            "file",
+            target.file().or_else(|| file_of_comment(app, target)),
         ),
         (
-            "{line}",
+            "line",
             crate::ops::pr::new_line_of(target)
                 .or_else(|| line_of_comment(app, target))
                 .map(|line| line.to_string()),
         ),
-        ("{branch}", branch_of(target)),
-        ("{agent-session}", session_of(app, target)),
+        ("branch", branch_of(target)),
+        ("agent-session", session_of(app, target)),
     ] {
-        if !template.contains(placeholder) {
+        if !template::uses(template, placeholder) {
             continue;
         }
         let Some(value) = value else {
@@ -181,7 +194,7 @@ fn values_or_say_why(
         };
         values.push((placeholder, value));
     }
-    if template.contains(INPUT) {
+    if template::uses(template, INPUT) {
         let input = match app.prompt(
             term,
             &PromptParams {
@@ -208,37 +221,7 @@ fn session_of(app: &App, target: &ItemData) -> Option<String> {
         return session.clone();
     }
     let (thread_id, _) = crate::ops::pr::comment_of(target)?;
-    app.screen().threads.as_ref()?.session(&thread_id)
-}
-
-/// `template` with each placeholder in `values` replaced by `written` of its
-/// value, in one pass, so that a value is never itself filled in.
-fn filled_in(
-    template: &str,
-    values: &[(&'static str, String)],
-    written: impl Fn(&str) -> String,
-) -> String {
-    let mut filled = String::new();
-    let mut rest = template;
-    while let Some(start) = rest.find('{') {
-        filled.push_str(&rest[..start]);
-        rest = &rest[start..];
-        match values
-            .iter()
-            .find(|(placeholder, _)| rest.starts_with(placeholder))
-        {
-            Some((placeholder, value)) => {
-                filled.push_str(&written(value));
-                rest = &rest[placeholder.len()..];
-            }
-            None => {
-                filled.push('{');
-                rest = &rest[1..];
-            }
-        }
-    }
-    filled.push_str(rest);
-    filled
+    app.screen().threads()?.session(&thread_id)
 }
 
 fn commit_of(target: &ItemData) -> Option<String> {
@@ -247,33 +230,17 @@ fn commit_of(target: &ItemData) -> Option<String> {
         ItemData::BlameHeader { commit_hash, .. } | ItemData::BlameCodeLine { commit_hash, .. } => {
             Some(commit_hash.clone())
         }
-        ItemData::Delta { commit, .. } => commit.clone(),
-        ItemData::Hunk { diff, .. } | ItemData::HunkLine { diff, .. } => diff.commit.clone(),
+        ItemData::Delta { diff, .. }
+        | ItemData::Hunk { diff, .. }
+        | ItemData::HunkLine { diff, .. } => diff.commit.clone(),
         _ => None,
     }
-}
-
-/// The file a row is of. A deleted file is named as it was.
-fn file_of(target: &ItemData) -> Option<String> {
-    let (diff, file_i) = match target {
-        ItemData::Untracked(path) => return Some(path.to_string_lossy().into_owned()),
-        ItemData::Delta { diff, file_i, .. }
-        | ItemData::Hunk { diff, file_i, .. }
-        | ItemData::HunkLine { diff, file_i, .. } => (diff, *file_i),
-        _ => return None,
-    };
-    let header = &diff.file_diffs[file_i].header;
-    let path = match header.status {
-        crate::gitu_diff::Status::Deleted => &header.old_file,
-        _ => &header.new_file,
-    };
-    Some(path.fmt(&diff.text).into_owned())
 }
 
 /// The file the thread of the comment under the cursor is on.
 fn file_of_comment(app: &App, target: &ItemData) -> Option<String> {
     let (thread_id, _) = crate::ops::pr::comment_of(target)?;
-    let threads = app.screen().threads.as_ref()?.threads.borrow();
+    let threads = app.screen().threads()?.threads.borrow();
     let path = &threads.iter().find(|t| t.id == thread_id)?.path;
     (!path.is_empty()).then(|| path.clone())
 }
@@ -282,7 +249,7 @@ fn file_of_comment(app: &App, target: &ItemData) -> Option<String> {
 /// file now has it.
 fn line_of_comment(app: &App, target: &ItemData) -> Option<u32> {
     let (thread_id, _) = crate::ops::pr::comment_of(target)?;
-    let threads = app.screen().threads.as_ref()?.threads.borrow();
+    let threads = app.screen().threads()?.threads.borrow();
     match threads.iter().find(|t| t.id == thread_id)?.line? {
         (crate::threads::Side::New, line) => Some(line),
         (crate::threads::Side::Old, _) => None,

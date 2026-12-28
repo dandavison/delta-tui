@@ -2,99 +2,77 @@ use std::{process::Command, rc::Rc};
 
 use crate::{
     Res,
-    app::{App, PromptParams, State},
-    item_data::ItemData,
+    app::{App, PromptParams},
     term::Term,
 };
 
-use super::{Action, OpTrait};
+use super::Action;
 
-pub(crate) struct AddRemote;
-impl OpTrait for AddRemote {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let remote_name = app.prompt(
-                term,
-                &PromptParams {
-                    prompt: "Remote name".into(),
-                    ..Default::default()
-                },
-            )?;
+pub(crate) fn add_remote() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let remote_name = app.prompt(
+            term,
+            &PromptParams {
+                prompt: "Remote name".into(),
+                ..Default::default()
+            },
+        )?;
 
-            let remote_url = app.prompt(
-                term,
-                &PromptParams {
-                    prompt: "Remote url".into(),
-                    ..Default::default()
-                },
-            )?;
+        let remote_url = app.prompt(
+            term,
+            &PromptParams {
+                prompt: "Remote url".into(),
+                ..Default::default()
+            },
+        )?;
 
-            add_remote_with_name(app, term, &remote_name, &remote_url)?;
+        add_remote_with_name(app, term, &remote_name, &remote_url)?;
 
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "add remote".to_string()
-    }
+        Ok(())
+    }))
 }
 
-pub(crate) struct RenameRemote;
-impl OpTrait for RenameRemote {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let remote_name = app.prompt(
-                term,
-                &PromptParams {
-                    prompt: "Rename remote".into(),
-                    ..Default::default()
-                },
-            )?;
+pub(crate) fn rename_remote() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let remote_name = app.prompt(
+            term,
+            &PromptParams {
+                prompt: "Rename remote".into(),
+                ..Default::default()
+            },
+        )?;
 
-            let new_remote_name = app.prompt(
-                term,
-                &PromptParams {
-                    prompt: "Rename to".into(),
-                    ..Default::default()
-                },
-            )?;
+        let new_remote_name = app.prompt(
+            term,
+            &PromptParams {
+                prompt: "Rename to".into(),
+                ..Default::default()
+            },
+        )?;
 
-            rename_remote(app, term, &remote_name, &new_remote_name)?;
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "rename remote".to_string()
-    }
+        run_rename_remote(app, term, &remote_name, &new_remote_name)?;
+        Ok(())
+    }))
 }
 
-pub(crate) struct RemoveRemote;
-impl OpTrait for RemoveRemote {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let remote_name = app.prompt(
-                term,
-                &PromptParams {
-                    prompt: "Delete remote".into(),
-                    ..Default::default()
-                },
-            )?;
+pub(crate) fn remove_remote() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let remote_name = app.prompt(
+            term,
+            &PromptParams {
+                prompt: "Delete remote".into(),
+                ..Default::default()
+            },
+        )?;
 
-            app.confirm(term, "Really delete remote? [y/n]")?;
-            remove_remote(app, term, &remote_name)?;
+        app.confirm(term, "Really delete remote? [y/n]")?;
+        run_remove_remote(app, term, &remote_name)?;
 
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "remove remote".to_string()
-    }
+        Ok(())
+    }))
 }
 
-fn remove_remote(app: &mut App, term: &mut crate::term::Term, remote_name: &str) -> Res<()> {
+fn run_remove_remote(app: &mut App, term: &mut crate::term::Term, remote_name: &str) -> Res<()> {
     let mut cmd = Command::new("git");
     cmd.args(["remote", "remove", remote_name]);
 
@@ -102,7 +80,7 @@ fn remove_remote(app: &mut App, term: &mut crate::term::Term, remote_name: &str)
     Ok(())
 }
 
-fn rename_remote(
+fn run_rename_remote(
     app: &mut App,
     term: &mut crate::term::Term,
     remote_name: &str,

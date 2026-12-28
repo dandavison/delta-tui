@@ -1,75 +1,50 @@
-use super::{Action, OpTrait};
+use super::Action;
 use crate::{
     Res,
-    app::{App, PromptParams, State},
+    app::{App, PromptParams},
     error::Error,
-    item_data::ItemData,
     screen::SearchDirection,
     term::Term,
 };
 use std::process::Command;
 use std::rc::Rc;
 
-pub(crate) struct Search;
-impl OpTrait for Search {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, term| {
-            prompt_search(app, term, SearchDirection::Forward)
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Search".into()
-    }
+pub(crate) fn search() -> Option<Action> {
+    Some(Rc::new(|app, term| {
+        prompt_search(app, term, SearchDirection::Forward)
+    }))
 }
 
-pub(crate) struct SearchBackward;
-impl OpTrait for SearchBackward {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, term| {
-            prompt_search(app, term, SearchDirection::Backward)
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Search backward".into()
-    }
+pub(crate) fn search_backward() -> Option<Action> {
+    Some(Rc::new(|app, term| {
+        prompt_search(app, term, SearchDirection::Backward)
+    }))
 }
 
-pub(crate) struct SearchNext;
-impl OpTrait for SearchNext {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| app.screen_mut().search_repeat(false)))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Next match".into()
-    }
+pub(crate) fn search_next() -> Option<Action> {
+    Some(Rc::new(|app, _term| app.screen_mut().search_repeat(false)))
 }
 
-pub(crate) struct SearchPrevious;
-impl OpTrait for SearchPrevious {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| app.screen_mut().search_repeat(true)))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Previous match".into()
-    }
+pub(crate) fn search_previous() -> Option<Action> {
+    Some(Rc::new(|app, _term| app.screen_mut().search_repeat(true)))
 }
 
-pub(crate) struct SearchRepo;
-impl OpTrait for SearchRepo {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(run_search_repo))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Search repo".into()
-    }
+pub(crate) fn search_repo() -> Option<Action> {
+    Some(Rc::new(|app, term| {
+        crate::finder::open_app(app, term, "search")
+    }))
 }
 
-fn run_search_repo(app: &mut App, term: &mut Term) -> Res<()> {
+pub(crate) fn command_palette() -> Option<Action> {
+    Some(Rc::new(crate::finder::palette::open))
+}
+
+/// rgi, kept on its own key so that it can be compared with the finder's search.
+pub(crate) fn search_rgi() -> Option<Action> {
+    Some(Rc::new(run_rgi))
+}
+
+fn run_rgi(app: &mut App, term: &mut Term) -> Res<()> {
     let rg_cmd = app.state.config.general.diff_renderer.rg_command.clone();
     let Some((exe, args)) = rg_cmd.split_first() else {
         return Err(Error::NoRgCommand);

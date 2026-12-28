@@ -10,16 +10,16 @@ expression: ctx.redact_buffer()
                                                                                 |
                                                                                 |
                                                                                 |
+                                                                                |
+                                                                                |
+                                                                                |
 ────────────────────────────────────────────────────────────────────────────────|
- 7/7  Checkout: █                                                               |
+ █                                                                              |
+────────────────────────────────────────────────────────────────────────────────|
 ▌bugfix-123                                                                     |
- feature-a                                                                      |
- feature-b                                                                      |
- origin/HEAD                                                                    |
- origin/main                                                                    |
- tag: v1.0.0                                                                    |
- tag: v2.0.0                                                                    |
-                                                                                |
-                                                                                |
-                                                                                |
-styles_hash: 3d5510b0f8c28737
+▌feature-a                                                                      |
+▌feature-b                                                                      |
+▌origin/HEAD                                                                    |
+▌origin/main                                                                    |
+▌tag: v1.0.0                                                                    |
+styles_hash: 652c4b7ea56c59c8

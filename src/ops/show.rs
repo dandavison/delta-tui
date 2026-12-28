@@ -1,4 +1,3 @@
-use super::OpTrait;
 use crate::{
     Action,
     app::State,
@@ -8,50 +7,34 @@ use crate::{
     screen::{self, Screen},
 };
 use core::str;
-use std::{path::Path, process::Command, rc::Rc, sync::Arc};
+use std::{path::Path, process::Command, rc::Rc};
 
-pub(crate) struct Show;
-impl OpTrait for Show {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        show_screen(target).or_else(|| show_in_editor(target))
-    }
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Show".into()
-    }
+pub(crate) fn show(target: &ItemData) -> Option<Action> {
+    show_screen(target).or_else(|| show_in_editor(target))
 }
 
 /// Show without leaving gitu: a commit, tag or stash opens on its own screen,
 /// and a folded file or hunk unfolds. Anything else, such as a file already
 /// unfolded, is left as it is.
-pub(crate) struct ShowOrUnfold;
-impl OpTrait for ShowOrUnfold {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        if let Some(action) = show_screen(target) {
-            return Some(action);
-        }
-        if !target.is_section() {
-            return None;
-        }
-        Some(Rc::new(|app, _term| app.screen_mut().unfold()))
+pub(crate) fn show_or_unfold(target: &ItemData) -> Option<Action> {
+    if let Some(action) = show_screen(target) {
+        return Some(action);
     }
-
-    fn is_target_op(&self) -> bool {
-        true
+    if !target.is_section() {
+        return None;
     }
+    Some(Rc::new(|app, _term| app.screen_mut().unfold()))
+}
 
-    // The help lists this as Unfold on a section already unfolded, where it does
-    // nothing, since which ops are listed is decided without the fold state.
-    fn display(&self, state: &State) -> String {
-        let item = state.screens.last().unwrap().get_selected_item();
-        if show_screen(&item.data).is_some() {
-            "Show".into()
-        } else {
-            "Unfold".into()
-        }
+/// What the menu calls show-or-unfold on the selected item. The help lists it as Unfold on a
+/// section already unfolded, where it does nothing, since which ops are listed is decided without
+/// the fold state.
+pub(crate) fn show_or_unfold_label(state: &State) -> String {
+    let item = state.screens.last().unwrap().get_selected_item();
+    if show_screen(&item.data).is_some() {
+        "Show".into()
+    } else {
+        "Unfold".into()
     }
 }
 
@@ -93,7 +76,8 @@ fn show_screen(target: &ItemData) -> Option<Action> {
 
 fn show_in_editor(target: &ItemData) -> Option<Action> {
     let (file, line) = editor_target(target)?;
-    editor(Path::new(&file), line)
+    let align_row = matches!(target, ItemData::HunkLine { .. });
+    editor(Path::new(&file), line, align_row)
 }
 
 /// The file an editor opens for `target`, and the line to open it at: the
@@ -136,31 +120,31 @@ fn editor_target(target: &ItemData) -> Option<(String, Option<u32>)> {
 /// Open a file, hunk or line in `delta.alt-editor`: an editor that opens it
 /// in a window of its own, such as a GUI editor, so it runs as a command does,
 /// with gitu staying on screen.
-pub(crate) struct ShowInAltEditor;
-impl OpTrait for ShowInAltEditor {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let (file, line) = editor_target(target)?;
-        Some(Rc::new(move |app, term| {
-            let Some(editor) = app.state.config.general.alt_editor.clone() else {
-                app.display_error("No alt editor is set: set delta.alt-editor");
-                return Ok(());
-            };
-            let program = editor.split_whitespace().next().unwrap_or_default();
-            let args = line_args(&file, line, program.to_lowercase());
-            let command = std::iter::once(editor.clone())
-                .chain(args.iter().map(|arg| shell_words::quote(arg).into_owned()))
-                .collect::<Vec<_>>()
-                .join(" ");
-            app.run_shell_async(term, &command, command.clone(), vec![])
-        }))
-    }
-    fn is_target_op(&self) -> bool {
-        true
-    }
+pub(crate) fn show_in_alt_editor(target: &ItemData) -> Option<Action> {
+    let (file, line) = editor_target(target)?;
+    Some(Rc::new(move |app, term| {
+        open_in_alt_editor(app, term, &file, line)
+    }))
+}
 
-    fn display(&self, _state: &State) -> String {
-        "Show in alt editor".into()
-    }
+/// Open `file`, relative to the project's root, at `line` in `delta.alt-editor`.
+pub(crate) fn open_in_alt_editor(
+    app: &mut crate::app::App,
+    term: &mut crate::term::Term,
+    file: &str,
+    line: Option<u32>,
+) -> crate::Res<()> {
+    let Some(editor) = app.state.config.general.alt_editor.clone() else {
+        app.display_error("No alt editor is set: set delta.alt-editor");
+        return Ok(());
+    };
+    let program = editor.split_whitespace().next().unwrap_or_default();
+    let args = line_args(file, line, program.to_lowercase());
+    let command = std::iter::once(editor.clone())
+        .chain(args.iter().map(|arg| shell_words::quote(arg).into_owned()))
+        .collect::<Vec<_>>()
+        .join(" ");
+    app.run_shell_async(term, &command, command.clone(), vec![])
 }
 
 fn goto_show_screen(r: String, target: Option<(String, u32)>) -> Option<Action> {
@@ -172,8 +156,7 @@ fn goto_show_screen(r: String, target: Option<(String, u32)>) -> Option<Action> 
             ..params
         };
         let mut screen =
-            screen::pager::show(Arc::clone(&app.state.config), app.state.repo()?, params, &r)
-                .expect("Couldn't create screen");
+            screen::pager::show(app.state.repo()?, params, &r).expect("Couldn't create screen");
         if let Some((file, line_num)) = &target {
             select_line(&mut screen, file, *line_num);
         }
@@ -217,7 +200,6 @@ fn goto_show_stash_screen(stash_ref: String) -> Option<Action> {
     Some(Rc::new(move |app, term| {
         app.state.screens.push(
             screen::show_stash::create(
-                Arc::clone(&app.state.config),
                 app.state.repo()?,
                 app.render_params(term.size().map_err(Error::Term)?),
                 stash_ref.clone(),
@@ -233,34 +215,97 @@ fn is_null_oid(hash: &str) -> bool {
 }
 
 pub(crate) const EDITOR_VARS: [&str; 4] = ["GITU_SHOW_EDITOR", "VISUAL", "EDITOR", "GIT_EDITOR"];
-fn editor(file: &Path, maybe_line: Option<u32>) -> Option<Action> {
-    let file = file.to_str().unwrap().to_string();
-
+fn editor(file: &Path, maybe_line: Option<u32>, align_row: bool) -> Option<Action> {
+    let file = file.to_path_buf();
     Some(Rc::new(move |app, term| {
-        let configured_editor = EDITOR_VARS
-            .into_iter()
-            .find_map(|var| std::env::var(var).ok().map(|editor| (var, editor)));
-
-        let Some((var, editor)) = configured_editor else {
-            return Err(Error::NoEditorSet);
-        };
-
-        let cmd = if cfg!(windows) {
-            parse_editor_command_windows(&editor, &file, maybe_line)
-        } else {
-            parse_editor_command(&editor, &file, maybe_line)
-        };
-
-        app.run_cmd_interactive(term, cmd)
-            .map_err(|error| match error {
-                Error::SpawnCmd(_) | Error::CmdBadExit(..) => Error::Editor {
-                    var,
-                    error: Box::new(error),
-                },
-                error => error,
-            })?;
-        app.update_screens()
+        let screen_row = align_row.then(|| app.screen().cursor_row()).flatten();
+        open_in_editor(app, term, &file, maybe_line, screen_row)
     }))
+}
+
+/// Open `file` at `maybe_line` in `GITU_SHOW_EDITOR`, `delta.editor`, or the editor the
+/// environment sets, waiting for it to close.
+pub(crate) fn open_in_editor(
+    app: &mut crate::app::App,
+    term: &mut crate::term::Term,
+    file: &Path,
+    maybe_line: Option<u32>,
+    screen_row: Option<usize>,
+) -> crate::Res<()> {
+    let file = file.to_str().unwrap();
+    let configured_editor = std::env::var("GITU_SHOW_EDITOR")
+        .ok()
+        .map(|editor| ("GITU_SHOW_EDITOR", editor))
+        .or_else(|| {
+            app.state
+                .config
+                .general
+                .editor
+                .clone()
+                .map(|editor| ("delta.editor", editor))
+        })
+        .or_else(|| {
+            EDITOR_VARS[1..]
+                .iter()
+                .find_map(|&var| std::env::var(var).ok().map(|editor| (var, editor)))
+        });
+
+    let Some((var, editor)) = configured_editor else {
+        return Err(Error::NoEditorSet);
+    };
+
+    let cmd = if var == "delta.editor"
+        && (crate::template::uses(&editor, "file")
+            || crate::template::uses(&editor, "line")
+            || crate::template::uses(&editor, "row"))
+    {
+        if let Err(name) = crate::template::placeholders_outside_quotes(&editor, |name| {
+            matches!(name, "file" | "line" | "row")
+        }) {
+            app.display_error(format!(
+                "delta.editor: {{{name}}} is inside quotes: put it outside them"
+            ));
+            return Ok(());
+        }
+        let filled = crate::template::fill_known(
+            &editor,
+            &[
+                ("file", shell_words::quote(file).into_owned()),
+                ("line", maybe_line.unwrap_or(1).to_string()),
+                (
+                    "row",
+                    screen_row.map_or_else(|| "-1".to_owned(), |r| r.to_string()),
+                ),
+            ],
+        );
+        shell_command(&filled)
+    } else if cfg!(windows) {
+        parse_editor_command_windows(&editor, file, maybe_line)
+    } else {
+        parse_editor_command(&editor, file, maybe_line)
+    };
+
+    app.run_cmd_interactive(term, cmd)
+        .map_err(|error| match error {
+            Error::SpawnCmd(_) | Error::CmdBadExit(..) => Error::Editor {
+                var,
+                error: Box::new(error),
+            },
+            error => error,
+        })?;
+    app.update_screens()
+}
+
+fn shell_command(command: &str) -> Command {
+    if cfg!(windows) {
+        let mut cmd = Command::new("cmd");
+        cmd.args(["/C", command]);
+        cmd
+    } else {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", command]);
+        cmd
+    }
 }
 
 fn parse_editor_command(editor: &str, file: &str, maybe_line: Option<u32>) -> Command {
@@ -303,32 +348,17 @@ fn line_args(file: &str, maybe_line: Option<u32>, lower: String) -> Vec<String> 
 }
 
 /// `git diff <commit> HEAD`: what has changed since the commit under the cursor.
-pub(crate) struct DiffToHead;
-impl OpTrait for DiffToHead {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let ItemData::Commit { oid, .. } = target else {
-            return None;
-        };
-        let git_argv = ["git", "diff", oid, "HEAD"].map(String::from).to_vec();
-        Some(Rc::new(move |app, term| {
-            let params = app.render_params(term.size().map_err(Error::Term)?);
-            let screen = screen::pager::live(
-                Arc::clone(&app.state.config),
-                app.state.repo()?,
-                params,
-                git_argv.clone(),
-            )?;
-            app.state.screens.push(screen);
-            Ok(())
-        }))
-    }
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Diff to HEAD".into()
-    }
+pub(crate) fn diff_to_head(target: &ItemData) -> Option<Action> {
+    let ItemData::Commit { oid, .. } = target else {
+        return None;
+    };
+    let git_argv = ["git", "diff", oid, "HEAD"].map(String::from).to_vec();
+    Some(Rc::new(move |app, term| {
+        let params = app.render_params(term.size().map_err(Error::Term)?);
+        let screen = screen::pager::live(app.state.repo()?, params, git_argv.clone())?;
+        app.state.screens.push(screen);
+        Ok(())
+    }))
 }
 
 #[cfg(test)]

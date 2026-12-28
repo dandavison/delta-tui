@@ -1,7 +1,6 @@
-use super::OpTrait;
 use crate::{
     Action,
-    app::{App, State},
+    app::App,
     git::{
         self,
         diff::{Diff, DiffType, PatchMode},
@@ -12,76 +11,52 @@ use crate::{
 };
 use std::{ffi::OsString, process::Command, rc::Rc};
 
-pub(crate) struct Stage;
-impl OpTrait for Stage {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let action = match target {
-            // Staging part of a patch git never took from the working tree is
-            // either a no-op or a cherry-pick, so it is not on offer.
-            ItemData::Delta { diff, .. }
-            | ItemData::Hunk { diff, .. }
-            | ItemData::HunkLine { diff, .. }
-                if !matches!(diff.diff_type, DiffType::WorkdirToIndex) =>
-            {
-                return None;
-            }
-            // Staging the file marks the conflict resolved.
-            target if super::is_patch_of_merge_conflict(target, false) => {
-                super::refuse_patch_of_merge_conflict()
-            }
-            ItemData::AllUnstaged(_) => stage_unstaged(),
-            ItemData::AllUntracked(untracked) => stage_untracked(untracked.clone()),
-            ItemData::Untracked(u) => stage_file(u.into()),
-            ItemData::Delta { diff, file_i, .. } => {
-                let diff_header = &diff.file_diffs[*file_i].header;
-                let file_path = match diff_header.status {
-                    Status::Deleted => &diff_header.old_file,
-                    _ => &diff_header.new_file,
-                };
-                stage_file(file_path.fmt(&diff.text).into_owned().into())
-            }
-            ItemData::Hunk {
-                diff,
-                file_i,
-                hunk_i,
-            } => stage_patch(Rc::clone(diff), *file_i, *hunk_i),
-            ItemData::HunkLine {
-                diff,
-                file_i,
-                hunk_i,
-                line_indices,
-                ..
-            } => stage_line(Rc::clone(diff), *file_i, *hunk_i, line_indices.clone()),
-            _ => return None,
-        };
+pub(crate) fn stage(target: &ItemData) -> Option<Action> {
+    let action = match target {
+        // Staging part of a patch git never took from the working tree is
+        // either a no-op or a cherry-pick, so it is not on offer.
+        ItemData::Delta { diff, .. }
+        | ItemData::Hunk { diff, .. }
+        | ItemData::HunkLine { diff, .. }
+            if !matches!(diff.diff_type, DiffType::WorkdirToIndex) =>
+        {
+            return None;
+        }
+        // Staging the file marks the conflict resolved.
+        target if super::is_patch_of_merge_conflict(target, false) => {
+            super::refuse_patch_of_merge_conflict()
+        }
+        ItemData::AllUnstaged(_) => stage_unstaged(),
+        ItemData::AllUntracked(untracked) => stage_untracked(untracked.clone()),
+        ItemData::Untracked(u) => stage_file(u.into()),
+        ItemData::Delta { diff, file_i, .. } => {
+            let diff_header = &diff.file_diffs[*file_i].header;
+            let file_path = match diff_header.status {
+                Status::Deleted => &diff_header.old_file,
+                _ => &diff_header.new_file,
+            };
+            stage_file(file_path.fmt(&diff.text).into_owned().into())
+        }
+        ItemData::Hunk {
+            diff,
+            file_i,
+            hunk_i,
+        } => stage_patch(Rc::clone(diff), *file_i, *hunk_i),
+        ItemData::HunkLine {
+            diff,
+            file_i,
+            hunk_i,
+            line_indices,
+            ..
+        } => stage_line(Rc::clone(diff), *file_i, *hunk_i, line_indices.clone()),
+        _ => return None,
+    };
 
-        Some(action)
-    }
-
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Stage".into()
-    }
+    Some(action)
 }
 
-pub(crate) struct ToggleStage;
-impl OpTrait for ToggleStage {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Stage
-            .get_action(target, _screen)
-            .or_else(|| super::unstage::Unstage.get_action(target, _screen))
-    }
-
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Toggle stage".into()
-    }
+pub(crate) fn toggle_stage(target: &ItemData) -> Option<Action> {
+    stage(target).or_else(|| super::unstage::unstage(target))
 }
 
 fn stage_unstaged() -> Action {

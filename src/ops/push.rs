@@ -1,4 +1,4 @@
-use super::{Action, OpTrait};
+use super::Action;
 use crate::app::App;
 use crate::app::PromptParams;
 use crate::app::State;
@@ -8,7 +8,6 @@ use crate::git::remote::{
     get_push_remote, get_upstream_components, get_upstream_shortname, is_upstream_gone,
     set_push_remote,
 };
-use crate::item_data::ItemData;
 use crate::{Res, menu::arg::Arg, term::Term};
 use std::{process::Command, rc::Rc};
 
@@ -21,41 +20,39 @@ pub(crate) fn init_args() -> Vec<Arg> {
     ]
 }
 
-pub(crate) struct PushToPushRemote;
-impl OpTrait for PushToPushRemote {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(
-            |app: &mut App, term: &mut Term| match get_push_remote(&*app.state.repo()?)? {
-                None => {
-                    let push_remote_name = app.prompt(
-                        term,
-                        &PromptParams {
-                            prompt: "Set pushRemote then push".into(),
-                            ..Default::default()
-                        },
-                    )?;
+pub(crate) fn push_to_push_remote() -> Option<Action> {
+    Some(Rc::new(
+        |app: &mut App, term: &mut Term| match get_push_remote(&*app.state.repo()?)? {
+            None => {
+                let push_remote_name = app.prompt(
+                    term,
+                    &PromptParams {
+                        prompt: "Set pushRemote then push".into(),
+                        ..Default::default()
+                    },
+                )?;
 
-                    set_push_remote_and_push(app, term, &push_remote_name)?;
-                    Ok(())
-                }
-                Some(push_remote) => {
-                    let head_ref = git::get_head_name(&*app.state.repo()?)?;
-                    let refspec = format!("{head_ref}:{head_ref}");
-                    push(app, term, &[&push_remote, &refspec])
-                }
-            },
-        ))
-    }
+                set_push_remote_and_push(app, term, &push_remote_name)?;
+                Ok(())
+            }
+            Some(push_remote) => {
+                let head_ref = git::get_head_name(&*app.state.repo()?)?;
+                let refspec = format!("{head_ref}:{head_ref}");
+                push(app, term, &[&push_remote, &refspec])
+            }
+        },
+    ))
+}
 
-    fn display(&self, state: &State) -> String {
-        let Some(repo) = state.repo.as_deref() else {
-            return "pushRemote, setting that".into();
-        };
-        match get_push_remote(repo) {
-            Ok(Some(remote)) => format!("to {remote}"),
-            Ok(None) => "pushRemote, setting that".into(),
-            Err(e) => format!("error: {e}"),
-        }
+/// What the menu calls pushing to the push remote: the remote, or that it will be set.
+pub(crate) fn push_remote_label(state: &State) -> String {
+    let Some(repo) = state.repo.as_deref() else {
+        return "pushRemote, setting that".into();
+    };
+    match get_push_remote(repo) {
+        Ok(Some(remote)) => format!("to {remote}"),
+        Ok(None) => "pushRemote, setting that".into(),
+        Err(e) => format!("error: {e}"),
     }
 }
 
@@ -73,41 +70,40 @@ fn set_push_remote_and_push(app: &mut App, term: &mut Term, push_remote_name: &s
     push(app, term, &[push_remote_name, &refspec])
 }
 
-pub(crate) struct PushToUpstream;
-impl OpTrait for PushToUpstream {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(
-            |app: &mut App, term: &mut Term| match get_upstream_components(&*app.state.repo()?)? {
-                None => {
-                    let mut prompt = Rc::new(move |app: &mut App, term: &mut Term| {
-                        let upstream_name = app.prompt(
-                            term,
-                            &PromptParams {
-                                prompt: "Set upstream then push".into(),
-                                ..Default::default()
-                            },
-                        )?;
+pub(crate) fn push_to_upstream() -> Option<Action> {
+    Some(Rc::new(
+        |app: &mut App, term: &mut Term| match get_upstream_components(&*app.state.repo()?)? {
+            None => {
+                let mut prompt = Rc::new(move |app: &mut App, term: &mut Term| {
+                    let upstream_name = app.prompt(
+                        term,
+                        &PromptParams {
+                            prompt: "Set upstream then push".into(),
+                            ..Default::default()
+                        },
+                    )?;
 
-                        set_upstream_and_push(app, term, &upstream_name)?;
-                        Ok(())
-                    });
-                    Rc::get_mut(&mut prompt).unwrap()(app, term)
-                }
-                Some((remote, branch)) => push_head_to(app, term, &remote, &branch),
-            },
-        ))
-    }
+                    set_upstream_and_push(app, term, &upstream_name)?;
+                    Ok(())
+                });
+                Rc::get_mut(&mut prompt).unwrap()(app, term)
+            }
+            Some((remote, branch)) => push_head_to(app, term, &remote, &branch),
+        },
+    ))
+}
 
-    fn display(&self, state: &State) -> String {
-        let Some(repo) = state.repo.as_deref() else {
-            return "upstream, setting that".into();
-        };
-        match (get_upstream_shortname(repo), is_upstream_gone(repo)) {
-            (Ok(Some(upstream)), Ok(true)) => format!("to {upstream}, creating it"),
-            (Ok(Some(upstream)), Ok(false)) => format!("to {upstream}"),
-            (Ok(None), _) => "upstream, setting that".into(),
-            (Err(e), _) | (_, Err(e)) => format!("error: {e}"),
-        }
+/// What the menu calls pushing to the upstream: the upstream, whether pushing creates it, or that
+/// it will be set.
+pub(crate) fn upstream_label(state: &State) -> String {
+    let Some(repo) = state.repo.as_deref() else {
+        return "upstream, setting that".into();
+    };
+    match (get_upstream_shortname(repo), is_upstream_gone(repo)) {
+        (Ok(Some(upstream)), Ok(true)) => format!("to {upstream}, creating it"),
+        (Ok(Some(upstream)), Ok(false)) => format!("to {upstream}"),
+        (Ok(None), _) => "upstream, setting that".into(),
+        (Err(e), _) | (_, Err(e)) => format!("error: {e}"),
     }
 }
 
@@ -123,26 +119,19 @@ fn set_upstream_and_push(app: &mut App, term: &mut Term, upstream_name: &str) ->
     push_head_to(app, term, &remote, &branch)
 }
 
-pub(crate) struct PushToElsewhere;
-impl OpTrait for PushToElsewhere {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(move |app: &mut App, term: &mut Term| {
-            let remote = app.prompt(
-                term,
-                &PromptParams {
-                    prompt: "Select remote".into(),
-                    ..Default::default()
-                },
-            )?;
+pub(crate) fn push_to_elsewhere() -> Option<Action> {
+    Some(Rc::new(move |app: &mut App, term: &mut Term| {
+        let remote = app.prompt(
+            term,
+            &PromptParams {
+                prompt: "Select remote".into(),
+                ..Default::default()
+            },
+        )?;
 
-            push_elsewhere(app, term, &remote)?;
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "to elsewhere".into()
-    }
+        push_elsewhere(app, term, &remote)?;
+        Ok(())
+    }))
 }
 
 fn push_elsewhere(app: &mut App, term: &mut Term, remote: &str) -> Res<()> {

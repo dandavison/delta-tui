@@ -13,14 +13,12 @@ use git2::Repository;
 use super::Screen;
 
 pub(crate) fn create(
-    config: Arc<Config>,
     repo: Rc<Repository>,
     params: RenderParams,
     blame: git::BlameCommand,
     target_line: Option<u32>,
 ) -> Res<Screen> {
     let mut screen = Screen::new(
-        Arc::clone(&config),
         params,
         Box::new(move |params: RenderParams| {
             // The config in force when the rows are built, which follows the features in force.

@@ -16,8 +16,8 @@ pub(crate) mod standing;
 pub(crate) mod walkthrough;
 
 pub(crate) use crate::threads::{
-    Comment, CommentEditor, Deletion, EditorTarget, FILE_PREFIX_WIDTH, OpenThreads, Place,
-    Reaction, Reactor, Side, Subject, Thread, ThreadsBackend, Working, file_path, workspace,
+    Comment, CommentEditor, Deletion, EditorTarget, OpenThreads, Place, Reaction, Reactor, Side,
+    Subject, Thread, ThreadsOf, Working, Written, file_path, workspace,
 };
 
 use crate::Res;
@@ -39,33 +39,6 @@ pub(crate) fn missing_commit(which: &str, oid: &str, branch: &str) -> String {
 
 /// What to tell the user once a comment is added to their draft review.
 pub(crate) const ADDED_TO_DRAFT: &str = "Comment added to your draft review";
-
-/// PR-specific operations on top of [`ThreadsBackend`]: diff range, Viewed checkboxes, GitHub
-/// link, summary, and URLs.
-pub(crate) trait PrBackend: ThreadsBackend {
-    /// What to give `git diff` for the PR's diff: from where its head branched from its base,
-    /// `<base>...<head>`.
-    fn diff_range(&self) -> Res<String>;
-    /// The checkbox state of each file of the PR, by path.
-    fn viewed(&self) -> Res<HashMap<String, ViewedState>>;
-    /// Tick or untick the checkbox of the file at `path`.
-    fn set_viewed(&self, path: &str, viewed: bool) -> Res<()>;
-    /// The PR on GitHub, as GitHub last said it is, if it has one.
-    fn github_pr(&self) -> Option<github::GitHubPr>;
-    /// The user's pending review on GitHub, as last fetched, if they have one.
-    fn pending_review(&self) -> Res<Option<PendingReview>> {
-        Ok(None)
-    }
-    /// The PR in one line, as the top of its screen shows it, if the backend can say.
-    fn summary(&self) -> Res<Option<local::PrSummary>> {
-        Ok(None)
-    }
-    /// The page showing the file at `path` in the PR's diff, at `line` when given, or `None`
-    /// when the backend has no pages.
-    fn file_url(&self, path: &str, line: Option<(Side, u32)>) -> Option<String>;
-    /// The PR's page, or `None` when the backend has no pages.
-    fn url(&self) -> Option<String>;
-}
 
 /// The Viewed checkbox on each file of a PR. Each reviewer has their own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -108,9 +81,9 @@ impl WalkthroughSpan {
     }
 }
 
-/// PR-specific state on a screen showing a PR (as opposed to workspace files).
+/// What a review's screen shows of it besides its threads.
 pub(crate) struct PrState {
-    pub backend: Rc<dyn PrBackend>,
+    pub local: local::LocalBackend,
     pub viewed: RefCell<HashMap<String, ViewedState>>,
     /// Locally ticked walkthrough span keys (`<chapter_id>:<step_i>:<span_i>`).
     pub walkthrough_viewed: RefCell<HashSet<String>>,
@@ -122,8 +95,8 @@ pub(crate) struct PrState {
     pub out_of_step: RefCell<Option<String>>,
     /// The ids of the threads on lines GitHub can't take a comment on.
     pub unpushable: RefCell<HashSet<String>>,
-    /// The PR in one line (see [`PrBackend::summary`]).
-    pub summary: RefCell<Option<local::PrSummary>>,
+    /// The PR in one line, as the top of its screen shows it.
+    pub summary: RefCell<local::PrSummary>,
     /// Whether GitHub is being asked for the PR, whose answer is drawn when it arrives.
     pub asking: std::cell::Cell<bool>,
     /// Whether the local branch's commit matched its remote tracking ref when last checked.
@@ -140,23 +113,11 @@ pub(crate) struct PrState {
     pub walkthroughs: RefCell<Vec<walkthrough::Walkthrough>>,
 }
 
-/// The ids of `threads` on lines GitHub can't take a comment on, for a local PR.
-fn unpushable(backend: &dyn PrBackend, threads: &[Thread]) -> Res<HashSet<String>> {
-    match backend.as_local() {
-        Some(local) => local.unpushable(threads),
-        None => Ok(HashSet::new()),
-    }
-}
-
 /// The PR in one line, as of `version`: when that is not the branch's own range, as when `R R`
 /// opens one commit, the summary counts and shows that range's commits.
-fn summary(
-    backend: &dyn PrBackend,
-    version: Option<local::Version>,
-) -> Res<Option<local::PrSummary>> {
-    let mut summary = backend.summary()?;
-    if let (Some(summary), Some(local), Some(version)) =
-        (summary.as_mut(), backend.as_local(), version)
+fn summary(local: &local::LocalBackend, version: Option<local::Version>) -> Res<local::PrSummary> {
+    let mut summary = local.summary()?;
+    if let Some(version) = version
         && version != local.version()?
     {
         summary.commits = local.count_commits(version.head, version.merge_base)?;
@@ -165,16 +126,11 @@ fn summary(
     Ok(summary)
 }
 
-/// How the branch of `backend`'s PR stands against GitHub's PR, when it isn't where GitHub has it:
-/// what is wrong, that links to GitHub may be on the wrong lines, and a command to fix it where
-/// one can do no harm.
-fn out_of_step(backend: &dyn PrBackend) -> Res<Option<String>> {
-    let Some(out_of_step) = backend
-        .as_local()
-        .map(local::LocalBackend::out_of_step)
-        .transpose()?
-        .flatten()
-    else {
+/// How the review's branch stands against GitHub's PR, when it isn't where GitHub has it: what
+/// is wrong, that links to GitHub may be on the wrong lines, and a command to fix it where one
+/// can do no harm.
+fn out_of_step(local: &local::LocalBackend) -> Res<Option<String>> {
+    let Some(out_of_step) = local.out_of_step()? else {
         return Ok(None);
     };
     let mut row = format!(
@@ -189,76 +145,59 @@ fn out_of_step(backend: &dyn PrBackend) -> Res<Option<String>> {
 
 impl PrState {
     pub(crate) fn new(
-        backend: Rc<dyn PrBackend>,
-        version: Option<local::Version>,
+        local: local::LocalBackend,
+        version: local::Version,
         threads: &[Thread],
     ) -> Res<Self> {
-        let walkthroughs = backend
-            .as_local()
-            .map(local::LocalBackend::walkthroughs)
-            .transpose()?
-            .unwrap_or_default();
-        let walkthrough_viewed = backend
-            .as_local()
-            .map(local::LocalBackend::walkthrough_viewed)
-            .transpose()?
-            .unwrap_or_default();
-        let has_fresh_walkthrough = version.is_some_and(|v| {
-            walkthroughs
-                .last()
-                .is_some_and(|w| w.to_oid == v.head.to_string())
-        });
+        let walkthroughs = local.walkthroughs()?;
+        let has_fresh_walkthrough = walkthroughs
+            .last()
+            .is_some_and(|w| w.to_oid == version.head.to_string());
         let initial_view = if has_fresh_walkthrough {
             PrView::Walkthrough
         } else {
             PrView::Full
         };
-        let pushed = backend
-            .as_local()
-            .and_then(|local| local.pushed().ok())
-            .flatten()
-            .is_some();
+        let pushed = local.pushed().ok().flatten().is_some();
         Ok(Self {
-            unpushable: RefCell::new(unpushable(backend.as_ref(), threads)?),
-            viewed: RefCell::new(backend.viewed()?),
-            walkthrough_viewed: RefCell::new(walkthrough_viewed),
+            unpushable: RefCell::new(local.unpushable(threads)?),
+            viewed: RefCell::new(local.viewed()?),
+            walkthrough_viewed: RefCell::new(local.walkthrough_viewed()?),
             walkthrough_spans: RefCell::new(vec![]),
-            version: std::cell::Cell::new(version),
+            version: std::cell::Cell::new(Some(version)),
             git: RefCell::new(None),
-            pending_review: RefCell::new(backend.pending_review()?),
-            out_of_step: RefCell::new(out_of_step(backend.as_ref())?),
-            summary: RefCell::new(summary(backend.as_ref(), version)?),
+            pending_review: RefCell::new(local.pending_review()?),
+            out_of_step: RefCell::new(out_of_step(&local)?),
+            summary: RefCell::new(summary(&local, Some(version))?),
             asking: std::cell::Cell::new(false),
             pushed: std::cell::Cell::new(pushed),
             view: std::cell::Cell::new(initial_view),
             walkthroughs: RefCell::new(walkthroughs),
-            backend,
+            local,
         })
     }
 
     pub(crate) fn reread(&self, threads: &[Thread]) -> Res<()> {
-        *self.unpushable.borrow_mut() = unpushable(self.backend.as_ref(), threads)?;
-        *self.pending_review.borrow_mut() = self.backend.pending_review()?;
-        *self.out_of_step.borrow_mut() = out_of_step(self.backend.as_ref())?;
-        *self.summary.borrow_mut() = summary(self.backend.as_ref(), self.version.get())?;
-        if let Some(local) = self.backend.as_local() {
-            *self.walkthroughs.borrow_mut() = local.walkthroughs()?;
-            *self.walkthrough_viewed.borrow_mut() = local.walkthrough_viewed()?;
-        }
+        *self.unpushable.borrow_mut() = self.local.unpushable(threads)?;
+        *self.pending_review.borrow_mut() = self.local.pending_review()?;
+        *self.out_of_step.borrow_mut() = out_of_step(&self.local)?;
+        *self.summary.borrow_mut() = summary(&self.local, self.version.get())?;
+        *self.walkthroughs.borrow_mut() = self.local.walkthroughs()?;
+        *self.walkthrough_viewed.borrow_mut() = self.local.walkthrough_viewed()?;
         Ok(())
     }
 
-    /// What to give `git diff` for the review's diff: its pinned [`Version`] when local, otherwise
-    /// the backend's.
+    /// What to give `git diff` for the review's diff: its pinned [`local::Version`], or the
+    /// branch's range once that is gone.
     pub fn diff_range(&self) -> Res<String> {
         match self.version.get() {
             Some(version) => Ok(version.range()),
-            None => self.backend.diff_range(),
+            None => self.local.diff_range(),
         }
     }
 
     /// The checkbox drawn before the file at `path` (and optional foreground color): blank for a
-    /// file the backend does not have in the PR, such as one changed by a commit not pushed.
+    /// file the review does not have, such as one changed by a commit not pushed.
     ///
     /// In walkthrough view, per-span checkboxes are local-only (default color) until every span of
     /// that file in the chapter is checked, at which point the file is marked Viewed on GitHub and
@@ -304,9 +243,10 @@ pub(crate) mod cli {
     use super::{
         Side,
         github::{GitHub, GitHubBackend},
-        local::{ListenTarget, LocalBackend},
+        local::LocalBackend,
         workspace::WorkspaceThreads,
     };
+    use crate::threads::messages::{self, Message, Messages};
     use crate::{
         Res,
         cli::{ReviewCommand, ReviewSide, ThreadsCommand},
@@ -321,8 +261,29 @@ pub(crate) mod cli {
     };
 
     enum CliTarget {
-        Workspace(WorkspaceThreads),
+        Workspace(Box<WorkspaceThreads>),
         Pr(Box<LocalBackend>),
+    }
+
+    impl CliTarget {
+        /// The messages to agents about the target's threads.
+        fn messages(&self) -> &Messages {
+            match self {
+                CliTarget::Workspace(ws) => ws.messages(),
+                CliTarget::Pr(pr) => pr.messages(),
+            }
+        }
+
+        /// `message` as `threads listen` prints it, with the thread it is about, or every thread,
+        /// as it was when the message was sent.
+        fn message_markdown(&self, message: &Message) -> Res<String> {
+            let only = message.thread.as_deref();
+            let threads = match self {
+                CliTarget::Workspace(ws) => ws.threads_markdown(only)?,
+                CliTarget::Pr(pr) => pr.threads_markdown(message.version, only)?,
+            };
+            Ok(self.messages().message_markdown(message, &threads, false))
+        }
     }
 
     /// The threads `threads show <args>` shows, as JSON, with what tests check: each comment's id,
@@ -392,12 +353,12 @@ pub(crate) mod cli {
         if let Some(dir) = root {
             let ws = WorkspaceThreads::new(dir.clone(), repo.as_ref())?
                 .with_agent(agent.clone(), session.clone());
-            return Ok(CliTarget::Workspace(ws));
+            return Ok(CliTarget::Workspace(Box::new(ws)));
         }
         if workspace {
             let repo = require_repo(repo)?;
             let ws = WorkspaceThreads::for_repo(&repo)?.with_agent(agent.clone(), session.clone());
-            return Ok(CliTarget::Workspace(ws));
+            return Ok(CliTarget::Workspace(Box::new(ws)));
         }
         if head.is_some() || base.is_some() || !default_workspace {
             let repo = require_repo(repo)?;
@@ -407,7 +368,7 @@ pub(crate) mod cli {
         }
         let repo = require_repo(repo)?;
         let ws = WorkspaceThreads::for_repo(&repo)?.with_agent(agent.clone(), session.clone());
-        Ok(CliTarget::Workspace(ws))
+        Ok(CliTarget::Workspace(Box::new(ws)))
     }
 
     /// Run `delta tui threads <command>`. Works outside a git repository when `--root <dir>` is
@@ -476,7 +437,7 @@ pub(crate) mod cli {
                                 "Workspace files have no old side".to_owned(),
                             ));
                         }
-                        let thread = if let Some((oid, patch_id, subject)) = commit_meta {
+                        let written = if let Some((oid, patch_id, subject)) = commit_meta {
                             ws.add_commit_comment(&oid, &patch_id, &subject, &body)?
                         } else {
                             match (path.as_deref(), line) {
@@ -493,7 +454,7 @@ pub(crate) mod cli {
                             }
                         };
                         if *message {
-                            ws.ask_agent_to_respond(&thread, &body)?;
+                            ws.messages().ask_to_respond(&written.thread, &body, None)?;
                         }
                         Ok(())
                     }
@@ -511,13 +472,17 @@ pub(crate) mod cli {
                                     "PR description has no old side".to_owned(),
                                 ));
                             }
-                            let (_, thread) = pr.start_pr_body_thread(*line, &body)?;
+                            let written = pr.start_pr_body_thread(*line, &body)?;
                             if *message {
-                                pr.ask_agent_to_respond(&thread, &body)?;
+                                pr.messages().ask_to_respond(
+                                    &written.thread,
+                                    &body,
+                                    Some(pr.version()?),
+                                )?;
                             }
                             return Ok(());
                         }
-                        let (_, thread) = match (path.as_deref(), line) {
+                        let written = match (path.as_deref(), line) {
                             (Some(path), Some(line)) => {
                                 let (side, old) = match side {
                                     ReviewSide::New => (Side::New, ""),
@@ -542,7 +507,11 @@ pub(crate) mod cli {
                             }
                         };
                         if *message {
-                            pr.ask_agent_to_respond(&thread, &body)?;
+                            pr.messages().ask_to_respond(
+                                &written.thread,
+                                &body,
+                                Some(pr.version()?),
+                            )?;
                         }
                         Ok(())
                     }
@@ -584,12 +553,9 @@ pub(crate) mod cli {
                                 .to_owned(),
                         ));
                     }
-                    return match target {
-                        CliTarget::Workspace(ws) => ws.answer_message(&body, agent.as_deref()),
-                        CliTarget::Pr(pr) => pr.answer_message(&body, agent.as_deref()),
-                    };
+                    return target.messages().answer(&body, agent.as_deref());
                 };
-                let id = match target {
+                let written = match target {
                     CliTarget::Workspace(ws) => {
                         if *draft {
                             return Err(Error::LocalPr(
@@ -597,22 +563,23 @@ pub(crate) mod cli {
                                     .to_owned(),
                             ));
                         }
-                        let id = ws.add_reply(thread, &body)?;
+                        let written = ws.add_reply(thread, &body)?;
                         if *message {
-                            ws.ask_agent_to_respond(thread, &body)?;
+                            ws.messages().ask_to_respond(thread, &body, None)?;
                         }
-                        id
+                        written
                     }
                     CliTarget::Pr(pr) => {
                         let pr = with_bucket(*pr, *local || (*message && !*draft), *draft);
-                        let id = pr.add_reply(thread, &body)?;
+                        let written = pr.add_reply(thread, &body)?;
                         if *message {
-                            pr.ask_agent_to_respond(thread, &body)?;
+                            pr.messages()
+                                .ask_to_respond(thread, &body, Some(pr.version()?))?;
                         }
-                        id
+                        written
                     }
                 };
-                writeln!(out, "{id}")
+                writeln!(out, "{}", written.comment)
                     .map_err(|e| Error::LocalPr(format!("Couldn't print the reply's id: {e}")))
             }
             ThreadsCommand::Progress {
@@ -636,18 +603,16 @@ pub(crate) mod cli {
                     agent_session,
                     false,
                 )?;
+                let messages = target.messages();
                 if *done {
-                    return match target {
-                        CliTarget::Workspace(ws) => ws.finish_progress(),
-                        CliTarget::Pr(pr) => pr.finish_review_progress(),
-                    };
+                    return messages.finish_whole();
                 }
                 let body = read_body(input, "progress")?;
-                match (target, thread) {
-                    (CliTarget::Workspace(ws), Some(thread)) => ws.progress(thread, &body),
-                    (CliTarget::Pr(pr), Some(thread)) => pr.progress(thread, &body),
-                    (CliTarget::Workspace(ws), None) => ws.whole_progress(&body, agent.as_deref()),
-                    (CliTarget::Pr(pr), None) => pr.review_progress(&body, agent.as_deref()),
+                match thread {
+                    Some(thread) => {
+                        messages.progress(thread, &body, agent.as_deref(), agent_session.as_deref())
+                    }
+                    None => messages.whole_progress(&body, agent.as_deref()),
                 }
             }
             ThreadsCommand::Edit {
@@ -742,11 +707,11 @@ pub(crate) mod cli {
                 base,
             } => {
                 let mut _listener = None;
-                let targets: Vec<ListenTarget> = if let Some(dir) = root {
-                    vec![ListenTarget::Workspace(WorkspaceThreads::new(
+                let targets: Vec<CliTarget> = if let Some(dir) = root {
+                    vec![CliTarget::Workspace(Box::new(WorkspaceThreads::new(
                         dir.clone(),
                         repo.as_ref(),
-                    )?)]
+                    )?))]
                 } else if *workspace {
                     let repo = require_repo(repo)?;
                     if let Ok(head_branch) = super::local::current_branch(&repo) {
@@ -758,7 +723,9 @@ pub(crate) mod cli {
                             agent_session.clone(),
                         )?);
                     }
-                    vec![ListenTarget::Workspace(WorkspaceThreads::for_repo(&repo)?)]
+                    vec![CliTarget::Workspace(Box::new(WorkspaceThreads::for_repo(
+                        &repo,
+                    )?))]
                 } else {
                     let repo = Rc::new(require_repo(repo)?);
                     let pr_target = || {
@@ -783,17 +750,18 @@ pub(crate) mod cli {
                         )?);
                     }
                     if head.is_some() || base.is_some() {
-                        vec![ListenTarget::Pr(Box::new(pr_target()?))]
+                        vec![CliTarget::Pr(Box::new(pr_target()?))]
                     } else {
-                        let ws = ListenTarget::Workspace(WorkspaceThreads::for_repo(&repo)?);
+                        let ws = CliTarget::Workspace(Box::new(WorkspaceThreads::for_repo(&repo)?));
                         match pr_target() {
-                            Ok(pr) => vec![ws, ListenTarget::Pr(Box::new(pr))],
+                            Ok(pr) => vec![ws, CliTarget::Pr(Box::new(pr))],
                             Err(Error::NoPrToReview(_)) => vec![ws],
                             Err(e) => return Err(e),
                         }
                     }
                 };
-                let messages = super::local::wait_for_messages(&targets, agent.as_deref())?;
+                let watched: Vec<&Messages> = targets.iter().map(CliTarget::messages).collect();
+                let messages = messages::wait(&watched, agent.as_deref())?;
                 // Made waiting again if they can't be printed, so that none is lost.
                 let printed = messages
                     .iter()
@@ -811,7 +779,7 @@ pub(crate) mod cli {
                             .filter(|(at, _)| *at == i)
                             .map(|(_, message)| message.clone())
                             .collect();
-                        target.undeliver(&taken)?;
+                        target.messages().undeliver(&taken)?;
                     }
                     return Err(e);
                 }
@@ -929,7 +897,7 @@ pub(crate) mod cli {
             } => {
                 let pr = pr_by(repo, Arc::clone(&github), head, base, &None, &None)?;
                 if *done {
-                    pr.finish_review_progress()
+                    pr.messages().finish_whole()
                 } else {
                     let body = match message {
                         Some(msg) => msg.clone(),
@@ -941,7 +909,7 @@ pub(crate) mod cli {
                             buf
                         }
                     };
-                    pr.review_progress(&body, agent.as_deref())
+                    pr.messages().whole_progress(&body, agent.as_deref())
                 }
             }
         }

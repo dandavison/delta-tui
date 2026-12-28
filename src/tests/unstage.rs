@@ -71,3 +71,22 @@ fn unstage_selected_lines() {
         "testing\ntesttest\nweehooo\nblrergh\n"
     );
 }
+
+/// Unstaging a renamed file unstages both its paths: the new one's addition and the old one's
+/// removal.
+#[test]
+fn unstage_renamed_file() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "old.txt", "testing\ntesttest\n");
+    run(&ctx.dir, &["git", "mv", "old.txt", "new.txt"]);
+
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys("jju"));
+
+    assert_eq!(
+        run(&ctx.dir, &["git", "diff", "--cached", "--name-status"]),
+        "",
+        "{}",
+        ctx.redact_buffer()
+    );
+}

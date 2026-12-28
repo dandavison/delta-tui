@@ -7,6 +7,10 @@ pub struct Style {
     pub bg: Option<Color>,
     pub add_modifier: Modifier,
     pub sub_modifier: Modifier,
+    /// Whether the text cursor is on this text's first char: the text is drawn as the rest of
+    /// the style says, and the terminal's own cursor is shown there, in the shape the user's
+    /// terminal gives it.
+    pub cursor: bool,
 }
 
 impl Style {
@@ -16,6 +20,15 @@ impl Style {
             bg: None,
             add_modifier: Modifier::empty(),
             sub_modifier: Modifier::empty(),
+            cursor: false,
+        }
+    }
+
+    /// The text cursor, on text otherwise drawn in the default style.
+    pub const fn cursor() -> Self {
+        Style {
+            cursor: true,
+            ..Style::new()
         }
     }
 
@@ -28,6 +41,7 @@ impl Style {
         self.add_modifier.insert(other.add_modifier);
         self.sub_modifier.remove(other.add_modifier);
         self.sub_modifier.insert(other.sub_modifier);
+        self.cursor |= other.cursor;
 
         self
     }

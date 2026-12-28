@@ -2,34 +2,15 @@ use fuzzy_matcher::FuzzyMatcher;
 use fuzzy_matcher::skim::SkimMatcherV2;
 use std::borrow::Cow;
 
-use crate::item_data::Ref;
-use crate::item_data::Rev;
 use crate::ops::Op;
 use crate::text_input::TextInput;
-
-/// Data that can be selected in a picker
-#[derive(Debug, Clone, PartialEq)]
-pub enum PickerData {
-    /// A selected item value
-    Item(String),
-    /// Custom user input (literal text from input field)
-    CustomInput(String),
-}
-
-impl PickerData {
-    pub fn display(&self) -> &str {
-        match self {
-            PickerData::Item(s) | PickerData::CustomInput(s) => s,
-        }
-    }
-}
 
 /// What a picker whose items can be given keys ended with.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Picked {
-    Item(PickerData),
+    Item(String),
     /// The item was given this key, rather than picked.
-    KeySet(char, PickerData),
+    KeySet(char, String),
 }
 
 /// An item in the picker list
@@ -37,18 +18,18 @@ pub(crate) enum Picked {
 pub struct PickerItem {
     /// The text to display and match against
     pub display: Cow<'static, str>,
-    /// Associated data
-    pub data: PickerData,
+    /// What picking the item gives.
+    pub value: String,
     /// Whether moving through a picker shown as one row stops here. The list
     /// always does.
     pub in_one_row: bool,
 }
 
 impl PickerItem {
-    pub fn new(display: impl Into<Cow<'static, str>>, data: PickerData) -> Self {
+    pub fn new(display: impl Into<Cow<'static, str>>, value: impl Into<String>) -> Self {
         Self {
             display: display.into(),
-            data,
+            value: value.into(),
             in_one_row: true,
         }
     }
@@ -85,7 +66,7 @@ pub enum PickerStatus {
 
 /// State of the picker component
 pub struct PickerState {
-    /// All available items (excluding custom input)
+    /// All available items
     items: Vec<PickerItem>,
     /// Filtered and sorted indices based on current pattern
     filtered_indices: Vec<usize>,
@@ -99,10 +80,6 @@ pub struct PickerState {
     pub prompt_text: Cow<'static, str>,
     /// Current status
     status: PickerStatus,
-    /// Allow user to input custom value not in the list
-    allow_custom_input: bool,
-    /// Custom input item (separate from items list)
-    custom_input_item: Option<PickerItem>,
     /// Whether a letter gives the selected item a key, rather than filtering.
     assigns_keys: bool,
     /// For a picker that can be shown as one row, whether it is: the selected
@@ -132,21 +109,9 @@ impl Grid {
     }
 }
 
-pub(crate) struct PickerParams<'a> {
-    pub(crate) prompt: Cow<'static, str>,
-    pub(crate) refs: &'a [Ref],
-    pub(crate) exclude_ref: Option<Ref>,
-    pub(crate) default: Option<Rev>,
-    pub(crate) allow_custom_input: bool,
-}
-
 impl PickerState {
     /// Create a new picker with items
-    pub fn new(
-        prompt: impl Into<Cow<'static, str>>,
-        items: Vec<PickerItem>,
-        allow_custom_input: bool,
-    ) -> Self {
+    pub fn new(prompt: impl Into<Cow<'static, str>>, items: Vec<PickerItem>) -> Self {
         let mut state = Self {
             items: items.clone(),
             filtered_indices: Vec::new(),
@@ -155,8 +120,6 @@ impl PickerState {
             matcher: SkimMatcherV2::default(),
             prompt_text: prompt.into(),
             status: PickerStatus::Active,
-            allow_custom_input,
-            custom_input_item: None,
             assigns_keys: false,
             one_row: None,
             grid: None,
@@ -289,71 +252,6 @@ impl PickerState {
         self.status = PickerStatus::KeySet(key);
     }
 
-    /// Create a picker showing only local branches by shorthand name.
-    /// The default branch (if any) is listed first. The exclude_ref is omitted.
-    pub(crate) fn with_branches(params: PickerParams) -> Self {
-        let default_name = params.default.as_ref().map(|r| r.shorthand().to_string());
-        let exclude_name = params
-            .exclude_ref
-            .as_ref()
-            .map(|r| r.shorthand().to_string());
-
-        let items = default_name
-            .iter()
-            .map(|name| PickerItem::new(name.clone(), PickerData::Item(name.clone())))
-            .chain(
-                params
-                    .refs
-                    .iter()
-                    .filter(|r| matches!(r, Ref::Head(_)))
-                    .filter(|r| exclude_name.as_deref().is_none_or(|e| e != r.shorthand()))
-                    .filter(|r| default_name.as_deref().is_none_or(|d| d != r.shorthand()))
-                    .map(|r| {
-                        let name = r.shorthand().to_string();
-                        PickerItem::new(name.clone(), PickerData::Item(name))
-                    }),
-            )
-            .collect();
-
-        Self::new(params.prompt, items, params.allow_custom_input)
-    }
-
-    /// Create a picker from refs. Tags are prefixed with "tag: " in display.
-    /// The default ref (if any) is listed first. The exclude_ref is omitted.
-    pub(crate) fn with_refs(params: PickerParams) -> Self {
-        let ref_to_item = |r: &Ref| {
-            let (display, refname) = match r {
-                Ref::Tag(name) => (format!("tag: {}", name), r.to_full_refname()),
-                _ => (r.shorthand().to_string(), r.shorthand().to_string()),
-            };
-            PickerItem::new(display, PickerData::Item(refname))
-        };
-
-        let default_item = params.default.as_ref().map(|default| match default {
-            Rev::Ref(r) => ref_to_item(r),
-            Rev::Commit(c) => PickerItem::new(c.clone(), PickerData::Item(c.clone())),
-        });
-
-        let items = default_item
-            .into_iter()
-            .chain(
-                params
-                    .refs
-                    .iter()
-                    .filter(|r| {
-                        params.exclude_ref.as_ref().is_none_or(|e| e != *r)
-                            && params.default.as_ref().is_none_or(|d| match d {
-                                Rev::Ref(d) => d != *r,
-                                _ => true,
-                            })
-                    })
-                    .map(ref_to_item),
-            )
-            .collect();
-
-        Self::new(params.prompt, items, params.allow_custom_input)
-    }
-
     /// Get current input pattern
     pub fn pattern(&self) -> &str {
         &self.input_state.value
@@ -366,7 +264,6 @@ impl PickerState {
         if pattern.is_empty() {
             // Show all items when no pattern
             self.filtered_indices = (0..self.items.len()).collect();
-            self.custom_input_item = None;
         } else {
             // Fuzzy match and sort by score
             let mut matches: Vec<MatchResult> = self
@@ -383,53 +280,26 @@ impl PickerState {
             matches.sort_by_key(|b| std::cmp::Reverse(b.score));
 
             self.filtered_indices = matches.into_iter().map(|m| m.index).collect();
-
-            // Create custom input item if enabled
-            if self.allow_custom_input {
-                self.custom_input_item = Some(PickerItem::new(
-                    pattern.clone(),
-                    PickerData::CustomInput(pattern),
-                ));
-            } else {
-                self.custom_input_item = None;
-            }
         }
 
         // Reset cursor if out of bounds
-        let total_count = self.filtered_indices.len()
-            + if self.custom_input_item.is_some() {
-                1
-            } else {
-                0
-            };
-        if self.cursor >= total_count {
+        if self.cursor >= self.filtered_indices.len() {
             self.cursor = 0;
         }
     }
 
     /// Get the currently selected item, if any
     pub fn selected(&self) -> Option<&PickerItem> {
-        // Check if cursor is on custom input item (always at the end)
-        if self.cursor == self.filtered_indices.len() {
-            return self.custom_input_item.as_ref();
-        }
-
         self.filtered_indices
             .get(self.cursor)
             .and_then(|&i| self.items.get(i))
     }
 
     /// Get all filtered items with their original indices
-    /// Custom input item (if present) is always last with index usize::MAX
     pub fn filtered_items(&self) -> impl Iterator<Item = (usize, &PickerItem)> {
         self.filtered_indices
             .iter()
             .filter_map(|&i| self.items.get(i).map(|item| (i, item)))
-            .chain(
-                self.custom_input_item
-                    .as_ref()
-                    .map(|item| (usize::MAX, item)),
-            )
     }
 
     /// Move cursor to next item, in a grid the next in its column.
@@ -466,15 +336,11 @@ impl PickerState {
     /// the list, and in one row only those [`PickerItem::in_one_row`]. If there
     /// is none, it stays where it is.
     fn step(&mut self, step: impl Fn(usize, usize) -> usize) {
-        let total = self.filtered_indices.len() + usize::from(self.custom_input_item.is_some());
+        let total = self.filtered_indices.len();
         let mut cursor = self.cursor;
         for _ in 0..total {
             cursor = step(cursor, total);
-            let stops = !self.is_one_row()
-                || self
-                    .filtered_indices
-                    .get(cursor)
-                    .is_none_or(|&i| self.items[i].in_one_row);
+            let stops = !self.is_one_row() || self.items[self.filtered_indices[cursor]].in_one_row;
             if stops {
                 self.cursor = cursor;
                 return;
@@ -537,11 +403,6 @@ impl PickerState {
             return None;
         }
 
-        // Don't highlight custom input items (marked with usize::MAX)
-        if item_index == usize::MAX {
-            return None;
-        }
-
         let item = self.items.get(item_index)?;
         let mut indices = vec![];
         for word in pattern.split_whitespace() {
@@ -581,11 +442,13 @@ impl PickerState {
     }
 
     /// Check if picker is done
+    #[cfg(test)]
     pub fn is_done(&self) -> bool {
         self.status == PickerStatus::Done
     }
 
     /// Check if picker is cancelled
+    #[cfg(test)]
     pub fn is_cancelled(&self) -> bool {
         self.status == PickerStatus::Cancelled
     }
@@ -598,34 +461,25 @@ mod tests {
 
     fn create_test_items() -> Vec<PickerItem> {
         vec![
-            PickerItem::new("main", PickerData::Item("main".to_string())),
-            PickerItem::new("develop", PickerData::Item("develop".to_string())),
-            PickerItem::new("feature/test", PickerData::Item("feature/test".to_string())),
-            PickerItem::new("feature/new", PickerData::Item("feature/new".to_string())),
-            PickerItem::new("bugfix/123", PickerData::Item("bugfix/123".to_string())),
+            PickerItem::new("main", "main".to_string()),
+            PickerItem::new("develop", "develop".to_string()),
+            PickerItem::new("feature/test", "feature/test".to_string()),
+            PickerItem::new("feature/new", "feature/new".to_string()),
+            PickerItem::new("bugfix/123", "bugfix/123".to_string()),
         ]
     }
 
     #[test]
-    fn test_picker_data_display() {
-        let revision = PickerData::Item("main".to_string());
-        assert_eq!(revision.display(), "main");
-
-        let custom = PickerData::CustomInput("custom".to_string());
-        assert_eq!(custom.display(), "custom");
-    }
-
-    #[test]
     fn test_picker_item_new() {
-        let item = PickerItem::new("main", PickerData::Item("main".to_string()));
+        let item = PickerItem::new("main", "main");
         assert_eq!(item.display.as_ref(), "main");
-        assert_eq!(item.data.display(), "main");
+        assert_eq!(item.value, "main");
     }
 
     #[test]
-    fn test_picker_state_new_without_custom_input() {
+    fn test_picker_state_new() {
         let items = create_test_items();
-        let state = PickerState::new("Select branch", items.clone(), false);
+        let state = PickerState::new("Select branch", items.clone());
 
         assert_eq!(state.prompt_text.as_ref(), "Select branch");
         assert_eq!(state.total_items(), 5);
@@ -633,22 +487,12 @@ mod tests {
         assert_eq!(state.cursor(), 0);
         assert_eq!(state.pattern(), "");
         assert_eq!(state.status(), &PickerStatus::Active);
-        assert!(!state.allow_custom_input);
-    }
-
-    #[test]
-    fn test_picker_state_new_with_custom_input() {
-        let items = create_test_items();
-        let state = PickerState::new("Select branch", items, true);
-
-        assert!(state.allow_custom_input);
-        assert_eq!(state.custom_input_item, None); // No custom item when pattern is empty
     }
 
     #[test]
     fn test_empty_pattern_shows_all_items() {
         let items = create_test_items();
-        let state = PickerState::new("Select", items, false);
+        let state = PickerState::new("Select", items);
 
         assert_eq!(state.filtered_count(), 5);
         assert_eq!(state.filtered_indices, vec![0, 1, 2, 3, 4]);
@@ -657,7 +501,7 @@ mod tests {
     #[test]
     fn test_fuzzy_filtering() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         state
             .input_state
@@ -699,10 +543,7 @@ mod tests {
     /// The pattern is edited with readline's keys, as a prompt's line is.
     #[test]
     fn the_pattern_is_edited_with_readlines_keys() {
-        let mut state = typed(
-            PickerState::new("Open file", vec![], false),
-            "chasm lib act",
-        );
+        let mut state = typed(PickerState::new("Open file", vec![]), "chasm lib act");
         let mut key = |code: KeyCode, modifiers: KeyModifiers| {
             state
                 .input_state
@@ -734,11 +575,11 @@ mod tests {
             "service/history/activity.go",
         ]
         .into_iter()
-        .map(|path| PickerItem::new(path, PickerData::Item(path.to_owned())))
+        .map(|path| PickerItem::new(path, path.to_owned()))
         .collect();
 
         let matched = |pattern: &str| -> Vec<String> {
-            typed(PickerState::new("Open file", items.clone(), false), pattern)
+            typed(PickerState::new("Open file", items.clone()), pattern)
                 .filtered_items()
                 .map(|(_, item)| item.display.to_string())
                 .collect()
@@ -747,7 +588,7 @@ mod tests {
         // Its letters are in "service/history/activity.go" too, but scattered.
         assert_eq!(matched("act cha")[0], "chasm/lib/activity.go");
 
-        let state = typed(PickerState::new("Open file", items, false), "cha act");
+        let state = typed(PickerState::new("Open file", items), "cha act");
         let highlighted = state.match_indices(0).unwrap();
         assert!(highlighted.contains(&0), "{highlighted:?}");
         assert!(highlighted.contains(&10), "{highlighted:?}");
@@ -757,12 +598,12 @@ mod tests {
     fn test_fuzzy_filtering_sorts_by_score() {
         // Create items with varying match quality for pattern "feat"
         let items = vec![
-            PickerItem::new("feat", PickerData::Item("feat".to_string())), // Exact match
-            PickerItem::new("feature", PickerData::Item("feature".to_string())), // Prefix match
-            PickerItem::new("feature/test", PickerData::Item("feature/test".to_string())), // Prefix with more chars
-            PickerItem::new("fix-eat-bug", PickerData::Item("fix-eat-bug".to_string())), // Scattered match
+            PickerItem::new("feat", "feat".to_string()), // Exact match
+            PickerItem::new("feature", "feature".to_string()), // Prefix match
+            PickerItem::new("feature/test", "feature/test".to_string()), // Prefix with more chars
+            PickerItem::new("fix-eat-bug", "fix-eat-bug".to_string()), // Scattered match
         ];
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         // Type "feat" pattern
         state
@@ -796,12 +637,12 @@ mod tests {
     #[test]
     fn test_case_insensitive_matching() {
         let items = vec![
-            PickerItem::new("Feature", PickerData::Item("Feature".to_string())),
-            PickerItem::new("feature", PickerData::Item("feature".to_string())),
-            PickerItem::new("FEATURE", PickerData::Item("FEATURE".to_string())),
+            PickerItem::new("Feature", "Feature".to_string()),
+            PickerItem::new("feature", "feature".to_string()),
+            PickerItem::new("FEATURE", "FEATURE".to_string()),
         ];
 
-        let mut state = PickerState::new("Select item", items, false);
+        let mut state = PickerState::new("Select item", items);
 
         state
             .input_state
@@ -821,7 +662,7 @@ mod tests {
     #[test]
     fn test_no_matches() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         state
             .input_state
@@ -839,77 +680,9 @@ mod tests {
     }
 
     #[test]
-    fn test_custom_input_creation() {
-        let items = create_test_items();
-        let mut state = PickerState::new("Select", items, true);
-
-        // Use pattern "fea" which matches feature/test and feature/new
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::empty()));
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::empty()));
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::empty()));
-        state.update_filter();
-
-        // Custom input item should be created
-        assert!(state.custom_input_item.is_some());
-
-        // Should have multiple regular matches + custom input
-        let filtered: Vec<_> = state.filtered_items().collect();
-        assert!(filtered.len() >= 3); // At least 2 feature items + bugfix + custom input
-
-        // Custom input should be last in filtered items
-        let last = filtered.last().unwrap();
-        assert_eq!(last.0, usize::MAX);
-        assert_eq!(last.1.display.as_ref(), "fea");
-    }
-
-    #[test]
-    fn test_custom_input_not_created_when_disabled() {
-        let items = create_test_items();
-        let mut state = PickerState::new("Select", items, false);
-
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::empty()));
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::empty()));
-        state.update_filter();
-
-        assert!(state.custom_input_item.is_none());
-    }
-
-    #[test]
-    fn test_custom_input_not_created_on_empty_pattern() {
-        let items = create_test_items();
-        let mut state = PickerState::new("Select", items, true);
-
-        // Start with no input
-        assert!(state.custom_input_item.is_none());
-
-        // Add then remove input
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::empty()));
-        state.update_filter();
-        assert!(state.custom_input_item.is_some());
-
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Backspace, KeyModifiers::empty()));
-        state.update_filter();
-        assert!(state.custom_input_item.is_none());
-    }
-
-    #[test]
     fn test_cursor_next() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         assert_eq!(state.cursor(), 0);
 
@@ -923,7 +696,7 @@ mod tests {
     #[test]
     fn test_cursor_next_wraps_around() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         // Move to end
         for _ in 0..5 {
@@ -937,7 +710,7 @@ mod tests {
     #[test]
     fn test_cursor_previous() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         state.next();
         state.next();
@@ -953,7 +726,7 @@ mod tests {
     #[test]
     fn test_cursor_previous_wraps_around() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         assert_eq!(state.cursor(), 0);
 
@@ -963,91 +736,9 @@ mod tests {
     }
 
     #[test]
-    fn test_cursor_with_custom_input() {
-        let items = create_test_items();
-        let mut state = PickerState::new("Select", items, true);
-
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::empty()));
-        state.update_filter();
-
-        // 3 matched items (feature/test, feature/new, bugfix/123) + 1 custom input = 4 total
-        assert_eq!(state.cursor(), 0);
-
-        state.next();
-        assert_eq!(state.cursor(), 1);
-
-        state.next();
-        assert_eq!(state.cursor(), 2);
-
-        state.next();
-        assert_eq!(state.cursor(), 3); // Custom input position
-
-        state.next();
-        assert_eq!(state.cursor(), 0); // Wrapped around forward
-
-        state.previous();
-        assert_eq!(state.cursor(), 3); // Wrapped around backward to custom input
-    }
-
-    #[test]
-    fn test_navigation_with_custom_input_at_end() {
-        let items = vec![
-            PickerItem::new("feature/a", PickerData::Item("feature/a".to_string())),
-            PickerItem::new("feature/b", PickerData::Item("feature/b".to_string())),
-        ];
-
-        let mut state = PickerState::new("Select", items, true);
-
-        // Type "feat" to get matches + custom input
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::empty()));
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('e'), KeyModifiers::empty()));
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::empty()));
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::empty()));
-        state.update_filter();
-
-        // Should have 2 matches + custom input = 3 total
-        assert_eq!(state.filtered_count(), 2);
-        assert_eq!(state.cursor(), 0);
-
-        // Navigate to first match
-        let selected = state.selected().unwrap();
-        match &selected.data {
-            PickerData::Item(_) => {}
-            _ => panic!("Expected first item to be a revision"),
-        }
-
-        // Navigate to second match
-        state.next();
-        assert_eq!(state.cursor(), 1);
-
-        // Navigate to custom input (last item)
-        state.next();
-        assert_eq!(state.cursor(), 2);
-        let selected = state.selected().unwrap();
-        match &selected.data {
-            PickerData::CustomInput(s) => assert_eq!(s, "feat"),
-            _ => panic!("Expected custom input at end"),
-        }
-
-        // Wrap around to first
-        state.next();
-        assert_eq!(state.cursor(), 0);
-    }
-
-    #[test]
     fn test_cursor_resets_when_filter_reduces_items() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         // Move cursor to position 4
         for _ in 0..4 {
@@ -1069,15 +760,10 @@ mod tests {
     fn test_scroll_through_many_items() {
         // Create 20 items to test scrolling behavior
         let items: Vec<_> = (0..20)
-            .map(|i| {
-                PickerItem::new(
-                    format!("branch-{:02}", i),
-                    PickerData::Item(format!("branch-{:02}", i)),
-                )
-            })
+            .map(|i| PickerItem::new(format!("branch-{:02}", i), format!("branch-{:02}", i)))
             .collect();
 
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         // Start at first item
         assert_eq!(state.cursor(), 0);
@@ -1106,13 +792,13 @@ mod tests {
     #[test]
     fn test_navigation_after_filtering() {
         let items = vec![
-            PickerItem::new("feature/a", PickerData::Item("feature/a".to_string())),
-            PickerItem::new("feature/b", PickerData::Item("feature/b".to_string())),
-            PickerItem::new("main", PickerData::Item("main".to_string())),
-            PickerItem::new("develop", PickerData::Item("develop".to_string())),
+            PickerItem::new("feature/a", "feature/a".to_string()),
+            PickerItem::new("feature/b", "feature/b".to_string()),
+            PickerItem::new("main", "main".to_string()),
+            PickerItem::new("develop", "develop".to_string()),
         ];
 
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         // Filter to get only feature/* branches
         state
@@ -1146,7 +832,7 @@ mod tests {
     #[test]
     fn test_selected_returns_correct_item() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         let selected = state.selected().unwrap();
         assert_eq!(selected.display.as_ref(), "main");
@@ -1160,7 +846,7 @@ mod tests {
     #[test]
     fn test_selected_with_filter() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         state
             .input_state
@@ -1173,66 +859,9 @@ mod tests {
     }
 
     #[test]
-    fn test_selected_returns_custom_input() {
-        let items = create_test_items();
-        let mut state = PickerState::new("Select", items, true);
-
-        // Use a pattern that doesn't match any items
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::empty()));
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::empty()));
-        state.update_filter();
-
-        // No matches, only custom input at cursor 0
-        assert_eq!(state.cursor(), 0);
-        assert_eq!(state.selected().unwrap().display.as_ref(), "qq");
-    }
-
-    #[test]
-    fn test_select_custom_input() {
-        let items = create_test_items();
-        let mut state = PickerState::new("Select", items, true);
-
-        // Type a pattern that doesn't match anything
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::empty()));
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::empty()));
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('z'), KeyModifiers::empty()));
-        state.update_filter();
-
-        // Should have no matches but custom input
-        assert_eq!(state.filtered_count(), 0);
-        assert!(state.custom_input_item.is_some());
-
-        // Cursor should be at custom input (position 0 since no other items)
-        assert_eq!(state.cursor(), 0);
-
-        // Selected item should be the custom input
-        let selected = state.selected().unwrap();
-        assert_eq!(selected.display, "xyz");
-        match &selected.data {
-            PickerData::CustomInput(s) => assert_eq!(s, "xyz"),
-            _ => panic!("Expected CustomInput"),
-        }
-
-        // Mark as done
-        state.done();
-        assert!(state.is_done());
-        assert_eq!(state.status(), &PickerStatus::Done);
-    }
-
-    #[test]
     fn test_filtered_items_order() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select", items, true);
+        let mut state = PickerState::new("Select", items);
 
         state
             .input_state
@@ -1241,17 +870,13 @@ mod tests {
 
         let indices: Vec<_> = state.filtered_items().map(|(idx, _)| idx).collect();
 
-        // Verify normal item indices followed by custom input
-        assert_eq!(indices[0], 2); // feature/test
-        assert_eq!(indices[1], 3); // feature/new
-        assert_eq!(indices[2], 4); // bugfix/123
-        assert_eq!(indices[3], usize::MAX); // custom input
+        assert_eq!(indices, [2, 3, 4]); // feature/test, feature/new, bugfix/123
     }
 
     #[test]
     fn test_match_indices_with_pattern() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         state
             .input_state
@@ -1275,31 +900,16 @@ mod tests {
     #[test]
     fn test_match_indices_empty_pattern() {
         let items = create_test_items();
-        let state = PickerState::new("Select", items, false);
+        let state = PickerState::new("Select", items);
 
         let indices = state.match_indices(0);
         assert!(indices.is_none());
     }
 
     #[test]
-    fn test_match_indices_custom_input_returns_none() {
-        let items = create_test_items();
-        let mut state = PickerState::new("Select", items, true);
-
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::empty()));
-        state.update_filter();
-
-        // usize::MAX is used for custom input items
-        let indices = state.match_indices(usize::MAX);
-        assert!(indices.is_none());
-    }
-
-    #[test]
     fn test_status_transitions() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         assert_eq!(state.status(), &PickerStatus::Active);
         assert!(!state.is_done());
@@ -1314,7 +924,7 @@ mod tests {
     #[test]
     fn test_status_cancelled() {
         let items = create_test_items();
-        let mut state = PickerState::new("Select", items, false);
+        let mut state = PickerState::new("Select", items);
 
         state.cancel();
         assert_eq!(state.status(), &PickerStatus::Cancelled);
@@ -1324,7 +934,7 @@ mod tests {
 
     #[test]
     fn test_empty_items_list() {
-        let state = PickerState::new("Select", vec![], false);
+        let state = PickerState::new("Select", vec![]);
 
         assert_eq!(state.total_items(), 0);
         assert_eq!(state.filtered_count(), 0);
@@ -1333,24 +943,8 @@ mod tests {
     }
 
     #[test]
-    fn test_empty_items_with_custom_input() {
-        let mut state = PickerState::new("Select", vec![], true);
-
-        state
-            .input_state
-            .handle_key_event(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::empty()));
-        state.update_filter();
-
-        assert_eq!(state.total_items(), 0);
-        assert_eq!(state.filtered_count(), 0);
-        assert!(state.custom_input_item.is_some());
-
-        assert_eq!(state.selected().unwrap().display.as_ref(), "a");
-    }
-
-    #[test]
     fn test_cursor_navigation_empty_list() {
-        let mut state = PickerState::new("Select", vec![], false);
+        let mut state = PickerState::new("Select", vec![]);
 
         state.next();
         assert_eq!(state.cursor(), 0);
@@ -1361,11 +955,8 @@ mod tests {
 
     #[test]
     fn test_single_item_navigation() {
-        let items = vec![PickerItem::new(
-            "only",
-            PickerData::Item("only".to_string()),
-        )];
-        let mut state = PickerState::new("Select", items, false);
+        let items = vec![PickerItem::new("only", "only".to_string())];
+        let mut state = PickerState::new("Select", items);
 
         assert_eq!(state.cursor(), 0);
 
@@ -1374,259 +965,5 @@ mod tests {
 
         state.previous();
         assert_eq!(state.cursor(), 0); // Wraps to same item
-    }
-
-    #[test]
-    fn test_with_refs_basic_sorting() {
-        // Test that items are sorted as: default -> branches -> tags -> remotes
-        let refs = &[
-            Ref::Tag("v1.0.0".to_string()),
-            Ref::Remote("origin/main".to_string()),
-            Ref::Head("feature".to_string()),
-            Ref::Head("main".to_string()),
-            Ref::Tag("v2.0.0".to_string()),
-        ];
-
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: None,
-            default: None,
-            allow_custom_input: false,
-        });
-
-        let items: Vec<_> = state
-            .filtered_items()
-            .map(|(_, item)| item.display.as_ref())
-            .collect();
-
-        // Order is preserved from input
-        assert_eq!(
-            items,
-            &[
-                "tag: v1.0.0",
-                "origin/main",
-                "feature",
-                "main",
-                "tag: v2.0.0"
-            ]
-        )
-    }
-
-    #[test]
-    fn test_with_refs_empty_list() {
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs: &[],
-            exclude_ref: None,
-            default: None,
-            allow_custom_input: false,
-        });
-
-        assert_eq!(state.total_items(), 0);
-        assert_eq!(state.filtered_count(), 0);
-        assert!(state.selected().is_none());
-    }
-
-    #[test]
-    fn test_with_refs_with_default() {
-        // Test that default ref is shown first
-        let refs = &[
-            Ref::Head("feature".to_string()),
-            Ref::Head("main".to_string()),
-            Ref::Tag("v1.0.0".to_string()),
-        ];
-
-        let default = Some(Rev::Ref(Ref::Head("main".to_string())));
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: None,
-            default,
-            allow_custom_input: false,
-        });
-
-        let items: Vec<_> = state
-            .filtered_items()
-            .map(|(_, item)| item.display.as_ref())
-            .collect();
-
-        // Default should be first, then remaining in input order
-        assert_eq!(&items, &["main", "feature", "tag: v1.0.0"]);
-    }
-
-    #[test]
-    fn test_with_refs_exclude_ref() {
-        // Test that excluded ref is not shown
-        let refs = &[
-            Ref::Head("feature".to_string()),
-            Ref::Head("main".to_string()),
-            Ref::Tag("v1.0.0".to_string()),
-        ];
-
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: Some(Ref::Head("main".to_string())),
-            default: None,
-            allow_custom_input: false,
-        });
-
-        let items: Vec<_> = state
-            .filtered_items()
-            .map(|(_, item)| item.display.as_ref())
-            .collect();
-
-        // main should be excluded
-        assert_eq!(&items, &["feature", "tag: v1.0.0"])
-    }
-
-    #[test]
-    fn test_with_refs_duplicate_names() {
-        // Tag and branch with same name are disambiguated by "tag: " prefix
-        let refs = &[
-            Ref::Head("v1.0.0".to_string()),
-            Ref::Tag("v1.0.0".to_string()),
-            Ref::Head("main".to_string()),
-        ];
-
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: None,
-            default: None,
-            allow_custom_input: false,
-        });
-
-        let items: Vec<_> = state
-            .filtered_items()
-            .map(|(_, item)| item.display.as_ref())
-            .collect();
-
-        assert_eq!(&items, &["v1.0.0", "tag: v1.0.0", "main"])
-    }
-
-    #[test]
-    fn test_with_refs_duplicate_with_default() {
-        // Tag default shown with "tag: " prefix
-        let refs = &[
-            Ref::Head("v1.0.0".to_string()),
-            Ref::Tag("v1.0.0".to_string()),
-            Ref::Head("main".to_string()),
-        ];
-
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: None,
-            default: Some(Rev::Ref(Ref::Tag("v1.0.0".to_string()))),
-            allow_custom_input: false,
-        });
-
-        let items: Vec<_> = state
-            .filtered_items()
-            .map(|(_, item)| item.display.as_ref())
-            .collect();
-
-        assert_eq!(items, &["tag: v1.0.0", "v1.0.0", "main"])
-    }
-
-    #[test]
-    fn test_with_refs_exclude_and_default_same() {
-        // Test when exclude and default are the same
-        // The implementation adds default first, then filters exclude from remaining items
-        // So if default == exclude, default is still added, then exclude filters it from the rest
-        let refs = &[
-            Ref::Head("feature".to_string()),
-            Ref::Head("main".to_string()),
-        ];
-
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: Some(Ref::Head("main".to_string())),
-            default: Some(Rev::Ref(Ref::Head("main".to_string()))),
-            allow_custom_input: false,
-        });
-
-        let items: Vec<_> = state
-            .filtered_items()
-            .map(|(_, item)| item.display.as_ref())
-            .collect();
-
-        // Default is added first, then exclude filters remaining items
-        // So we get: main (default) + feature (not excluded)
-        assert_eq!(&items, &["main", "feature"])
-    }
-
-    #[test]
-    fn test_with_refs_with_custom_input() {
-        let refs = &[
-            Ref::Head("main".to_string()),
-            Ref::Tag("v1.0.0".to_string()),
-        ];
-
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: None,
-            default: None,
-            allow_custom_input: true,
-        });
-
-        // Custom input should be allowed
-        assert!(state.allow_custom_input);
-
-        // With empty pattern, no custom input item
-        assert!(state.custom_input_item.is_none());
-    }
-
-    #[test]
-    fn test_with_refs_exclude_tag_sibling() {
-        // If branch is excluded, remaining tag still shows "tag: " prefix
-        let refs = &[
-            Ref::Head("v1.0.0".to_string()),
-            Ref::Tag("v1.0.0".to_string()),
-        ];
-
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: Some(Ref::Head("v1.0.0".to_string())),
-            default: None,
-            allow_custom_input: false,
-        });
-
-        let items: Vec<_> = state
-            .filtered_items()
-            .map(|(_, item)| item.display.as_ref())
-            .collect();
-
-        assert_eq!(&items, &["tag: v1.0.0"]);
-    }
-
-    #[test]
-    fn test_with_refs_remote_tracking_default() {
-        let refs = &[
-            Ref::Head("main".to_string()),
-            Ref::Remote("origin/main".to_string()),
-            Ref::Remote("origin/feature".to_string()),
-        ];
-
-        let state = PickerState::with_refs(PickerParams {
-            prompt: "Select".into(),
-            refs,
-            exclude_ref: None,
-            default: Some(Rev::Ref(Ref::Remote("origin/main".to_string()))),
-            allow_custom_input: false,
-        });
-
-        let items: Vec<_> = state
-            .filtered_items()
-            .map(|(_, item)| item.display.as_ref())
-            .collect();
-
-        // Default remote-tracking branch shown first as shorthand, then remaining
-        assert_eq!(&items, &["origin/main", "main", "origin/feature"]);
     }
 }

@@ -27,13 +27,15 @@
 
 use crate::config::Config;
 use crate::gitu_diff::FileDiff;
-use crate::items::{ItemId, RenderParams};
+use crate::item_data::ItemData;
+use crate::items::{Item, ItemId, RenderParams};
 use git2::{ObjectType, Oid, Repository};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, LazyLock, Mutex, mpsc};
 use std::thread;
@@ -142,6 +144,17 @@ pub(crate) struct Options {
     pub layout: Layout,
 }
 
+impl Options {
+    /// Options for running difftastic on `repo`'s files as `params` say.
+    pub(crate) fn of(params: &RenderParams, repo: &Repository) -> Self {
+        Self {
+            repo_path: repo.path().to_owned(),
+            command: params.config.general.difftastic.command.clone(),
+            layout: Layout::of(params, &params.config, repo),
+        }
+    }
+}
+
 /// The per-file slice of a git diff needed to run difftastic and the diff renderer on one file
 /// on a background thread.
 pub(crate) struct FileInput {
@@ -167,22 +180,9 @@ impl FileInput {
     }
 }
 
-/// What the renderer draws for one file of `text`, `file_diff` at index `file_i`:
-/// the file's header followed by difftastic's view of its hunks, and the `stands_for`
-/// map for that file. Returns `None` if difftastic does not apply or fails (in which case
-/// git's hunks are already what should be drawn).
-pub(crate) fn display_file(
-    repo: &Repository,
-    text: &str,
-    file_diff: &FileDiff,
-    file_i: usize,
-    command: &[String],
-    layout: Layout,
-) -> Option<(String, StandsFor)> {
-    let input = FileInput::of(text, file_diff, file_i)?;
-    display_file_input(repo, &input, command, layout)
-}
-
+/// What the renderer draws for one file: the file's header followed by difftastic's view of its
+/// hunks, and the `stands_for` map for that file. Returns `None` if difftastic does not apply or
+/// fails (in which case git's hunks are already what should be drawn).
 fn display_file_input(
     repo: &Repository,
     input: &FileInput,
@@ -351,6 +351,148 @@ impl Drop for Prefetch {
         state.queue.clear();
         state.pending.clear();
         self.shared.cv.notify_all();
+    }
+}
+
+/// difftastic's view of the files of a screen whose files start folded, rendered on other threads
+/// ahead of a file being unfolded, and put in place of the file's hunks when it is.
+pub(crate) struct Lazy {
+    repo: Rc<Repository>,
+    /// The hunk rows of each file rendered, by the file's id, until the screen is built again:
+    /// `None` where difftastic does not apply to the file (added, deleted, binary, or
+    /// difftastic failed).
+    files: HashMap<ItemId, Option<Vec<Item>>>,
+    /// The renderer of the files not yet rendered, started with the first of them.
+    prefetch: Option<Prefetch>,
+}
+
+impl Lazy {
+    pub(crate) fn new(repo: Rc<Repository>) -> Self {
+        Self {
+            repo,
+            files: HashMap::new(),
+            prefetch: None,
+        }
+    }
+
+    /// Forget the files rendered, as the screen is built again.
+    pub(crate) fn clear(&mut self) {
+        self.files.clear();
+        self.prefetch = None;
+    }
+
+    /// Whether `id` is a file rendered (or found not to need difftastic).
+    pub(crate) fn has(&self, id: ItemId) -> bool {
+        self.files.contains_key(&id)
+    }
+
+    /// Put the hunk rows of each file rendered in place of its hunks in `items`.
+    pub(crate) fn splice(&self, items: &mut Vec<Item>) {
+        splice_files(items, &self.files);
+    }
+
+    /// Start rendering the files of `items` not rendered yet.
+    pub(crate) fn prefetch(&mut self, items: &[Item], params: &RenderParams) {
+        let files: Vec<(ItemId, Option<FileInput>)> = items
+            .iter()
+            .filter_map(|item| match &item.data {
+                ItemData::Delta { diff, file_i, .. } if !self.files.contains_key(&item.id) => {
+                    let input = FileInput::of(&diff.text, &diff.file_diffs[*file_i], *file_i);
+                    Some((item.id, input))
+                }
+                _ => None,
+            })
+            .collect();
+        if files.is_empty() {
+            return;
+        }
+        self.start(params);
+        if let Some(prefetch) = &self.prefetch {
+            prefetch.enqueue(files);
+        }
+    }
+
+    /// Render the file of `items` with the id `id`, if it is not rendered yet, waiting for it if
+    /// it is being rendered, and say whether difftastic gave it hunk rows to splice in.
+    pub(crate) fn render(&mut self, id: ItemId, items: &[Item], params: &RenderParams) -> bool {
+        if self.files.contains_key(&id) {
+            return false;
+        }
+        let Some((diff, file_i, depth)) = items.iter().find_map(|item| match &item.data {
+            ItemData::Delta { diff, file_i, .. } if item.id == id => {
+                Some((Rc::clone(diff), *file_i, item.depth))
+            }
+            _ => None,
+        }) else {
+            return false;
+        };
+        let input = FileInput::of(&diff.text, &diff.file_diffs[file_i], file_i);
+        self.start(params);
+        let rendered = self.prefetch.as_ref().and_then(|prefetch| {
+            // A file not yet queued, as one that arrived after the others, is run at once.
+            prefetch.enqueue(vec![(id, input)]);
+            prefetch.take_or_wait(id, &self.repo).flatten()
+        });
+        let Some((stands_for, rendered)) = rendered else {
+            self.files.insert(id, None);
+            return false;
+        };
+        let hunk_items = crate::items::rendered_file_hunk_items(
+            &diff,
+            file_i,
+            stands_for,
+            &rendered,
+            depth,
+            params.config.general.visit_context_lines,
+        );
+        self.files.insert(id, Some(hunk_items));
+        true
+    }
+
+    /// Start the renderer of files if it has not been, unless no diff renderer is set.
+    fn start(&mut self, params: &RenderParams) {
+        if self.prefetch.is_none()
+            && let Some(renderer) = crate::diff_renderer::RendererSpec::new(
+                &params.config.general.diff_renderer.command,
+                params,
+                None,
+            )
+        {
+            self.prefetch = Some(Prefetch::new(Options::of(params, &self.repo), renderer));
+        }
+    }
+}
+
+/// Put the hunk rows of each file of `files` in place of its hunks in `items`.
+pub(crate) fn splice_files(items: &mut Vec<Item>, files: &HashMap<ItemId, Option<Vec<Item>>>) {
+    let mut i = 0;
+    while i < items.len() {
+        let replace = if matches!(items[i].data, ItemData::Delta { .. }) {
+            files.get(&items[i].id).and_then(Option::as_ref)
+        } else {
+            None
+        };
+        let Some(hunk_items) = replace else {
+            i += 1;
+            continue;
+        };
+        let delta_depth = items[i].depth;
+        // Skip any renderer header decoration rows nested immediately below the file header.
+        let mut hunks_start = i + 1;
+        while hunks_start < items.len()
+            && items[hunks_start].depth > delta_depth
+            && items[hunks_start].decorates_previous
+        {
+            hunks_start += 1;
+        }
+        // The file's hunks end at a row that isn't nested under it, or that is
+        // the file's own, as the blank row ending it is.
+        let mut end = hunks_start;
+        while end < items.len() && items[end].depth > delta_depth && items[end].id != items[i].id {
+            end += 1;
+        }
+        items.splice(hunks_start..end, hunk_items.iter().cloned());
+        i = hunks_start + hunk_items.len();
     }
 }
 
@@ -596,7 +738,7 @@ fn blob(repo: &Repository, id: &str) -> Option<(Oid, String)> {
 /// unstaged change is: git names it without writing it to the repository.
 fn work_tree_file(repo: &Repository, path: &str, id: &str) -> Option<(Oid, String)> {
     let bytes = fs::read(repo.workdir()?.join(path)).ok()?;
-    let oid = Oid::hash_object(ObjectType::Blob, &bytes).ok()?;
+    let oid = Oid::hash_object_ext(ObjectType::Blob, &bytes, repo.object_format()).ok()?;
     if !oid.to_string().starts_with(id) {
         return None;
     }

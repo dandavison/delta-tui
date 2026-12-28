@@ -13,29 +13,11 @@ use crate::error::Error;
 use crate::git::diff::DiffType;
 use crate::git::{BlameCommand, DEFAULT_PREFIXES};
 use std::iter;
-use std::path::Path;
 use std::process::Command;
 use sysinfo::{Pid, Process, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 
 /// The subcommands whose output gitu structures.
 const SUBCOMMANDS: [&str; 3] = ["diff", "show", "log"];
-
-/// The subcommands an edited command may ask for. gitu re-runs the command it
-/// holds on every rebuild — staging a hunk re-asks it — so a command that
-/// changed anything would run repeatedly and unbidden.
-const READ_ONLY: [&str; 10] = [
-    "diff", "show", "log", "blame", "grep", "shortlog", "reflog", "ls-files", "describe", "status",
-];
-
-/// git's own options that take the next word as their value.
-const VALUED: [&str; 6] = [
-    "-C",
-    "-c",
-    "--git-dir",
-    "--work-tree",
-    "--namespace",
-    "--config-env",
-];
 
 /// How many aliases deep to look for the command an alias stands for. git
 /// itself stops only at a loop.
@@ -278,9 +260,16 @@ impl GitCommand {
         // After the user's own `-c`, so that gitu's win.
         command.args(DEFAULT_PREFIXES);
         command.arg(words[self.subcommand]);
-        // An external differ must not stand in for the patch gitu parses.
-        command.arg("--no-ext-diff");
         let arguments = &words[self.subcommand + 1..];
+        // An external differ must not stand in for the patch gitu parses. Of the other
+        // subcommands, only `reflog` with log's options (not one of its own subcommands) can
+        // write a patch, and only those that take log's options accept the flag.
+        if SUBCOMMANDS.contains(&words[self.subcommand])
+            || (words[self.subcommand] == "reflog"
+                && arguments.first().is_none_or(|arg| arg.starts_with('-')))
+        {
+            command.arg("--no-ext-diff");
+        }
         if SUBCOMMANDS.contains(&words[self.subcommand]) {
             command.args(["--src-prefix=a/", "--dst-prefix=b/"]);
             command.args(without_prefixes(arguments.iter().copied()));
@@ -304,8 +293,12 @@ impl GitCommand {
 
     /// The command an edit of [`Self::line`] asks for. git's program and its own
     /// options are fixed — gitu's ops act on the repository gitu opened, and an
-    /// edit pointing git elsewhere would make the view and the ops disagree —
-    /// and the subcommand must be one that only reports.
+    /// edit pointing git elsewhere would make the view and the ops disagree.
+    /// gitu runs the command again on every refresh, so the rest must pass the
+    /// check a finder's line passes to run on every edit ([`crate::commands`]):
+    /// a subcommand delta tui has a model of, every option known, and none that
+    /// writes a file or runs a program. git's own options are not checked: they
+    /// are those of the command the user ran.
     pub(crate) fn edited(&self, line: &str) -> Res<Self> {
         let words = shell_words::split(line).map_err(|_| Error::EditedCommandQuotes)?;
         let own = &self.argv[1..self.subcommand];
@@ -316,14 +309,16 @@ impl GitCommand {
         if program != "git" || !rest.starts_with(own) {
             return Err(Error::EditedCommandFixed);
         }
-
-        match rest.get(own.len()) {
-            None => return Err(Error::EditedCommandFixed),
-            Some(subcommand) if !READ_ONLY.contains(&subcommand.as_str()) => {
-                return Err(Error::EditedCommandWrites(subcommand.clone()));
-            }
-            Some(_) => (),
+        let asked = &rest[own.len()..];
+        // An option here would be one more of git's own.
+        if asked.first().is_none_or(|word| word.starts_with('-')) {
+            return Err(Error::EditedCommandFixed);
         }
+        let checked: Vec<String> = iter::once("git".to_owned())
+            .chain(asked.iter().cloned())
+            .collect();
+        crate::commands::check_as_given(&checked)
+            .map_err(|why| Error::EditedCommandWontRun(why.message()))?;
 
         Ok(Self {
             argv: iter::once(self.argv[0].clone())
@@ -393,6 +388,27 @@ impl GitCommand {
             None => words.extend(self.arguments()),
         }
         words
+    }
+
+    /// The context the command itself asks for, as gitu writes one (`-U8`, or `-W` for the whole
+    /// function): the last it says, as git reads it.
+    pub(crate) fn context(&self) -> Option<String> {
+        let mut context = None;
+        for arg in self.arguments().take_while(|arg| *arg != "--") {
+            if let Some(lines) = arg
+                .strip_prefix("--unified=")
+                .or_else(|| arg.strip_prefix("-U").filter(|lines| !lines.is_empty()))
+            {
+                context = Some(format!("-U{lines}"));
+            } else {
+                match arg {
+                    "-W" | "--function-context" => context = Some("-W".to_owned()),
+                    "--no-function-context" if context.as_deref() == Some("-W") => context = None,
+                    _ => {}
+                }
+            }
+        }
+        context
     }
 
     /// The git subcommand, such as `log`.
@@ -481,24 +497,17 @@ fn quoted(word: &str) -> String {
 }
 
 /// `args` with whatever they said about context dropped, so that what gitu asks
-/// for is what git is asked for.
+/// for is what git is asked for. git takes a value of `-U` or `--unified` only
+/// when attached, so a word after a bare one is kept.
 fn without_context<'a>(args: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
-    let mut kept = Vec::new();
-    let mut value_follows = false;
-
-    for arg in args {
-        if std::mem::take(&mut value_follows) {
-            continue;
-        }
-        match arg {
-            "-U" | "--unified" => value_follows = true,
-            "-W" | "--function-context" | "--no-function-context" => {}
-            _ if arg.starts_with("-U") || arg.starts_with("--unified=") => {}
-            _ => kept.push(arg),
-        }
-    }
-
-    kept
+    args.filter(|arg| {
+        !matches!(
+            *arg,
+            "--unified" | "-W" | "--function-context" | "--no-function-context"
+        ) && !arg.starts_with("-U")
+            && !arg.starts_with("--unified=")
+    })
+    .collect()
 }
 
 /// `args` with whatever they said about diff prefixes dropped before `--`, so
@@ -604,8 +613,7 @@ fn command_lines() -> ProcessRefreshKind {
     ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always)
 }
 
-/// The argv of `pid`, if it is a git command gitu can put again, or a plain
-/// `git status`, which gitu answers with its status screen.
+/// The argv of `pid`, if it is a command [`pageable_git`] accepts.
 fn git_argv(system: &System, pid: Pid) -> Option<Vec<String>> {
     let argv: Vec<String> = system
         .process(pid)?
@@ -613,9 +621,14 @@ fn git_argv(system: &System, pid: Pid) -> Option<Vec<String>> {
         .iter()
         .map(|arg| arg.to_string_lossy().into_owned())
         .collect();
+    pageable_git(argv)
+}
 
+/// `argv`, if it is a git command gitu can run again, `git grep` (which opens search), or a
+/// plain `git status`, which gitu answers with its status screen.
+fn pageable_git(argv: Vec<String>) -> Option<Vec<String>> {
     let argv = expanded(argv);
-    if is_status(&argv) || blame(&argv, String::new()).is_some() {
+    if is_status(&argv) || blame(&argv, String::new()).is_some() || grep(&argv, "").is_some() {
         return Some(argv);
     }
     GitCommand::of(argv).map(|git| git.argv)
@@ -631,6 +644,28 @@ pub(crate) fn blame(argv: &[String], prefix: String) -> Option<BlameCommand> {
             .iter()
             .any(|arg| for_programs.contains(&arg.as_str())))
     .then(|| BlameCommand::of_argv(argv, at, prefix))
+}
+
+/// The command search runs for `argv`, if it is `git grep`, run in the directory `prefix`
+/// within the repository: from the repository's root, git is told to search that directory and
+/// print paths from the root.
+pub(crate) fn grep(argv: &[String], prefix: &str) -> Option<String> {
+    let at = subcommand_at(argv)?;
+    if argv[at] != "grep" {
+        return None;
+    }
+    let mut words = vec!["git".to_owned()];
+    words.extend(argv[1..at].iter().cloned());
+    let dir = prefix.trim_end_matches('/');
+    if !dir.is_empty() {
+        words.extend(["-C".to_owned(), dir.to_owned()]);
+    }
+    words.push("grep".to_owned());
+    if !dir.is_empty() {
+        words.push("--full-name".to_owned());
+    }
+    words.extend(argv[at + 1..].iter().cloned());
+    Some(crate::finder::line::join(words))
 }
 
 /// Whether `argv` is `git status` with no arguments: what gitu's status screen
@@ -666,9 +701,12 @@ fn expanded(argv: Vec<String>) -> Vec<String> {
 
 /// Where the subcommand of a git invocation is: the first word that is not one
 /// of git's own options or an option's value.
-fn subcommand_at(argv: &[String]) -> Option<usize> {
-    let program = Path::new(argv.first()?).file_stem()?.to_str()?;
-    if !program.eq_ignore_ascii_case("git") {
+pub(crate) fn subcommand_at(argv: &[String]) -> Option<usize> {
+    let program = std::path::Path::new(argv.first()?).file_name()?.to_str()?;
+    if !["git", "git.exe"]
+        .iter()
+        .any(|git| program.eq_ignore_ascii_case(git))
+    {
         return None;
     }
 
@@ -677,7 +715,7 @@ fn subcommand_at(argv: &[String]) -> Option<usize> {
         if std::mem::take(&mut value_follows) {
             return None;
         }
-        value_follows = VALUED.contains(&arg.as_str());
+        value_follows = crate::commands::git_option_takes_next_word(arg);
         (!arg.starts_with('-')).then_some(i)
     })
 }
@@ -704,6 +742,7 @@ fn alias(own: &[String], name: &str) -> Option<Vec<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn git(args: &[&str]) -> GitCommand {
         GitCommand::of(args.iter().map(|arg| (*arg).to_owned()).collect()).unwrap()
@@ -714,6 +753,39 @@ mod tests {
             .chain(command.get_args())
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect()
+    }
+
+    /// A `git grep` delta tui pages is a git command it can run again, so that it opens search
+    /// with that command.
+    #[test]
+    fn git_grep_is_a_command_delta_tui_can_run_again() {
+        let argv: Vec<String> = ["git", "grep", "-n", "zzneedle"].map(str::to_owned).into();
+        assert_eq!(pageable_git(argv.clone()), Some(argv));
+    }
+
+    /// The line search runs for a `git grep` is the words git was given, as the finder reads
+    /// them, so that a pattern with braces is not taken for the shell's syntax.
+    #[test]
+    fn git_greps_line_has_the_words_git_was_given() {
+        let argv: Vec<String> = ["git", "grep", "-n", "x{2}", "a b"]
+            .map(str::to_owned)
+            .into();
+        let line = grep(&argv, "sub/").unwrap();
+        let words = crate::finder::line::parse(&line).unwrap().words.unwrap();
+        let words: Vec<&str> = words.iter().map(|word| word.value.as_str()).collect();
+        assert_eq!(
+            words,
+            [
+                "git",
+                "-C",
+                "sub",
+                "grep",
+                "--full-name",
+                "-n",
+                "x{2}",
+                "a b"
+            ]
+        );
     }
 
     /// The command gitu runs, less the options forcing `a/` and `b/` prefixes.
@@ -865,6 +937,20 @@ mod tests {
         );
     }
 
+    /// git takes a value of `-U` or `--unified` only when attached, so the word after a bare one
+    /// is part of the question, and stays when the context is replaced.
+    #[test]
+    fn a_word_after_a_bare_unified_is_kept() {
+        assert_eq!(
+            git(&["git", "diff", "-U", "HEAD~1"]).line(Some("-U8")),
+            "git diff -U8 HEAD~1"
+        );
+        assert_eq!(
+            git(&["git", "diff", "--unified", "main"]).line(Some("-U8")),
+            "git diff -U8 main"
+        );
+    }
+
     /// What the user is given to edit is the question as gitu is putting it,
     /// less the flags gitu forces on every ask.
     #[test]
@@ -920,7 +1006,7 @@ mod tests {
         ));
         assert!(matches!(
             program("git -c color.ui=always --git-dir=/elsewhere show"),
-            Err(Error::EditedCommandWrites(_))
+            Err(Error::EditedCommandFixed)
         ));
     }
 
@@ -932,17 +1018,235 @@ mod tests {
 
         assert!(matches!(
             git.edited("git commit --amend"),
-            Err(Error::EditedCommandWrites(subcommand)) if subcommand == "commit"
+            Err(Error::EditedCommandWontRun(message))
+                if message.starts_with("Won't run: the only recognized git subcommands are ")
         ));
         assert!(matches!(
             git.edited("git reset --hard"),
-            Err(Error::EditedCommandWrites(_))
+            Err(Error::EditedCommandWontRun(_))
         ));
         assert!(matches!(git.edited("git"), Err(Error::EditedCommandFixed)));
         assert!(matches!(
             git.edited("git diff 'unbalanced"),
             Err(Error::EditedCommandQuotes)
         ));
+    }
+
+    /// An option that writes a file, or runs a program, would do it on every rebuild.
+    #[test]
+    fn an_edit_that_would_write_a_file_is_refused() {
+        let git = git(&["git", "diff"]);
+        for line in [
+            "git diff --output=x",
+            "git diff --output x",
+            "git log -p --output=x",
+            "git show --output=x HEAD",
+            "git grep -O a",
+            "git grep -Oless a",
+            "git grep -nO a",
+            "git grep --open-files-in-pager a",
+            "git grep --open-files-in-pager=less a",
+            "git grep --op a",
+            "git reflog expire --all",
+            "git reflog delete HEAD@{0}",
+            "git reflog drop --all",
+            "git reflog write HEAD 1 2 m",
+        ] {
+            assert!(
+                matches!(git.edited(line), Err(Error::EditedCommandWontRun(_))),
+                "{line}"
+            );
+        }
+        for line in [
+            "git diff -- --output=x",
+            "git log -O order",
+            "git grep -e O",
+            "git grep -eO",
+            "git grep --only-matching a",
+            "git reflog",
+            "git reflog show -p",
+        ] {
+            assert!(git.edited(line).is_ok(), "{line}");
+        }
+    }
+
+    /// What delta tui says of an edit it won't run.
+    fn refused(git: &GitCommand, line: &str) -> String {
+        match git.edited(line) {
+            Ok(_) => panic!("{line} runs"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    /// The command is run again on every refresh, so an edit that writes a file or runs a
+    /// program won't run, and says why as a finder says it of a line it won't run.
+    #[test]
+    fn an_edit_that_writes_or_runs_a_program_says_it_wont_run() {
+        let git = git(&["git", "diff"]);
+        for (line, why) in [
+            ("git diff --output=x", "git diff's --output changes files"),
+            ("git log -p --output x", "git log's --output changes files"),
+            (
+                "git show --output=x HEAD",
+                "git show's --output changes files",
+            ),
+            (
+                "git diff --ext-diff",
+                "git diff's --ext-diff runs other commands",
+            ),
+            (
+                "git log -p --ext-diff",
+                "git log's --ext-diff runs other commands",
+            ),
+            ("git grep -O a", "git grep's -O runs other commands"),
+            (
+                "git grep --open-files-in-pager=less a",
+                "git grep's --open-files-in-pager runs other commands",
+            ),
+            (
+                "git reflog expire --all",
+                "git reflog's expire changes files",
+            ),
+            (
+                "git reflog delete HEAD@{0}",
+                "git reflog's delete changes files",
+            ),
+            (
+                "git commit --amend",
+                "the only recognized git subcommands are grep, ls-files, diff, log, show, status, \
+                 blame, shortlog, reflog and describe",
+            ),
+        ] {
+            assert_eq!(
+                refused(&git, line),
+                format!("Won't run: {why}. Run it in your shell"),
+                "{line}"
+            );
+        }
+    }
+
+    /// An edit runs only if delta tui knows every option in it, as a finder's line does.
+    #[test]
+    fn an_edit_with_an_option_delta_tui_doesnt_know_wont_run() {
+        let git = git(&["git", "diff"]);
+        for (line, subcommand, option) in [
+            ("git diff --nonsense", "git diff", "--nonsense"),
+            ("git log --frob -p", "git log", "--frob"),
+            ("git show --outp=x", "git show", "--outp"),
+            ("git status --frob", "git status", "--frob"),
+        ] {
+            assert_eq!(
+                refused(&git, line),
+                format!(
+                    "Won't run: delta tui doesn't know {subcommand}'s option {option}. \
+                     Run it in your shell"
+                ),
+                "{line}"
+            );
+        }
+    }
+
+    /// The edits of everyday use run as they are.
+    #[test]
+    fn everyday_edits_run() {
+        let git = git(&["git", "-c", "color.ui=always", "diff"]);
+        for line in [
+            "diff -U8 main",
+            "diff --cached --stat",
+            "diff --staged -M50% --diff-filter=AM --word-diff=color",
+            "diff --color-moved=zebra --ignore-all-space --stat=100,40 HEAD~2 HEAD -- src",
+            "diff --no-index a b",
+            "diff --merge-base main",
+            "diff --name-status -R main...HEAD",
+            "log -p --stat",
+            "log --oneline --graph --decorate --all",
+            "log -10 --follow -p -- f",
+            "log -n 5 --since=2.weeks --author dan --grep=fix -i",
+            "log --first-parent --no-merges main..HEAD",
+            "log -S foo --pickaxe-all -G bar",
+            "log --format=%H%x00%s --date=iso-strict --abbrev-commit",
+            "log -L 1,5:f",
+            "log --cc --remerge-diff --diff-merges=first-parent",
+            "log --left-right --cherry-pick main...HEAD",
+            "log -g",
+            "log --textconv -p",
+            "show --stat --format=%H HEAD",
+            "show -s --pretty=fuller HEAD~1",
+            "show --name-only --no-patch HEAD",
+            "blame -w -C -C -M f",
+            "blame -L 10,20 --porcelain HEAD -- f",
+            "status -sb",
+            "status --porcelain=v2 -uno",
+            "describe --tags --always --dirty",
+            "shortlog -sne HEAD",
+            "reflog",
+            "reflog show -p",
+            "reflog list",
+            "ls-files -s",
+            "grep -n -e foo --and -e bar",
+        ] {
+            let line = format!("git -c color.ui=always {line}");
+            assert!(git.edited(&line).is_ok(), "{line}: {:?}", git.edited(&line));
+        }
+    }
+
+    /// Every subcommand an edit may ask for runs as delta tui asks it.
+    #[test]
+    fn every_subcommand_an_edit_may_ask_for_runs() {
+        let dir = std::env::temp_dir().join(format!(
+            "delta-tui-edited-subcommands-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| {
+            let output = Command::new("git")
+                .args(["-c", "user.name=a", "-c", "user.email=a@a"])
+                .args(args)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{args:?}: {output:?}");
+        };
+        run(&["init", "-q"]);
+        fs::write(dir.join("f"), "a\n").unwrap();
+        run(&["add", "f"]);
+        run(&["commit", "-qm", "a"]);
+        let lines = [
+            "git diff",
+            "git show",
+            "git log -p",
+            "git blame f",
+            "git grep a",
+            "git shortlog HEAD",
+            "git reflog",
+            "git ls-files",
+            "git describe --always",
+            "git status",
+        ];
+        for subcommand in crate::commands::modelled_git_subcommands() {
+            assert!(
+                lines
+                    .iter()
+                    .any(|line| line.split(' ').nth(1) == Some(subcommand)),
+                "{subcommand}"
+            );
+        }
+        for line in lines {
+            let output = git(&["git", "diff"])
+                .edited(line)
+                .unwrap()
+                .command(None)
+                .current_dir(&dir)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{line}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The paths a command asks for are what the user wrote, so they can be
@@ -1014,14 +1318,15 @@ mod tests {
             ]
         );
         assert_eq!(
-            rerun(&["git", "diff", "--unified", "10"], Some("-W")),
+            rerun(&["git", "diff", "--unified", "main"], Some("-W")),
             [
                 "git",
                 "-c",
                 "color.ui=always",
                 "diff",
                 "--no-ext-diff",
-                "-W"
+                "-W",
+                "main"
             ]
         );
         assert_eq!(

@@ -4,6 +4,7 @@ mod calling_process;
 mod capped_input;
 pub mod cli;
 mod cmd_log;
+pub(crate) mod commands;
 pub mod config;
 mod config_edit;
 mod config_git;
@@ -13,6 +14,9 @@ mod difftastic;
 pub mod error;
 mod feature_key;
 mod file_watcher;
+mod finder;
+/// `delta filter`, the filter at the end of a finder's command line.
+pub use finder::filter;
 mod git;
 mod gitu_diff;
 mod inline_image;
@@ -30,6 +34,7 @@ mod search;
 mod show_config;
 mod stream;
 mod style;
+mod template;
 pub mod term;
 #[cfg(test)]
 mod tests;
@@ -101,6 +106,34 @@ pub const LOG_FILE_NAME: &str = "delta-tui.log";
 pub type Res<T> = Result<T, Error>;
 
 /// Run gitu, returning the status to exit with.
+/// Run the search command `args` gives as it is, as if delta tui were not there, if it should not
+/// open a finder (see [`cli::Args::runs_itself`]), and say how it exited; else `None`. The host
+/// calls this before anything else, so that the command starts at once.
+pub fn pass_through(args: &cli::Args) -> Option<Res<i32>> {
+    let runs = args.runs_itself(io::stdin().is_terminal(), io::stdout().is_terminal())?;
+    Some(run_itself(&runs))
+}
+
+/// Run `runs` in place of delta tui: on Unix as the same process, so that its exit code, signals
+/// and terminal are its own.
+fn run_itself(runs: &cli::PassThrough) -> Res<i32> {
+    let mut command = runs
+        .process(std::env::var_os("SHELL"))
+        .map_err(Error::Finder)?;
+    let program = command.get_program().to_string_lossy().into_owned();
+    let couldnt = |err: io::Error| Error::Finder(format!("Couldn't run {program}: {err}"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        Err(couldnt(command.exec()))
+    }
+    #[cfg(not(unix))]
+    {
+        let status = command.status().map_err(couldnt)?;
+        Ok(status.code().unwrap_or(1))
+    }
+}
+
 pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
     // Before anything that reads the TUI's settings, which refuses an old [delta-tui] section.
     if args.migrate_old_config {
@@ -166,7 +199,7 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
     log::debug!("Opening repo");
     let repo: Option<Repository> = match &args.file {
         Some(file) => open_repo_for_file(file).ok(),
-        None if paging => open_repo_from_env().ok(),
+        None if !needs_repository(args, paging) => open_repo_from_env().ok(),
         None => Some(open_repo_from_env()?),
     };
     let config_dir = match &repo {
@@ -184,6 +217,11 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default()),
     };
     let config = Arc::new(config.resolved(&config_dir, None)?);
+    // A command line given as one argument that a finder won't run live runs as the user's shell
+    // runs it, decided only now, as what a finder runs depends on the command models in the config.
+    if let Some(runs) = args.line_runs_itself(&commands::Models::of(&config.general.models).0) {
+        return run_itself(&runs);
+    }
 
     let piped = paging
         .then(|| {
@@ -243,7 +281,13 @@ pub(crate) fn needs_terminal(stdout_is_terminal: bool) -> Res<()> {
 /// Whether gitu browses a patch on stdin, as git's pager, rather than opening
 /// the status view or a subcommand's screen.
 pub(crate) fn pages(args: &cli::Args, stdin_is_terminal: bool) -> bool {
-    args.command.is_none() && args.file.is_none() && !stdin_is_terminal
+    args.command.is_none() && args.file.is_none() && !args.opens_finder() && !stdin_is_terminal
+}
+
+/// Whether delta tui, started with `args`, needs a git repository: all but a search command, a
+/// an app and what is piped to it do.
+pub(crate) fn needs_repository(args: &cli::Args, paging: bool) -> bool {
+    !paging && !args.opens_finder()
 }
 
 /// Discover the git repository containing `file`, falling back to the current directory.

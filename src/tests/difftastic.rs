@@ -539,7 +539,7 @@ fn unfolding_all_files_runs_difftastic_for_all_of_them() {
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let mut ran: Vec<String> = fs::read_to_string(&log)
         .unwrap_or_default()
         .lines()

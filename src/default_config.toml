@@ -70,6 +70,16 @@ visit_context_lines = true
 # when nothing is unstaged; off, it opens at the top.
 status_cursor_on_changes = true
 
+# How a finder's filter, `delta filter <terms>` at the end of its line, matches when the finder
+# opens. As in fzf, a row must match every term, terms being separated by spaces, and read as
+# the shell reads words (`\ ` is a space in a term, and a term starting with `'` is in quotes,
+# `"'term"`); `'term` matches the term exactly, `^term` at the row's start, `term$` at its end,
+# and `!term` matches rows without the term; a term with a capital letter matches case. Other
+# terms match fuzzily: their letters in order, anywhere in the row. `true` starts the filter as
+# `delta filter -e` (`--exact`), which makes other terms match exactly instead, and `'term`
+# fuzzily, as `fzf --exact` does. Fuzzy by default, as in fzf, Helix and most pickers.
+finder_exact = false
+
 # Renderer features that `renderer_features` offers, to turn on and off while
 # viewing a diff. They are passed to the renderer as DELTA_FEATURES=+<names>,
 # which delta adds to the features your own git config already sets: your
@@ -156,9 +166,6 @@ start_folded = "true"
 # unfolded at once.
 file_folded_style = "diffstat"
 
-# Turn on features still being built. No feature is behind it now.
-experimental = false
-
 # Blank lines above the PR summary at the top of a PR screen (for example, to
 # clear a laptop camera notch).
 pr_summary_top_margin = 0
@@ -167,7 +174,8 @@ pr_summary_top_margin = 0
 # as `renderer_features` lists them. `{commit}`, `{file}` and `{branch}` are
 # filled in, quoted for the shell, from what is under the cursor, and
 # `{command}` with the git command the screen is showing, as `:` shows it; a
-# command using one that is not there is not run. `{input}` is what is typed
+# command using one that is not there is not run, nor one with a placeholder
+# filled in quoted inside its own quotes. `{input}` is what is typed
 # at a prompt that the key opens, labelled with the command's name and with a
 # history of its own; esc, or enter with nothing typed, cancels the command. `COLUMNS` and
 # `DELTA_FEATURES` are set as delta tui sets them for the delta it draws with, so
@@ -194,6 +202,12 @@ commands = {}
 #       view = word-diff {command} --word-diff
 #       view = pickaxe git log -S {input}
 views = {}
+
+# Named prompts for agents, offered by `@@` and bindable with `feature-key`. A
+# prompt starting with `@` is read from that file when it is sent. In git config:
+#   [delta]
+#       agent-prompt = bugs Review {range} for bugs
+#       agent-prompt = walkthrough @~/prompts/walkthrough.md
 agent_prompts = {}
 
 # Shell commands, by a fenced code block's language, that turn the block into an
@@ -215,6 +229,15 @@ agent_prompts = {}
 #       image-command = d2 f=$(mktemp -d)/d.png && d2 - "$f" >&2 && echo "$f"
 image_commands = {}
 
+# An editor command that enter opens a file, hunk or line in, instead of
+# VISUAL, EDITOR or GIT_EDITOR (GITU_SHOW_EDITOR still overrides it).
+# If it contains `{file}`, `{line}`, or `{row}`, it runs via `sh -c` with
+# `{file}` (shell-quoted), `{line}` (1-based, defaulting to 1), and `{row}`
+# (0-based terminal row of the cursor's line, or -1 when not aligned to a
+# screen row) filled in; placeholders must be outside the command's own quotes.
+# Otherwise the file and line are appended as for VISUAL/EDITOR. e.g.:
+#   editor = "micro -cursor-row={row} +{line} {file}"
+
 # An editor that alt+enter opens a file, hunk or line in, besides the one enter
 # opens it in (GITU_SHOW_EDITOR, VISUAL, EDITOR or GIT_EDITOR). It is to open
 # the file in a window of its own, such as a GUI editor: it runs as a command
@@ -231,12 +254,166 @@ image_commands = {}
 # Pressing `ctrl+c` sends `SIGTERM` to cancel the running command. e.g.:
 #   send_message_command = "agent sessions dispatch --commit \"$DELTA_COMMIT\""
 
+# A shell command run in the background whenever the user opens a file in the
+# file view from within delta tui, as a finder's enter and `.` do. Neither a
+# finder's preview nor `delta tui <file>`, which scripts and agents run, runs it. `{location}` is filled in, shell-quoted, with the file's absolute
+# path, followed by `:<line>` when the file opens at a line, so it must not be
+# inside the command's own quotes. e.g. to record
+# visits in wormhole:
+#   visit_command = "wormhole visit {location}"
+
 # When to prompt for discard confirmation. Options:
 # "line"  - always prompt even for individual lines (default),
 # "hunk"  - prompt for files and hunks,
 # "file"  - only prompt when discarding whole files,
 # "never" - never prompt when discarding.
 confirm_discard = "line"
+
+# Apps, by name: configured live pipelines, each run in a finder. `.` opens `files`;
+# `feature-key = <name> <key>` opens any app with a key. A finder's line is a live pipeline: the
+# app's command, then `| delta filter `, its filter. The line is edited as plain text, and its
+# command runs again as it is edited while it is the app's own command, or a pipeline of commands
+# delta tui has models of that only read; no other command runs. In git config each part is
+# `app = <name> <part> <value>`. The parts:
+#   source   - a shell command, run in the project's root, whose output lines are the items,
+#              or `provider config`, a list delta tui gives: its settings, as JSON lines with
+#              the fields `name`, `description`, `default` and `value`. A `{query}` in a
+#              command, a word of its own, is where the line has a word to type, quoted only
+#              if the shell needs it; while it is empty, the command lists nothing. In a
+#              command delta tui knows what it does (see `items`), the word is checked as any
+#              line is: one that makes it run other commands or write files, such as rg's
+#              `--pre`, stops it running. files and search have no source here: delta tui
+#              chooses theirs by what is installed. files lists with fd, else with find (on
+#              Windows, git ls-files); search searches with rg, else with git grep.
+#   items    - how its lines are read: `rows` (the default), read by what the command prints:
+#              paths, each with the fields `text`, `file` and an empty `line`, shown as a tree
+#              by ctrl+l; search results, drawn by delta, each with `text`, `file` and `line`
+#              (a grep or git grep without `-n` is run with it, so that each has a line);
+#              or other text, each with `text`. delta tui knows what rg, grep, git grep, git
+#              ls-files, fd, find and ls print from their options, and what a pipeline of
+#              commands with models prints, and decides any other command's from its first
+#              rows. Or `json`, each line an object with `display`,
+#              optionally `match` (what the filter matches) and `id` (what keeps the cursor on
+#              the item when the list is made again), and any other fields.
+#   query    - the word the line starts with in place of `{query}`, selected, so that what is
+#              typed first replaces it; none by default.
+#   debounce - how long typing must stop before the line's command runs again, e.g. `300ms`.
+#   preview  - `file <path> [<line>]`, `markdown <command>`, or `rows <command>`, whose output
+#              is shown as it is, colors included.
+#   <key>    - what the key, such as `enter` or `ctrl+o`, does with the selected item:
+#              `open <path> [<line>]` opens the file view, `edit <path> [<line>]` the editor,
+#              `alt-edit <path> [<line>]` the alt editor, `review <number or URL>` checks a
+#              GitHub PR out and opens its review, `run <command>` runs a shell command, and
+#              `op replace` replaces the matches of an rg command in the files of the rows
+#              listed with what is typed. enter does its action once the list is the line's
+#              output, and otherwise runs the line. left and right move the text cursor, so an
+#              app cannot bind them.
+# `{name}` is filled in with the selected item's field of that name, quoted for the shell, so in
+# a command it must be outside quotes. An argument written `$(<command>)` is what the command
+# prints.
+# files and search are one kind of line, a command and a filter, started differently: files
+# listing every file, to filter; search searching with a query, starting as `.`, every line.
+[general.apps.files]
+preview = "file {file} {line}"
+enter = "open {file} {line}"
+"ctrl+r" = "op replace"
+
+# `,` opens search. Its query is a word of the command, as in the shell, so a pattern starting
+# with `-` is read as an option: give it after `-e`, as in `rg -e -foo`.
+[general.apps.search]
+query = "."
+preview = "file {file} {line}"
+enter = "open {file} {line}"
+"ctrl+r" = "op replace"
+
+# Choosing a GitHub PR to review. It has no key of its own: give it one with
+# `feature-key = prs <key>`.
+[general.apps.prs]
+source = "gh pr list --json number,title,author,url --jq '.[] | {display: \"#\\(.number) \\(.title) (\\(.author.login))\", id: (.number | tostring), number: (.number | tostring), url}'"
+items = "json"
+preview = "markdown gh pr view {number} --json title,author,body --jq '\"# \\(.title)\\n\\nby \\(.author.login)\\n\\n\\(.body)\"'"
+enter = "review {number}"
+"ctrl+o" = "run gh pr view --web {number}"
+
+# Searching the repository's GitHub issues. enter opens one, with its comments, as a markdown file
+# in the repository's git directory, where it can be discussed with an agent; it is not synced
+# with GitHub. It has no key of its own: give it one with `feature-key = issues <key>`.
+[general.apps.issues]
+source = '''gh issue list --state all --search {query} --json number,title,author,url,state --jq '.[] | {display: "#\(.number) \(.title) (\(.state | ascii_downcase), \(.author.login))", id: (.number | tostring), number: (.number | tostring), url}''''
+items = "json"
+debounce = "300ms"
+preview = '''markdown gh issue view {number} --json title,author,body,comments --jq '"# \(.title)\n\nby \(.author.login)\n\n\(.body)" + ([.comments[] | "\n\n## \(.author.login)\n\n\(.body)"] | join(""))''''
+enter = '''open $(f="$(git rev-parse --git-common-dir)/delta/issues/"{number}".md" && mkdir -p "$(dirname "$f")" && gh issue view {number} --json title,author,body,comments --jq '"# \(.title)\n\nby \(.author.login)\n\n\(.body)" + ([.comments[] | "\n\n## \(.author.login)\n\n\(.body)"] | join(""))' > "$f" && echo "$f")'''
+"ctrl+o" = "run gh issue view --web {number}"
+
+# Finding a setting of delta tui by its name or what it does, with its help, its
+# default and its value as the preview. It has no key of its own: give it one with
+# `feature-key = config <key>`.
+[general.apps.config]
+source = "provider config"
+items = "json"
+preview = '''markdown printf '# %s\n\n%s\n\ndefault: %s\n\nvalue: %s\n' {name} {description} {default} {value}'''
+
+# Command models, by program, for live pipelines. A finder's line is a live pipeline: a source
+# command, piped through filters, then `| delta filter <terms>`. It runs again as it is edited
+# only if each command in it is one delta tui has a model of, given only options its model
+# permits, so that it only reads and is safe to run again. delta tui has its own models of rg,
+# grep, fd, find, ls and git's grep, ls-files, diff, log, show, status, blame, shortlog,
+# reflog and describe, which can start a pipeline (rg and grep can also filter, given no
+# files); the models here are data. They are internal for now: delta tui reads them only from
+# this file, never from the user's config, and lists them nowhere. The parts:
+#   usage  - a docopt-style usage line, starting with the program's name, which is also the
+#            list of what it may be given: an option not in it stops the line running. Options
+#            are `[-r]`, `[--raw]`, synonyms `[-r|--raw-output]`, options with values
+#            `[-k <key>]`, `[--arg <name> <value>]` or `[--max=<n>]`, and `...` after one that
+#            may be given again; arguments are `<filter>` (required), `[<file>]` (optional), and
+#            `[<file>]...` (any number). Short flags may be bundled, as `-rn`.
+#   role   - where it can be in a pipeline: `source` (first), `filter` (after a pipe, reading
+#            what is piped to it), or `any`.
+#   output - what it prints: `paths`, `matches` (search results, drawn by delta), `any`, rows
+#            whose kind (paths, search results or text) is decided by the first that are not
+#            blank, as an unknown command's are, or `rows`, the rows piped to it as they were,
+#            so that what they are is kept (filters only). What the rows are at the end of the
+#            pipeline decides the preview and what enter opens.
+#   writes, runs - options in its usage that change files or run other commands, so that what
+#            the finder says of a line using one says so; an option left out of the usage
+#            stops the line running anyway.
+# The filters here have only options that GNU's and BSD's versions both have, and no file
+# arguments: they read what is piped to them.
+[general.models.sort]
+usage = "sort [-b|--ignore-leading-blanks] [-d|--dictionary-order] [-f|--ignore-case] [-g|--general-numeric-sort] [-h|--human-numeric-sort] [-i|--ignore-nonprinting] [-M|--month-sort] [-n|--numeric-sort] [-r|--reverse] [-V|--version-sort] [-s] [-u|--unique] [-k <key>|--key=<key>]... [-t <char>|--field-separator=<char>]"
+role = "filter"
+output = "rows"
+
+[general.models.head]
+usage = "head [-n <count>|--lines=<count>]"
+role = "filter"
+output = "rows"
+
+[general.models.uniq]
+usage = "uniq [-d|--repeated] [-u|--unique] [-i|--ignore-case] [-f <n>|--skip-fields=<n>] [-s <n>|--skip-chars=<n>]"
+role = "filter"
+output = "rows"
+
+[general.models.tail]
+usage = "tail [-n <count>|--lines=<count>]"
+role = "filter"
+output = "rows"
+
+[general.models.cut]
+usage = "cut [-b <list>] [-c <list>] [-f <list>] [-d <delim>] [-s]"
+role = "filter"
+output = "any"
+
+[general.models.tr]
+usage = "tr [-c] [-C] [-d] [-s] <string1> [<string2>]"
+role = "filter"
+output = "any"
+
+[general.models.wc]
+usage = "wc [-c] [-l] [-m] [-w] [-L]"
+role = "filter"
+output = "any"
 
 [style]
 # fg / bg can be either of:
@@ -253,8 +430,12 @@ confirm_discard = "line"
 # section_header = { bg = "light green", mods = "UNDERLINED|ITALIC" }
 
 # The line between the screen and what is drawn under it: a menu, a prompt, or
-# the log of commands run.
+# the log of commands run. Also a finder's box and list while its line won't run.
 separator = { mods = "DIM" }
+# The box of heavy lines around a finder's line while it runs again as it is edited. While the
+# line won't run, the box is of light lines in the separator's style, and the list says why in
+# that style too.
+finder_live = { fg = "green", mods = "BOLD" }
 
 # A message saying what was done.
 info_msg = { fg = "green", mods = "BOLD" }
@@ -290,13 +471,9 @@ pr_summary = { fg = "yellow" }
 picker.prompt = { fg = "cyan" }
 # How many items a picker has, and how many match what is typed.
 picker.info = { mods = "DIM" }
-# The item a picker has selected, across its row.
-picker.selection_line = { mods = "BOLD|REVERSED" }
-# The letters of an item that match what is typed.
-picker.matched = { fg = "yellow", mods = "BOLD" }
 
 # Text that matches a search (/).
-search_match = { mods = "REVERSED" }
+search_match = { fg = "black", bg = "yellow" }
 
 # The bar at the left of the line the cursor is on. Its symbol can't be set in
 # git config.
@@ -393,6 +570,8 @@ root.scroll_view_up = ["ctrl+y"]
 root.scroll_view_down = ["ctrl+e"]
 root.search = ["/"]
 root.search_repo = [","]
+root.search_rgi = [";"]
+root.command_palette = ["alt+/"]
 root.search_backward = []
 root.search_next = ["n"]
 root.search_previous = ["N"]
@@ -440,13 +619,22 @@ root.renderer_features = ["H"]
 # the one row with the theme it was entered with, as `picker.quit` does.
 root.renderer_themes = ["T"]
 
-picker.next = ["down", "ctrl+n", "tab"]
-picker.previous = ["up", "ctrl+p", "shift+tab"]
+picker.next = ["down", "ctrl+n"]
+picker.previous = ["up", "ctrl+p"]
+# In a finder, move the cursor down or up a page of the list or tree: its rows, less one.
+picker.page_down = ["pagedown"]
+picker.page_up = ["pageup"]
+# In a finder's tree with a path typed, go to it, or ask whether to create it.
 picker.done = ["enter"]
 picker.cancel = ["esc", "ctrl+c"]
 # In theme mode, switch between the one row showing the theme on screen and the
 # list of every theme, where typing searches them.
 picker.toggle_list = ["ctrl+l"]
+# In a finder's live line, move the text cursor between the end of the command and the end of
+# the filter's terms. In the tree, complete the path typed, from the tree's root, from what is on
+# disk.
+picker.next_stop = ["tab"]
+picker.previous_stop = ["shift+tab"]
 # Cancel in theme mode's one row, where letters are not typed, and in the
 # `renderer_features` list, where a letter sets a key.
 picker.quit = ["q"]

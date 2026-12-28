@@ -421,19 +421,19 @@ impl Changes {
 }
 
 /// What threads and messages belong to.
-pub(crate) enum Target<'a> {
+pub(crate) enum Target {
     /// The branch `head` into the branch `base`.
-    Review { head: &'a str, base: &'a str },
+    Review { head: String, base: String },
     /// A worktree of the repository, by git's id for it: '' for the main worktree.
-    Worktree(&'a str),
+    Worktree(String),
     /// A directory outside git, by its canonical path.
-    Directory(&'a str),
+    Directory(String),
 }
 
-impl Target<'_> {
+impl Target {
     /// The target's id, if it has been written to.
     pub fn id(&self, tx: &Transaction) -> rusqlite::Result<Option<i64>> {
-        let (condition, params): (&str, Vec<&str>) = match self {
+        let (condition, params): (&str, Vec<&String>) = match self {
             Target::Review { head, base } => (
                 "kind = 'review' AND head = ?1 AND base = ?2",
                 vec![head, base],
@@ -858,7 +858,7 @@ mod tests {
         for _ in 0..5 {
             Db::open(&path)
                 .unwrap()
-                .read(|tx| Ok(Target::Directory("/a").id(tx).unwrap()))
+                .read(|tx| Ok(Target::Directory("/a".to_owned()).id(tx).unwrap()))
                 .unwrap();
             std::thread::sleep(Duration::from_millis(100));
         }
@@ -866,7 +866,7 @@ mod tests {
 
         Db::open(&path)
             .unwrap()
-            .write(|tx| Ok(Target::Directory("/a").id_or_insert(tx).unwrap()))
+            .write(|tx| Ok(Target::Directory("/a".to_owned()).id_or_insert(tx).unwrap()))
             .unwrap();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         while !waiting.is_finished() {

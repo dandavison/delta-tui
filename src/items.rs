@@ -140,7 +140,6 @@ pub(crate) fn create_diff_items(
     diff: &Rc<Diff>,
     depth: usize,
     default_collapsed: bool,
-    commit: Option<String>,
 ) -> Vec<Item> {
     let (rendered, failed) = match (!config.general.diff_renderer.command.is_empty()
         && !diff.text.is_empty())
@@ -164,7 +163,6 @@ pub(crate) fn create_diff_items(
         false,
         depth,
         default_collapsed,
-        commit,
     );
     failed
         .map(|failed| error_row(config, failed))
@@ -197,7 +195,6 @@ pub(crate) fn drawn_diff_items(
     cut_unreached: bool,
     depth: usize,
     default_collapsed: bool,
-    commit: Option<String>,
 ) -> Vec<Item> {
     let parsed = crate::diff_renderer::parse_ansi_lines(rendered.unwrap_or_default());
     let (markdown_files, markdown_failed) = render_added_markdown_files(config, params, diff);
@@ -207,7 +204,6 @@ pub(crate) fn drawn_diff_items(
         &markdown_files,
         depth,
         default_collapsed,
-        commit,
         config.general.visit_context_lines,
     );
     let mut items = if cut_unreached {
@@ -586,8 +582,9 @@ fn reached_files(mut items: Vec<Item>) -> Vec<Item> {
     items
 }
 
-/// Build the hunk and content-line items for a single file `file_i` of `diff` from
-/// renderer output drawn for just that file, using `stands_for` from difftastic.
+/// The hunk and content-line items of file `file_i` of `diff`, from the
+/// renderer's drawing of that file alone, as difftastic's view of it is drawn,
+/// with difftastic's `stands_for` for the file.
 pub(crate) fn rendered_file_hunk_items(
     diff: &Rc<Diff>,
     file_i: usize,
@@ -596,174 +593,18 @@ pub(crate) fn rendered_file_hunk_items(
     depth: usize,
     visit_context_lines: bool,
 ) -> Vec<Item> {
-    use crate::diff_renderer::LineKind;
-
-    let parsed = crate::diff_renderer::parse_ansi_lines(rendered);
     let index = crate::diff_renderer::DiffIndex::of_file(diff, file_i, stands_for);
-    let mut headers_by_hunk: HashMap<(usize, usize), Vec<RenderedRow>> = HashMap::new();
-    let mut content_by_hunk: HashMap<(usize, usize), Vec<Item>> = HashMap::new();
-    let mut hunk_lines = HashMap::new();
-    let mut last_content: Option<(usize, usize, usize)> = None;
-    let mut last_hunk: Option<(usize, usize)> = None;
-    let mut decoration: Vec<RenderedRow> = Vec::new();
-    let mut blank: Option<RenderedRow> = None;
-    let mut blank_by_hunk: HashMap<(usize, usize), RenderedRow> = HashMap::new();
-
-    for line in &parsed.lines {
-        let Some(first) = line.records.first() else {
-            last_content = None;
-            let is_blank = line.text.trim().is_empty();
-            blank = is_blank.then(|| rendered_spans(line));
-            if !is_blank && last_hunk.is_some() {
-                decoration.push(rendered_spans(line));
-            }
-            continue;
-        };
-        let blank_above = blank.take();
-        if !matches!(
-            first.kind,
-            LineKind::Context | LineKind::Added | LineKind::Deleted
-        ) {
-            last_hunk = None;
-            decoration.clear();
-        }
-        match first.kind {
-            LineKind::Commit | LineKind::FileHeader => last_content = None,
-            LineKind::HunkHeader => {
-                last_content = None;
-                if line.text.trim().is_empty() {
-                    continue;
-                }
-                last_hunk = index.hunk(first);
-                if let Some(key) = last_hunk {
-                    if let Some(row) = blank_above {
-                        blank_by_hunk.entry(key).or_insert(row);
-                    }
-                    headers_by_hunk
-                        .entry(key)
-                        .or_default()
-                        .push(rendered_spans(line));
-                }
-            }
-            LineKind::Context | LineKind::Added | LineKind::Deleted => {
-                let Some((f, hunk_i, line_i)) = index.line(first) else {
-                    continue;
-                };
-                if f != file_i {
-                    continue;
-                }
-                let line_indices = line
-                    .records
-                    .iter()
-                    .flat_map(|meta| index.lines(meta))
-                    .filter(|(fi, h, _)| (*fi, *h) == (file_i, hunk_i))
-                    .map(|(_, _, li)| li)
-                    .collect();
-                let (hunk_hash, line_ranges) =
-                    hunk_lines.entry((file_i, hunk_i)).or_insert_with(|| {
-                        let lines = line_range_iterator(diff.hunk_content(file_i, hunk_i))
-                            .map(|(range, _)| range)
-                            .collect::<Vec<_>>();
-                        (
-                            hash([diff.file_diff_header(file_i), diff.hunk(file_i, hunk_i)]),
-                            lines,
-                        )
-                    });
-                let hunk_hash = *hunk_hash;
-                let line_range = line_ranges.get(line_i).cloned().unwrap_or_default();
-                let rows = content_by_hunk.entry((file_i, hunk_i)).or_default();
-
-                if last_hunk.replace((file_i, hunk_i)) == Some((file_i, hunk_i)) {
-                    rows.extend(decoration.drain(..).map(|row| Item {
-                        id: hunk_hash,
-                        depth: depth + 2,
-                        unselectable: true,
-                        rendered: Some(Rc::new(row)),
-                        ..Default::default()
-                    }));
-                } else {
-                    decoration.clear();
-                }
-
-                let continues_previous = last_content
-                    .replace((file_i, hunk_i, line_i))
-                    .is_some_and(|previous| previous == (file_i, hunk_i, line_i));
-                if continues_previous {
-                    rows.push(Item {
-                        id: hunk_hash,
-                        depth: depth + 3,
-                        unselectable: true,
-                        rendered: Some(Rc::new(rendered_spans(line))),
-                        ..Default::default()
-                    });
-                    continue;
-                }
-
-                rows.push(Item {
-                    id: hunk_hash,
-                    depth: depth + 2,
-                    unselectable: !visit_context_lines && !index.is_change(first),
-                    data: ItemData::HunkLine {
-                        diff: Rc::clone(diff),
-                        file_i,
-                        hunk_i,
-                        line_i,
-                        line_range,
-                        line_indices,
-                        record_columns: line.record_columns.clone(),
-                        heading: None,
-                        details: false,
-                    },
-                    rendered: Some(Rc::new(rendered_spans(line))),
-                    ..Default::default()
-                });
-            }
-        }
-    }
-
+    let mut placed = PlacedRows::default();
+    placed.place(
+        diff,
+        &index,
+        &crate::diff_renderer::parse_ansi_lines(rendered).lines,
+        Some(file_i),
+        depth,
+        visit_context_lines,
+    );
     let mut items = Vec::new();
-    let file_diff = &diff.file_diffs[file_i];
-    for hunk_i in 0..file_diff.hunks.len() {
-        let hunk_hash = hash([diff.file_diff_header(file_i), diff.hunk(file_i, hunk_i)]);
-        let hunk = ItemData::Hunk {
-            diff: Rc::clone(diff),
-            file_i,
-            hunk_i,
-        };
-        let mut header_rows = headers_by_hunk
-            .remove(&(file_i, hunk_i))
-            .unwrap_or_default()
-            .into_iter();
-        if let Some(row) = blank_by_hunk.remove(&(file_i, hunk_i)) {
-            items.push(Item {
-                id: hunk_hash,
-                depth: depth + 1,
-                unselectable: true,
-                decorates_next: true,
-                rendered: Some(Rc::new(row)),
-                ..Default::default()
-            });
-        }
-        items.push(Item {
-            id: hunk_hash,
-            depth: depth + 1,
-            data: hunk,
-            rendered: header_rows.next().map(Rc::new),
-            ..Default::default()
-        });
-        for extra in header_rows {
-            items.push(Item {
-                id: hunk_hash,
-                depth: depth + 2,
-                unselectable: true,
-                rendered: Some(Rc::new(extra)),
-                ..Default::default()
-            });
-        }
-        if let Some(rows) = content_by_hunk.remove(&(file_i, hunk_i)) {
-            items.extend(rows);
-        }
-    }
+    placed.push_hunks(&mut items, diff, file_i, depth, true);
     items
 }
 
@@ -776,7 +617,6 @@ fn rendered_diff_items(
     lines: &[crate::diff_renderer::ParsedLine],
     depth: usize,
     default_collapsed: bool,
-    commit: Option<String>,
     visit_context_lines: bool,
 ) -> Vec<Item> {
     rendered_diff_items_with_markdown(
@@ -785,302 +625,41 @@ fn rendered_diff_items(
         &HashMap::new(),
         depth,
         default_collapsed,
-        commit,
         visit_context_lines,
     )
 }
 
+/// The items of `diff` laid out from the renderer's rows, `lines`, with the
+/// lines of each added markdown file in `markdown_files` drawn by the markdown
+/// renderer in place of the renderer's, under no hunk header.
 fn rendered_diff_items_with_markdown(
     diff: &Rc<Diff>,
     lines: &[crate::diff_renderer::ParsedLine],
     markdown_files: &HashMap<usize, Vec<crate::diff_renderer::ParsedLine>>,
     depth: usize,
     default_collapsed: bool,
-    commit: Option<String>,
     visit_context_lines: bool,
 ) -> Vec<Item> {
-    use crate::diff_renderer::LineKind;
-
     let index = crate::diff_renderer::DiffIndex::of(diff);
-    // Per file and per hunk: the renderer's own header rows (`f`, `h`) to display
-    // in place of gitu's, and per hunk the content-line items. The blank row with
-    // no record just above a hunk's header (delta's spacing) is kept above that
-    // header, and the one above a file's header ends the file before it, so it
-    // shows only while that file is unfolded. Other blank rows are dropped.
-    //
-    // Rows with no record between two rows of a hunk are the renderer's
-    // decoration of the hunk's lines, such as delta's naming each side of a merge
-    // conflict, and are kept as rows of the hunk; elsewhere they are dropped.
-    let mut headers_by_file: HashMap<usize, Vec<RenderedRow>> = HashMap::new();
-    let mut headers_by_hunk: HashMap<(usize, usize), Vec<RenderedRow>> = HashMap::new();
-    // The file a run of `f` rows belongs to. A path can recur in a log of
-    // patches, so a new run is the next file of its path after the last.
-    let mut file_header: Option<(usize, &str)> = None;
-    let mut next_file = 0;
-    let mut content_by_hunk: HashMap<(usize, usize), Vec<Item>> = HashMap::new();
-    // Per hunk: its id and where each of its content lines is, worked out once
-    // rather than for each of its rows.
-    let mut hunk_lines = HashMap::new();
-    // The content line the previous row belonged to; a row repeating it is a
-    // wrapped continuation of it. Cleared by every other kind of row, so only a
-    // consecutive run counts as one line.
-    let mut last_content: Option<(usize, usize, usize)> = None;
-    // The hunk of the last row placed in a hunk, and the rows with no record
-    // since, which are kept if the next row is of the same hunk.
-    let mut last_hunk: Option<(usize, usize)> = None;
-    let mut decoration: Vec<RenderedRow> = Vec::new();
-    // The previous row, if it was blank with no record, and the one kept above
-    // each hunk's and each file's header.
-    let mut blank: Option<RenderedRow> = None;
-    let mut blank_by_hunk: HashMap<(usize, usize), RenderedRow> = HashMap::new();
-    let mut blank_by_file: HashMap<usize, RenderedRow> = HashMap::new();
-
-    for line in lines {
-        let previous_file_header = file_header.take();
-        let Some(first) = line.records.first() else {
-            last_content = None;
-            let is_blank = line.text.trim().is_empty();
-            blank = is_blank.then(|| rendered_spans(line));
-            if last_hunk.is_some() {
-                decoration.push(rendered_spans(line));
-            }
-            continue;
-        };
-        let blank_above = blank.take();
-        if !matches!(
-            first.kind,
-            LineKind::Context | LineKind::Added | LineKind::Deleted
-        ) {
-            last_hunk = None;
-            decoration.clear();
-        }
-        match first.kind {
-            LineKind::Commit => last_content = None,
-            LineKind::FileHeader => {
-                last_content = None;
-                let file_i = match previous_file_header {
-                    Some((file_i, path)) if path == first.file => Some(file_i),
-                    _ => crate::diff_renderer::resolve_file(diff, first, next_file),
-                };
-                let Some(file_i) = file_i else {
-                    continue;
-                };
-                next_file = file_i + 1;
-                if let Some(row) = blank_above {
-                    blank_by_file.entry(file_i).or_insert(row);
-                }
-                file_header = Some((file_i, &first.file));
-                if !line.text.trim().is_empty() {
-                    headers_by_file
-                        .entry(file_i)
-                        .or_default()
-                        .push(rendered_spans(line));
-                }
-            }
-            LineKind::HunkHeader => {
-                last_content = None;
-                if line.text.trim().is_empty() {
-                    continue;
-                }
-                let current_file = next_file.checked_sub(1);
-                last_hunk = index
-                    .hunk_in(current_file, first)
-                    .or_else(|| index.hunk(first));
-                if let Some(key) = last_hunk {
-                    if let Some(row) = blank_above {
-                        blank_by_hunk.entry(key).or_insert(row);
-                    }
-                    headers_by_hunk
-                        .entry(key)
-                        .or_default()
-                        .push(rendered_spans(line));
-                }
-            }
-            LineKind::Context | LineKind::Added | LineKind::Deleted => {
-                let current_file = next_file.checked_sub(1);
-                let Some((file_i, hunk_i, line_i)) = index
-                    .line_in(current_file, first)
-                    .or_else(|| index.line(first))
-                else {
-                    continue;
-                };
-                // A fused side-by-side change row also carries its replacement, so
-                // stage every record in the same hunk.
-                let line_indices = line
-                    .records
-                    .iter()
-                    .flat_map(|meta| index.lines_in(Some(file_i), meta))
-                    .filter(|(f, h, _)| (*f, *h) == (file_i, hunk_i))
-                    .map(|(_, _, li)| li)
-                    .collect();
-                let (hunk_hash, line_ranges) =
-                    hunk_lines.entry((file_i, hunk_i)).or_insert_with(|| {
-                        let lines = line_range_iterator(diff.hunk_content(file_i, hunk_i))
-                            .map(|(range, _)| range)
-                            .collect::<Vec<_>>();
-                        (
-                            hash([diff.file_diff_header(file_i), diff.hunk(file_i, hunk_i)]),
-                            lines,
-                        )
-                    });
-                let hunk_hash = *hunk_hash;
-                let line_range = line_ranges.get(line_i).cloned().unwrap_or_default();
-                let rows = content_by_hunk.entry((file_i, hunk_i)).or_default();
-
-                if last_hunk.replace((file_i, hunk_i)) == Some((file_i, hunk_i)) {
-                    rows.extend(decoration.drain(..).map(|row| Item {
-                        id: hunk_hash,
-                        depth: depth + 2,
-                        unselectable: true,
-                        rendered: Some(Rc::new(row)),
-                        ..Default::default()
-                    }));
-                } else {
-                    decoration.clear();
-                }
-
-                // A renderer that wraps a long line emits a row per screen line,
-                // re-emitting the same record on each. They are one diff line, so
-                // the first takes the cursor and the rest nest under it.
-                let continues_previous = last_content
-                    .replace((file_i, hunk_i, line_i))
-                    .is_some_and(|previous| previous == (file_i, hunk_i, line_i));
-                if continues_previous {
-                    rows.push(Item {
-                        id: hunk_hash,
-                        depth: depth + 3,
-                        unselectable: true,
-                        rendered: Some(Rc::new(rendered_spans(line))),
-                        ..Default::default()
-                    });
-                    continue;
-                }
-
-                rows.push(Item {
-                    id: hunk_hash,
-                    depth: depth + 2,
-                    unselectable: !visit_context_lines && !index.is_change(first),
-                    data: ItemData::HunkLine {
-                        diff: Rc::clone(diff),
-                        file_i,
-                        hunk_i,
-                        line_i,
-                        line_range,
-                        line_indices,
-                        record_columns: line.record_columns.clone(),
-                        heading: None,
-                        details: false,
-                    },
-                    rendered: Some(Rc::new(rendered_spans(line))),
-                    ..Default::default()
-                });
-            }
-        }
-    }
-
-    for (&file_i, md_lines) in markdown_files {
-        content_by_hunk.remove(&(file_i, 0));
-        let mut last_content: Option<(usize, usize, usize)> = None;
-        let mut last_hunk: Option<(usize, usize)> = None;
-        let mut decoration: Vec<RenderedRow> = Vec::new();
-        for line in md_lines {
-            let Some(first) = line.records.first() else {
-                last_content = None;
-                if last_hunk.is_some() {
-                    decoration.push(rendered_spans(line));
-                }
-                continue;
-            };
-            if !matches!(
-                first.kind,
-                LineKind::Context | LineKind::Added | LineKind::Deleted
-            ) {
-                last_hunk = None;
-                decoration.clear();
-                continue;
-            }
-            let Some((resolved_file_i, hunk_i, line_i)) = index.line_in(Some(file_i), first) else {
-                continue;
-            };
-            let line_indices = line
-                .records
-                .iter()
-                .flat_map(|meta| index.lines_in(Some(resolved_file_i), meta))
-                .filter(|(f, h, _)| (*f, *h) == (resolved_file_i, hunk_i))
-                .map(|(_, _, li)| li)
-                .collect();
-            let (hunk_hash, line_ranges) = hunk_lines
-                .entry((resolved_file_i, hunk_i))
-                .or_insert_with(|| {
-                    let lines = line_range_iterator(diff.hunk_content(resolved_file_i, hunk_i))
-                        .map(|(range, _)| range)
-                        .collect::<Vec<_>>();
-                    (
-                        hash([
-                            diff.file_diff_header(resolved_file_i),
-                            diff.hunk(resolved_file_i, hunk_i),
-                        ]),
-                        lines,
-                    )
-                });
-            let hunk_hash = *hunk_hash;
-            let line_range = line_ranges.get(line_i).cloned().unwrap_or_default();
-            let rows = content_by_hunk
-                .entry((resolved_file_i, hunk_i))
-                .or_default();
-
-            if last_hunk.replace((resolved_file_i, hunk_i)) == Some((resolved_file_i, hunk_i)) {
-                rows.extend(decoration.drain(..).map(|row| Item {
-                    id: hunk_hash,
-                    depth: depth + 2,
-                    unselectable: true,
-                    rendered: Some(Rc::new(row)),
-                    ..Default::default()
-                }));
-            } else {
-                decoration.clear();
-            }
-
-            let continues_previous = last_content
-                .replace((resolved_file_i, hunk_i, line_i))
-                .is_some_and(|previous| previous == (resolved_file_i, hunk_i, line_i));
-            if continues_previous {
-                rows.push(Item {
-                    id: hunk_hash,
-                    depth: depth + 3,
-                    unselectable: true,
-                    rendered: Some(Rc::new(rendered_spans(line))),
-                    ..Default::default()
-                });
-                continue;
-            }
-
-            rows.push(Item {
-                id: hunk_hash,
-                depth: depth + 2,
-                unselectable: !visit_context_lines && !index.is_change(first),
-                data: ItemData::HunkLine {
-                    diff: Rc::clone(diff),
-                    file_i: resolved_file_i,
-                    hunk_i,
-                    line_i,
-                    line_range,
-                    line_indices,
-                    record_columns: line.record_columns.clone(),
-                    heading: None,
-                    details: false,
-                },
-                rendered: Some(Rc::new(rendered_spans(line))),
-                ..Default::default()
-            });
-        }
+    let mut placed = PlacedRows::default();
+    placed.place(diff, &index, lines, None, depth, visit_context_lines);
+    for (&file_i, markdown_lines) in markdown_files {
+        placed.hunk_rows.remove(&(file_i, 0));
+        placed.place(
+            diff,
+            &index,
+            markdown_lines,
+            Some(file_i),
+            depth,
+            visit_context_lines,
+        );
     }
 
     let mut items = Vec::new();
-    for (file_i, file_diff) in diff.file_diffs.iter().enumerate() {
+    for file_i in 0..diff.file_diffs.len() {
         let file_hash = file_id(diff, file_i);
         if let Some(previous) = file_i.checked_sub(1)
-            && let Some(row) = blank_by_file.remove(&file_i)
+            && let Some(row) = placed.blank_above_file.remove(&file_i)
             && items.last().is_some_and(|item: &Item| item.depth > depth)
         {
             // Under the file before, if it has rows under it, with its id
@@ -1098,7 +677,7 @@ fn rendered_diff_items_with_markdown(
         // is the selectable, collapsible File anchor. Decoration above it (a
         // box's top, an overline) stays above it, and the rest nests under it,
         // so a collapsed file shows its name. Without one, gitu draws its own.
-        let (above, anchor, below) = split_at_name(headers_by_file.remove(&file_i));
+        let (above, anchor, below) = split_at_name(placed.file_headers.remove(&file_i));
         for row in above {
             items.push(Item {
                 id: file_hash,
@@ -1116,7 +695,6 @@ fn rendered_diff_items_with_markdown(
             data: ItemData::Delta {
                 diff: Rc::clone(diff),
                 file_i,
-                commit: commit.clone(),
             },
             rendered: anchor.map(Rc::new),
             ..Default::default()
@@ -1131,23 +709,228 @@ fn rendered_diff_items_with_markdown(
                 ..Default::default()
             });
         }
-        for hunk_i in 0..file_diff.hunks.len() {
-            if !markdown_files.contains_key(&file_i) {
-                let hunk_hash = hash([diff.file_diff_header(file_i), diff.hunk(file_i, hunk_i)]);
-                let hunk = ItemData::Hunk {
-                    diff: Rc::clone(diff),
-                    file_i,
-                    hunk_i,
-                };
-                // Render the renderer's own hunk header: its first row is the
-                // selectable/collapsible Hunk anchor; the rest nest under it (so a
-                // collapsed hunk shows just the anchor). Fall back to gitu's `@@` when
-                // the renderer emitted no header for this hunk.
-                let mut header_rows = headers_by_hunk
-                    .remove(&(file_i, hunk_i))
-                    .unwrap_or_default()
-                    .into_iter();
-                if let Some(row) = blank_by_hunk.remove(&(file_i, hunk_i)) {
+        let headed = !markdown_files.contains_key(&file_i);
+        placed.push_hunks(&mut items, diff, file_i, depth, headed);
+    }
+    items
+}
+
+/// A renderer's rows placed in the files and hunks of the diff they draw, to be
+/// laid out under gitu's items for them.
+///
+/// The renderer's own header rows (`f`, `h`) are shown in place of gitu's. The
+/// blank row with no record just above a hunk's header (delta's spacing) is kept
+/// above that header, and the one above a file's header ends the file before
+/// it, so it shows only while that file is unfolded. Other blank rows between
+/// hunks and files are dropped.
+///
+/// Rows with no record between two rows of a hunk are the renderer's decoration
+/// of the hunk's lines, such as delta's naming each side of a merge conflict or
+/// the blank rows between a markdown file's paragraphs, and are kept as rows of
+/// the hunk; elsewhere they are dropped.
+#[derive(Default)]
+struct PlacedRows {
+    file_headers: HashMap<usize, Vec<RenderedRow>>,
+    blank_above_file: HashMap<usize, RenderedRow>,
+    hunk_headers: HashMap<(usize, usize), Vec<RenderedRow>>,
+    blank_above_hunk: HashMap<(usize, usize), RenderedRow>,
+    /// Each hunk's content-line items and the rows decorating them.
+    hunk_rows: HashMap<(usize, usize), Vec<Item>>,
+}
+
+impl PlacedRows {
+    /// Place `lines`, the renderer's drawing of `diff`, or if `file` is given,
+    /// of that file's hunks alone, whose file header rows are then not placed.
+    fn place(
+        &mut self,
+        diff: &Rc<Diff>,
+        index: &crate::diff_renderer::DiffIndex,
+        lines: &[crate::diff_renderer::ParsedLine],
+        file: Option<usize>,
+        depth: usize,
+        visit_context_lines: bool,
+    ) {
+        use crate::diff_renderer::LineKind;
+
+        // The file a run of `f` rows belongs to. A path can recur in a log of
+        // patches, so a new run is the next file of its path after the last.
+        let mut file_header: Option<(usize, &str)> = None;
+        let mut next_file: usize = 0;
+        // Per hunk: its id and where each of its content lines is, worked out
+        // once rather than for each of its rows.
+        let mut hunk_lines = HashMap::new();
+        // The content line the previous row belonged to; a row repeating it is
+        // a wrapped continuation of it. Cleared by every other kind of row, so
+        // only a consecutive run counts as one line.
+        let mut last_content: Option<(usize, usize, usize)> = None;
+        // The hunk of the last row placed in a hunk, and the rows with no record
+        // since, which are kept if the next row is of the same hunk.
+        let mut last_hunk: Option<(usize, usize)> = None;
+        let mut decoration: Vec<RenderedRow> = Vec::new();
+        // The previous row, if it was blank with no record.
+        let mut blank: Option<RenderedRow> = None;
+
+        for line in lines {
+            let previous_file_header = file_header.take();
+            let Some(first) = line.records.first() else {
+                last_content = None;
+                let is_blank = line.text.trim().is_empty();
+                blank = is_blank.then(|| rendered_spans(line));
+                if last_hunk.is_some() {
+                    decoration.push(rendered_spans(line));
+                }
+                continue;
+            };
+            let blank_above = blank.take();
+            if !matches!(
+                first.kind,
+                LineKind::Context | LineKind::Added | LineKind::Deleted
+            ) {
+                last_hunk = None;
+                decoration.clear();
+            }
+            // Rows of one file are looked up in it alone; rows of the whole
+            // diff in the file of the last `f` row, else by the record's path.
+            let current_file = file.or_else(|| next_file.checked_sub(1));
+            match first.kind {
+                LineKind::Commit => last_content = None,
+                LineKind::FileHeader => {
+                    last_content = None;
+                    if file.is_some() {
+                        continue;
+                    }
+                    let file_i = match previous_file_header {
+                        Some((file_i, path)) if path == first.file => Some(file_i),
+                        _ => crate::diff_renderer::resolve_file(diff, first, next_file),
+                    };
+                    let Some(file_i) = file_i else {
+                        continue;
+                    };
+                    next_file = file_i + 1;
+                    if let Some(row) = blank_above {
+                        self.blank_above_file.entry(file_i).or_insert(row);
+                    }
+                    file_header = Some((file_i, &first.file));
+                    if !line.text.trim().is_empty() {
+                        self.file_headers
+                            .entry(file_i)
+                            .or_default()
+                            .push(rendered_spans(line));
+                    }
+                }
+                LineKind::HunkHeader => {
+                    last_content = None;
+                    if line.text.trim().is_empty() {
+                        continue;
+                    }
+                    last_hunk = index
+                        .hunk_in(current_file, first)
+                        .or_else(|| file.is_none().then(|| index.hunk(first)).flatten());
+                    if let Some(key) = last_hunk {
+                        if let Some(row) = blank_above {
+                            self.blank_above_hunk.entry(key).or_insert(row);
+                        }
+                        self.hunk_headers
+                            .entry(key)
+                            .or_default()
+                            .push(rendered_spans(line));
+                    }
+                }
+                LineKind::Context | LineKind::Added | LineKind::Deleted => {
+                    let Some((file_i, hunk_i, line_i)) = index
+                        .line_in(current_file, first)
+                        .or_else(|| file.is_none().then(|| index.line(first)).flatten())
+                    else {
+                        continue;
+                    };
+                    // A fused side-by-side change row also carries its
+                    // replacement, so stage every record in the same hunk.
+                    let line_indices = line
+                        .records
+                        .iter()
+                        .flat_map(|meta| index.lines_in(Some(file_i), meta))
+                        .filter(|(f, h, _)| (*f, *h) == (file_i, hunk_i))
+                        .map(|(_, _, li)| li)
+                        .collect();
+                    let (hunk_hash, line_ranges) =
+                        hunk_lines.entry((file_i, hunk_i)).or_insert_with(|| {
+                            let lines = line_range_iterator(diff.hunk_content(file_i, hunk_i))
+                                .map(|(range, _)| range)
+                                .collect::<Vec<_>>();
+                            (hunk_id(diff, file_i, hunk_i), lines)
+                        });
+                    let hunk_hash = *hunk_hash;
+                    let line_range = line_ranges.get(line_i).cloned().unwrap_or_default();
+                    let rows = self.hunk_rows.entry((file_i, hunk_i)).or_default();
+
+                    if last_hunk.replace((file_i, hunk_i)) == Some((file_i, hunk_i)) {
+                        rows.extend(decoration.drain(..).map(|row| Item {
+                            id: hunk_hash,
+                            depth: depth + 2,
+                            unselectable: true,
+                            rendered: Some(Rc::new(row)),
+                            ..Default::default()
+                        }));
+                    } else {
+                        decoration.clear();
+                    }
+
+                    // A renderer that wraps a long line emits a row per screen
+                    // line, re-emitting the same record on each. They are one
+                    // diff line, so the first takes the cursor and the rest nest
+                    // under it.
+                    let continues_previous = last_content
+                        .replace((file_i, hunk_i, line_i))
+                        .is_some_and(|previous| previous == (file_i, hunk_i, line_i));
+                    if continues_previous {
+                        rows.push(Item {
+                            id: hunk_hash,
+                            depth: depth + 3,
+                            unselectable: true,
+                            rendered: Some(Rc::new(rendered_spans(line))),
+                            ..Default::default()
+                        });
+                        continue;
+                    }
+
+                    rows.push(Item {
+                        id: hunk_hash,
+                        depth: depth + 2,
+                        unselectable: !visit_context_lines && !index.is_change(first),
+                        data: ItemData::HunkLine {
+                            diff: Rc::clone(diff),
+                            file_i,
+                            hunk_i,
+                            line_i,
+                            line_range,
+                            line_indices,
+                            record_columns: line.record_columns.clone(),
+                            heading: None,
+                            details: false,
+                        },
+                        rendered: Some(Rc::new(rendered_spans(line))),
+                        ..Default::default()
+                    });
+                }
+            }
+        }
+    }
+
+    /// Push the items of file `file_i`'s hunks: each, if `headed`, under its
+    /// header (the renderer's, else gitu's `@@`), then its placed rows.
+    fn push_hunks(
+        &mut self,
+        items: &mut Vec<Item>,
+        diff: &Rc<Diff>,
+        file_i: usize,
+        depth: usize,
+        headed: bool,
+    ) {
+        for hunk_i in 0..diff.file_diffs[file_i].hunks.len() {
+            let key = (file_i, hunk_i);
+            if headed {
+                let hunk_hash = hunk_id(diff, file_i, hunk_i);
+                if let Some(row) = self.blank_above_hunk.remove(&key) {
                     items.push(Item {
                         id: hunk_hash,
                         depth: depth + 1,
@@ -1157,10 +940,22 @@ fn rendered_diff_items_with_markdown(
                         ..Default::default()
                     });
                 }
+                // The header's first row is the selectable, collapsible Hunk
+                // anchor; the rest nest under it, so a collapsed hunk shows
+                // just the anchor.
+                let mut header_rows = self
+                    .hunk_headers
+                    .remove(&key)
+                    .unwrap_or_default()
+                    .into_iter();
                 items.push(Item {
                     id: hunk_hash,
                     depth: depth + 1,
-                    data: hunk,
+                    data: ItemData::Hunk {
+                        diff: Rc::clone(diff),
+                        file_i,
+                        hunk_i,
+                    },
                     rendered: header_rows.next().map(Rc::new),
                     ..Default::default()
                 });
@@ -1174,12 +969,16 @@ fn rendered_diff_items_with_markdown(
                     });
                 }
             }
-            if let Some(rows) = content_by_hunk.remove(&(file_i, hunk_i)) {
+            if let Some(rows) = self.hunk_rows.remove(&key) {
                 items.extend(rows);
             }
         }
     }
-    items
+}
+
+/// The id of hunk `hunk_i` of file `file_i` of `diff`.
+fn hunk_id(diff: &Diff, file_i: usize, hunk_i: usize) -> ItemId {
+    hash([diff.file_diff_header(file_i), diff.hunk(file_i, hunk_i)])
 }
 
 /// Construct a newline inclusive iterator over each line in a chunk of text.
@@ -1412,7 +1211,7 @@ fn rows_of<'a>(lines: impl Iterator<Item = &'a crate::diff_renderer::ParsedLine>
 
 /// The renderer's styled runs for a line, as owned `(text, style)` spans with
 /// tabs expanded (matching the built-in hunk-line rendering).
-fn rendered_spans(line: &crate::diff_renderer::ParsedLine) -> RenderedRow {
+pub(crate) fn rendered_spans(line: &crate::diff_renderer::ParsedLine) -> RenderedRow {
     let spans = line
         .runs
         .iter()
@@ -1449,7 +1248,7 @@ pub(crate) fn stash_list(repo: &Repository, limit: usize) -> Res<Vec<Item>> {
                 id: hash(stash_id),
                 depth: 1,
                 data: ItemData::Stash {
-                    message: stash.message().unwrap_or("").to_string(),
+                    message: stash.message().ok().flatten().unwrap_or("").to_string(),
                     stash_ref,
                     id: i,
                 },
@@ -1540,7 +1339,7 @@ pub(crate) fn log(
                 oid: oid.to_string(),
                 short_id,
                 associated_references,
-                summary: commit.summary().unwrap_or("").to_string(),
+                summary: commit.summary().ok().flatten().unwrap_or("").to_string(),
                 author: commit.author().name().unwrap_or("").to_string(),
                 age: short_age(commit.author().when()),
             };
@@ -1584,7 +1383,7 @@ fn commit_refs(repo: &Repository) -> Res<Vec<(git2::Commit<'_>, Ref)>> {
         .filter_map(Result::ok)
         .filter_map(
             |reference| match (reference.peel_to_commit(), reference.shorthand()) {
-                (Ok(target), Some(name)) => {
+                (Ok(target), Ok(name)) => {
                     if name.ends_with("/HEAD") || name.starts_with("prefetch/remotes/") {
                         return None;
                     }
@@ -1686,7 +1485,7 @@ pub(crate) fn log_of_patches_items(
         let diff = Rc::new(Diff {
             file_diffs: gitu_diff::Parser::new(&patch).parse_diff().ok()?,
             diff_type: diff_type.clone(),
-            commit: commit.oid.clone(),
+            commit: commit.oid,
             display: None,
             text: patch,
         });
@@ -1697,7 +1496,6 @@ pub(crate) fn log_of_patches_items(
             &markdown_files,
             2,
             default_collapsed,
-            commit.oid,
             config.general.visit_context_lines,
         );
         if let Some(failed) = markdown_failed {
@@ -2034,7 +1832,7 @@ fn action_prefixed(
 /// A commit as gitu would show it in the built-in log, for when no log command
 /// rendered it.
 fn commit_row(config: &Config, repo: &Repository, oid: &str) -> RenderedRow {
-    let commit = Oid::from_str(oid)
+    let commit = crate::git::oid(oid)
         .ok()
         .and_then(|oid| repo.find_commit(oid).ok());
     let Some(commit) = commit else {
@@ -2049,7 +1847,10 @@ fn commit_row(config: &Config, repo: &Repository, oid: &str) -> RenderedRow {
 
     vec![
         (format!("{short_id} "), Style::from(&config.style.hash)),
-        (commit.summary().unwrap_or("").to_string(), Style::new()),
+        (
+            commit.summary().ok().flatten().unwrap_or("").to_string(),
+            Style::new(),
+        ),
     ]
     .into()
 }
@@ -2069,7 +1870,7 @@ fn commit_data(commit: &git2::Commit, references: &[(git2::Commit, Ref)]) -> Ite
             .filter(|(target, _)| target.id() == commit.id())
             .map(|(_, reference)| reference.clone())
             .collect(),
-        summary: commit.summary().unwrap_or("").to_string(),
+        summary: commit.summary().ok().flatten().unwrap_or("").to_string(),
         author: commit.author().name().unwrap_or("").to_string(),
         age: short_age(commit.author().when()),
     }
@@ -2204,7 +2005,7 @@ mod tests {
         ))
         .lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         assert_eq!(
             file_header_rows(&items),
@@ -2229,7 +2030,7 @@ mod tests {
         ))
         .lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         assert_eq!(
             file_header_rows(&items),
@@ -2286,7 +2087,7 @@ mod tests {
         )
         .lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         let rows: Vec<(usize, bool, String)> = items
             .iter()
@@ -2319,6 +2120,49 @@ mod tests {
                 row(1, true, "@@ 1"),
                 row(2, false, " keep"),
                 row(2, true, "+added"),
+            ]
+        );
+    }
+
+    /// A file rendered alone, as difftastic's view of one is, has the rows it
+    /// has when the whole diff is rendered: a row with no record between two
+    /// lines of a hunk, blank or not, is kept in both.
+    #[test]
+    fn a_file_rendered_alone_has_the_rows_it_has_in_the_whole_diff() {
+        let diff = diff_from(DIFF);
+        let rendered = "\x1b]1717;1\x1b\\\n\
+             \x1b]1717;1;f;;;f.rs\x1b\\f.rs\n\
+             \n\
+             \x1b]1717;1;h;1;;f.rs\x1b\\@@ 1\n\
+             \x1b]1717;1;c;1;;f.rs\x1b\\ keep\n\
+             \n\
+             ════\n\
+             \x1b]1717;1;a;2;;f.rs\x1b\\+added\n";
+        let rows = |items: &[Item]| -> Vec<(usize, bool, bool, String)> {
+            items
+                .iter()
+                .map(|item| {
+                    let text = item
+                        .rendered
+                        .iter()
+                        .flat_map(|row| row.iter())
+                        .map(|(text, _)| text.as_str())
+                        .collect();
+                    (item.depth, !item.unselectable, item.decorates_next, text)
+                })
+                .collect()
+        };
+
+        let alone = rendered_file_hunk_items(&diff, 0, HashMap::new(), rendered, 0, false);
+        let whole = rendered_diff_items(&diff, &parse_ansi_lines(rendered).lines, 0, false, false);
+
+        assert!(matches!(whole[0].data, ItemData::Delta { .. }));
+        assert_eq!(rows(&alone), rows(&whole[1..]));
+        assert_eq!(
+            rows(&alone)[3..5],
+            [
+                (2, false, false, String::new()),
+                (2, false, false, "════".to_string())
             ]
         );
     }
@@ -2387,7 +2231,7 @@ mod tests {
         let diff = diff_from(DIFF);
         let lines = parse_ansi_lines(&format!("\x1b]1717;1\x1b\\\n{ADDED}")).lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         assert_eq!(file_header_rows(&items), [(0, true, true, String::new())]);
     }
@@ -2406,7 +2250,7 @@ mod tests {
         ))
         .lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         let file_rows: Vec<String> = items
             .iter()
@@ -2430,7 +2274,7 @@ mod tests {
         )
         .lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         assert_eq!(
             hunk_line_rows(&items),
@@ -2450,7 +2294,7 @@ mod tests {
             .map(String::from)
             .to_vec();
 
-        let items = create_diff_items(&config, &Default::default(), &diff, 0, false, None);
+        let items = create_diff_items(&config, &Default::default(), &diff, 0, false);
 
         assert!(
             !items
@@ -2473,7 +2317,7 @@ mod tests {
             ran.to_string_lossy().into_owned(),
         ];
 
-        let items = create_diff_items(&config, &Default::default(), &diff_from(""), 0, false, None);
+        let items = create_diff_items(&config, &Default::default(), &diff_from(""), 0, false);
 
         assert!(items.is_empty());
         assert!(!ran.exists(), "the renderer ran");
@@ -2487,7 +2331,7 @@ mod tests {
         let row = "\x1b]1717;1;a;2;;f.rs\x1b\\part\n";
         let lines = parse_ansi_lines(&format!("\x1b]1717;1\x1b\\\n{}", row.repeat(3))).lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         assert_eq!(
             hunk_line_rows(&items),
@@ -2506,7 +2350,7 @@ mod tests {
         )
         .lines;
 
-        let items = rendered_diff_items(&diff, &lines, 0, false, None, false);
+        let items = rendered_diff_items(&diff, &lines, 0, false, false);
 
         // The context row is unselectable for its own reason, but sits at the
         // same depth: it is a diff line, not a continuation.

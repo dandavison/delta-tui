@@ -1,6 +1,5 @@
-//! With `experimental` off, as by default, code review and messages to agents are there: their
-//! keys, commands and settings. `experimental` turns on no feature now; it is kept for features
-//! still being built.
+//! Code review, messages to agents and the apps are there with the default config: their
+//! keys, commands and settings.
 
 use super::local_pr::{review_cli_with_input, setup};
 use super::*;
@@ -9,7 +8,8 @@ use clap::Parser;
 /// The help lists the review menu, and `R R` opens the branch's review.
 #[test]
 fn there_are_review_keys() {
-    let mut ctx = setup_clone_wide!();
+    // Tall enough for the whole help.
+    let mut ctx = TestContext::setup_clone_sized(function_name!(), (120, 30));
     setup(&mut ctx);
     let mut app = ctx.init_app();
 
@@ -98,6 +98,25 @@ fn help_mentions_review() {
         for name in ["send-message-command", "pr-summary-style", "agent-prompt"] {
             assert!(help.contains(name), "{flag}: {name}: {help}");
         }
+    }
+}
+
+/// `--show-config` shows the commands delta tui chose for the built-in apps.
+#[test]
+fn show_config_shows_the_commands_chosen_for_the_apps() {
+    let mut ctx = setup_clone!();
+    let dir = ctx.dir.clone();
+
+    let shown = crate::show_config::settings(ctx.config(), &dir).unwrap();
+    let text = crate::show_config::text(&shown, false);
+
+    let chosen = crate::finder::app::chosen_sources(crate::finder::app::installed);
+    for (app, source) in chosen {
+        let line = format!("app = {app} source {source}");
+        assert!(
+            text.lines().any(|row| row.trim_matches('"') == line),
+            "{line}:\n{text}"
+        );
     }
 }
 

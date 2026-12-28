@@ -53,15 +53,15 @@ impl Hash for SectionID {
     }
 }
 
-pub(crate) fn create(
-    config: Arc<Config>,
-    repo: Rc<Repository>,
-    params: RenderParams,
-) -> Res<Screen> {
+pub(crate) fn create(repo: Rc<Repository>, params: RenderParams) -> Res<Screen> {
     let screen_repo = Rc::clone(&repo);
+    let threads = match repo.workdir() {
+        Some(_) => Some(crate::ops::pr::open_workspace_threads(&repo)?),
+        None => None,
+    };
     let mut screen = Screen::streamed(
-        Arc::clone(&config),
         params,
+        threads,
         Box::new(move |params: RenderParams| {
             // The config in force when the rows are built, which follows the features in force.
             let config = Arc::clone(&params.config);
@@ -178,11 +178,8 @@ pub(crate) fn create(
 
     screen.is_status = true;
     screen.enable_lazy_difftastic(Rc::clone(&screen_repo));
-    if screen_repo.workdir().is_some() {
-        crate::ops::pr::attach_workspace_threads(&mut screen, &screen_repo)?;
-    }
     // Unstaged files come before staged ones, and are the only other files here.
-    if screen.config.general.status_cursor_on_changes
+    if screen.config().general.status_cursor_on_changes
         && let Some(file) = screen.find_item(|item| matches!(item.data, ItemData::Delta { .. }))
     {
         screen.cursor = file;
@@ -383,6 +380,8 @@ fn parted_from(repo: &Repository, upstream: &str, status: &BranchStatus) -> Res<
         Ok(head) => {
             let name = head
                 .symbolic_target()
+                .ok()
+                .flatten()
                 .and_then(|target| target.strip_prefix(&format!("refs/remotes/{remote}/")))
                 .map(str::to_owned);
             let tip = head.resolve().ok().and_then(|tip| tip.target());
@@ -424,11 +423,7 @@ fn rendering(
     let renderer =
         crate::diff_renderer::renderer_command(&config.general.diff_renderer.command, params, None);
     let difftastic = if params.difftastic && params.difftastic_all {
-        Some(crate::difftastic::Options {
-            repo_path: repo.path().to_owned(),
-            command: config.general.difftastic.command.clone(),
-            layout: crate::difftastic::Layout::of(params, config, repo),
-        })
+        Some(crate::difftastic::Options::of(params, repo))
     } else {
         None
     };
@@ -505,7 +500,6 @@ fn create_status_section_items(
         !snapshot.done && !folded_to_stat_rows,
         1,
         true,
-        None,
     );
 
     [

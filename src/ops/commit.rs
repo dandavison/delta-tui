@@ -1,11 +1,5 @@
-use super::{Action, OpTrait};
-use crate::{
-    Res,
-    app::{App, State},
-    item_data::ItemData,
-    menu::arg::Arg,
-    term::Term,
-};
+use super::Action;
+use crate::{Res, app::App, menu::arg::Arg, term::Term};
 use std::{
     ffi::{OsStr, OsString},
     process::Command,
@@ -29,73 +23,45 @@ pub(crate) fn init_args() -> Vec<Arg> {
     ]
 }
 
-pub(crate) struct Commit;
-impl OpTrait for Commit {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let mut cmd = Command::new("git");
-            cmd.args(["commit"]);
-            cmd.args(app.state.pending_menu.as_ref().unwrap().args());
-            app.run_cmd_interactive(term, cmd)?;
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Commit".into()
-    }
+pub(crate) fn commit() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let mut cmd = Command::new("git");
+        cmd.args(["commit"]);
+        cmd.args(app.state.pending_menu.as_ref().unwrap().args());
+        app.run_cmd_interactive(term, cmd)?;
+        Ok(())
+    }))
 }
 
-pub(crate) struct CommitAmend;
-impl OpTrait for CommitAmend {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let mut cmd = Command::new("git");
-            cmd.args(["commit", "--amend"]);
-            cmd.args(app.state.pending_menu.as_ref().unwrap().args());
-            app.run_cmd_interactive(term, cmd)?;
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "amend".into()
-    }
+pub(crate) fn commit_amend() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let mut cmd = Command::new("git");
+        cmd.args(["commit", "--amend"]);
+        cmd.args(app.state.pending_menu.as_ref().unwrap().args());
+        app.run_cmd_interactive(term, cmd)?;
+        Ok(())
+    }))
 }
 
-pub(crate) struct CommitExtend;
-impl OpTrait for CommitExtend {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let mut cmd = Command::new("git");
-            cmd.args(["commit", "--amend", "--no-edit"]);
-            cmd.args(app.state.pending_menu.as_ref().unwrap().args());
-            app.run_cmd_interactive(term, cmd)?;
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "extend".into()
-    }
+pub(crate) fn commit_extend() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let mut cmd = Command::new("git");
+        cmd.args(["commit", "--amend", "--no-edit"]);
+        cmd.args(app.state.pending_menu.as_ref().unwrap().args());
+        app.run_cmd_interactive(term, cmd)?;
+        Ok(())
+    }))
 }
 
-pub(crate) struct CommitFixup;
-impl OpTrait for CommitFixup {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            // The menu (and its args) close with the picker, so read them first.
-            let args = app.state.pending_menu.as_ref().unwrap().args();
-            let Some(rev) = pick_fixup_commit(app, term)? else {
-                return Ok(());
-            };
-            app.run_cmd_interactive(term, commit_fixup_cmd(&args, &rev))
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "fixup".into()
-    }
+pub(crate) fn commit_fixup() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        // The menu (and its args) close with the picker, so read them first.
+        let args = app.state.pending_menu.as_ref().unwrap().args();
+        let Some(rev) = pick_fixup_commit(app, term)? else {
+            return Ok(());
+        };
+        app.run_cmd_interactive(term, commit_fixup_cmd(&args, &rev))
+    }))
 }
 
 fn commit_fixup_cmd(args: &[OsString], rev: &OsStr) -> Command {
@@ -106,22 +72,15 @@ fn commit_fixup_cmd(args: &[OsString], rev: &OsStr) -> Command {
     cmd
 }
 
-pub(crate) struct CommitInstantFixup;
-impl OpTrait for CommitInstantFixup {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let args = app.state.pending_menu.as_ref().unwrap().args();
-            let Some(rev) = pick_fixup_commit(app, term)? else {
-                return Ok(());
-            };
-            app.run_cmd(term, &[], commit_fixup_cmd(&args, &rev))?;
-            app.run_cmd(term, &[], rebase_autosquash_cmd(&rev))
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "instant fixup".into()
-    }
+pub(crate) fn commit_instant_fixup() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let args = app.state.pending_menu.as_ref().unwrap().args();
+        let Some(rev) = pick_fixup_commit(app, term)? else {
+            return Ok(());
+        };
+        app.run_cmd(term, &[], commit_fixup_cmd(&args, &rev))?;
+        app.run_cmd(term, &[], rebase_autosquash_cmd(&rev))
+    }))
 }
 
 /// Choose the commit to fix up in the log view.

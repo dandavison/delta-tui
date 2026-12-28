@@ -37,20 +37,6 @@ fn renderer_runs(runs: &Path) -> usize {
         .unwrap_or(0)
 }
 
-/// Run the app's loop until the screen shows what `done` looks for, and return the screen.
-fn wait_for(ctx: &mut TestContext, app: &mut App, done: impl Fn(&str) -> bool) -> String {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        ctx.update(app, vec![Event::FocusGained]);
-        let screen = ctx.redact_buffer();
-        if done(&screen) {
-            return screen;
-        }
-        assert!(Instant::now() < deadline, "{screen}");
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
 /// GitHub with a thread by alice, a PR opened once with it, and then a thread by bob that gitu
 /// hasn't fetched.
 fn opened_before(ctx: &mut TestContext) -> Arc<FakeGitHub> {
@@ -83,14 +69,14 @@ fn a_pr_opened_before_is_drawn_before_github_answers() {
     *github.held.borrow_mut() = true;
 
     ctx.update(&mut app, keys("RR"));
-    let screen = wait_for(&mut ctx, &mut app, |screen| screen.contains("First"));
+    let screen = ctx.wait_for(&mut app, |screen| screen.contains("First"));
     assert!(screen.contains("[x] "), "{screen}");
     assert!(screen.contains("asking GitHub"), "{screen}");
     assert!(!screen.contains("Second"), "{screen}");
     let runs_before = renderer_runs(&runs);
 
     *github.held.borrow_mut() = false;
-    let screen = wait_for(&mut ctx, &mut app, |screen| screen.contains("Second"));
+    let screen = ctx.wait_for(&mut app, |screen| screen.contains("Second"));
     assert!(!screen.contains("asking GitHub"), "{screen}");
     assert_eq!(renderer_runs(&runs), runs_before);
 }
@@ -105,7 +91,7 @@ fn a_prs_diff_is_rendered_once() {
     let mut app = init_async_app(&mut ctx, &github, &runs);
 
     ctx.update(&mut app, keys("RR"));
-    wait_for(&mut ctx, &mut app, |screen| screen.contains("Second"));
+    ctx.wait_for(&mut app, |screen| screen.contains("Second"));
     let deadline = Instant::now() + Duration::from_millis(300);
     while Instant::now() < deadline {
         ctx.update(&mut app, vec![Event::FocusGained]);
@@ -124,7 +110,7 @@ fn refreshing_a_pr_does_not_wait_for_github() {
     let mut app = init_async_app(&mut ctx, &github, &runs);
     ctx.resize(&mut app, &[(80, 40)]);
     ctx.update(&mut app, keys("RR"));
-    wait_for(&mut ctx, &mut app, |screen| screen.contains("Second"));
+    ctx.wait_for(&mut app, |screen| screen.contains("Second"));
     github.threads.borrow_mut().push(thread(
         "t3",
         Some((Side::New, 2)),
@@ -134,13 +120,11 @@ fn refreshing_a_pr_does_not_wait_for_github() {
     *github.held.borrow_mut() = true;
 
     ctx.update(&mut app, keys("gr"));
-    let screen = wait_for(&mut ctx, &mut app, |screen| {
-        screen.contains("asking GitHub")
-    });
+    let screen = ctx.wait_for(&mut app, |screen| screen.contains("asking GitHub"));
     assert!(!screen.contains("Third"), "{screen}");
 
     *github.held.borrow_mut() = false;
-    let screen = wait_for(&mut ctx, &mut app, |screen| screen.contains("Third"));
+    let screen = ctx.wait_for(&mut app, |screen| screen.contains("Third"));
     assert!(!screen.contains("asking GitHub"), "{screen}");
 }
 
@@ -165,18 +149,14 @@ fn stale_out_of_step_warning_is_not_shown_while_asking_github() {
     *github.held.borrow_mut() = true;
 
     ctx.update(&mut app, keys("RR"));
-    let screen = wait_for(&mut ctx, &mut app, |screen| {
-        screen.contains("asking GitHub")
-    });
+    let screen = ctx.wait_for(&mut app, |screen| screen.contains("asking GitHub"));
     assert!(
         !screen.contains("Your local branch"),
         "stale out-of-step warning shown while asking GitHub:\n{screen}"
     );
 
     *github.held.borrow_mut() = false;
-    let screen = wait_for(&mut ctx, &mut app, |screen| {
-        !screen.contains("asking GitHub")
-    });
+    let screen = ctx.wait_for(&mut app, |screen| !screen.contains("asking GitHub"));
     assert!(!screen.contains("Your local branch"), "{screen}");
 }
 
@@ -193,7 +173,7 @@ fn external_branch_update_refreshes_github_instead_of_showing_stale_warning() {
     let mut app = init_async_app(&mut ctx, &github, &runs);
 
     ctx.update(&mut app, keys("RR"));
-    wait_for(&mut ctx, &mut app, |screen| {
+    ctx.wait_for(&mut app, |screen| {
         screen.contains("added: added.txt") && !screen.contains("asking GitHub")
     });
 
@@ -215,7 +195,7 @@ fn external_branch_update_refreshes_github_instead_of_showing_stale_warning() {
     // matching a pull/reset to commits already pushed to the PR on GitHub).
     commit(&ctx.dir, "more.txt", "more\n");
 
-    let screen = wait_for(&mut ctx, &mut app, |screen| {
+    let screen = ctx.wait_for(&mut app, |screen| {
         screen.contains("added: more.txt") && !screen.contains("asking GitHub")
     });
     assert!(
@@ -238,7 +218,7 @@ fn missing_github_commit_does_not_loop_asking_github() {
     let mut app = init_async_app(&mut ctx, &github, &runs);
 
     ctx.update(&mut app, keys("RR"));
-    wait_for(&mut ctx, &mut app, |screen| {
+    ctx.wait_for(&mut app, |screen| {
         screen.contains("added: added.txt") && !screen.contains("asking GitHub")
     });
 
@@ -271,7 +251,7 @@ fn missing_github_commit_does_not_loop_asking_github() {
 
     let asked_before = github.asked_for.borrow().len();
     ctx.update(&mut app, keys("gr"));
-    wait_for(&mut ctx, &mut app, |screen| {
+    ctx.wait_for(&mut app, |screen| {
         screen.contains("not in the repository") && !screen.contains("asking GitHub")
     });
 

@@ -1,85 +1,69 @@
-use super::OpTrait;
-use crate::{Action, app::State, error::Error, item_data::ItemData, screen};
-use std::{rc::Rc, sync::Arc};
+use crate::{Action, error::Error, item_data::ItemData, screen};
+use std::rc::Rc;
 
-pub(crate) struct Blame;
-impl OpTrait for Blame {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        match target {
-            ItemData::Delta {
-                diff,
-                file_i,
-                commit,
-            } => {
-                let file_path = diff.file_diffs[*file_i]
-                    .header
-                    .new_file
-                    .fmt(&diff.text)
-                    .to_string();
-                open_blame(file_path, commit.clone(), None)
-            }
-            ItemData::Hunk {
-                diff,
-                file_i,
-                hunk_i,
-            } => {
-                let file_path = diff.file_diffs[*file_i]
-                    .header
-                    .new_file
-                    .fmt(&diff.text)
-                    .to_string();
-                let line = diff.hunk_first_changed_line_num(*file_i, *hunk_i);
-                open_blame(file_path, diff.commit.clone(), Some(line))
-            }
-            ItemData::HunkLine {
-                diff,
-                file_i,
-                hunk_i,
-                line_i,
-                line_range,
-                ..
-            } => {
-                let hunk_content = diff.hunk_content(*file_i, *hunk_i);
-                let line_content = &hunk_content[line_range.clone()];
-                if line_content.starts_with('-') {
-                    return None;
-                }
-                let file_path = diff.file_diffs[*file_i]
-                    .header
-                    .new_file
-                    .fmt(&diff.text)
-                    .to_string();
-                let line = diff.hunk_line_new_file_num(*file_i, *hunk_i, *line_i);
-                open_blame(file_path, diff.commit.clone(), Some(line))
-            }
-            ItemData::BlameHeader {
-                commit_hash,
-                file_path,
-                line_num,
-                ..
-            } if !commit_hash.chars().all(|c| c == '0') => {
-                let parent = format!("{}^", commit_hash);
-                open_blame(file_path.clone(), Some(parent), Some(*line_num))
-            }
-            ItemData::BlameCodeLine {
-                commit_hash,
-                file_path,
-                orig_line_num,
-                ..
-            } if !commit_hash.chars().all(|c| c == '0') => {
-                let parent = format!("{}^", commit_hash);
-                open_blame(file_path.clone(), Some(parent), Some(*orig_line_num))
-            }
-            _ => None,
+pub(crate) fn blame(target: &ItemData) -> Option<Action> {
+    match target {
+        ItemData::Delta { diff, file_i } => {
+            let file_path = diff.file_diffs[*file_i]
+                .header
+                .new_file
+                .fmt(&diff.text)
+                .to_string();
+            open_blame(file_path, diff.commit.clone(), None)
         }
-    }
-
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Blame".into()
+        ItemData::Hunk {
+            diff,
+            file_i,
+            hunk_i,
+        } => {
+            let file_path = diff.file_diffs[*file_i]
+                .header
+                .new_file
+                .fmt(&diff.text)
+                .to_string();
+            let line = diff.hunk_first_changed_line_num(*file_i, *hunk_i);
+            open_blame(file_path, diff.commit.clone(), Some(line))
+        }
+        ItemData::HunkLine {
+            diff,
+            file_i,
+            hunk_i,
+            line_i,
+            line_range,
+            ..
+        } => {
+            let hunk_content = diff.hunk_content(*file_i, *hunk_i);
+            let line_content = &hunk_content[line_range.clone()];
+            if line_content.starts_with('-') {
+                return None;
+            }
+            let file_path = diff.file_diffs[*file_i]
+                .header
+                .new_file
+                .fmt(&diff.text)
+                .to_string();
+            let line = diff.hunk_line_new_file_num(*file_i, *hunk_i, *line_i);
+            open_blame(file_path, diff.commit.clone(), Some(line))
+        }
+        ItemData::BlameHeader {
+            commit_hash,
+            file_path,
+            line_num,
+            ..
+        } if !commit_hash.chars().all(|c| c == '0') => {
+            let parent = format!("{}^", commit_hash);
+            open_blame(file_path.clone(), Some(parent), Some(*line_num))
+        }
+        ItemData::BlameCodeLine {
+            commit_hash,
+            file_path,
+            orig_line_num,
+            ..
+        } if !commit_hash.chars().all(|c| c == '0') => {
+            let parent = format!("{}^", commit_hash);
+            open_blame(file_path.clone(), Some(parent), Some(*orig_line_num))
+        }
+        _ => None,
     }
 }
 
@@ -91,7 +75,6 @@ fn open_blame(
     Some(Rc::new(move |app, term| {
         app.state.screens.push(
             screen::blame::create(
-                Arc::clone(&app.state.config),
                 app.state.repo()?,
                 app.render_params(term.size().map_err(Error::Term)?),
                 crate::git::BlameCommand::of_file(&file_path, commit.as_deref()),

@@ -1,4 +1,6 @@
+pub mod finder;
 pub mod github;
+pub mod held;
 pub mod repo;
 #[macro_use]
 pub mod ui;

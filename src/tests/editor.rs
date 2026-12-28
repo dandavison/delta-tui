@@ -33,9 +33,9 @@ fn scroll_down() {
 fn folding_everything_and_opening_it_again() {
     let (mut ctx, mut app) = setup_scroll(setup_clone!());
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let folded = ctx.redact_buffer();
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let opened = ctx.redact_buffer();
 
     assert!(!folded.contains("line 1 (file-1)"), "still open:\n{folded}");
@@ -51,7 +51,7 @@ fn folding_everything_and_opening_it_again() {
 fn folding_everything_is_bound_to_shift_tab() {
     let (mut ctx, mut app) = setup_scroll(setup_clone!());
 
-    ctx.update(&mut app, keys("<shift+backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
 
     assert!(
         !ctx.redact_buffer().contains("line 1 (file-1)"),
@@ -64,22 +64,6 @@ fn folding_everything_is_bound_to_shift_tab() {
     assert!(
         ctx.redact_buffer().contains("shift+tab"),
         "{}",
-        ctx.redact_buffer()
-    );
-}
-
-/// A terminal sends shift-tab as backtab with the shift modifier still set.
-/// The keycode already says shift was held, so a `backtab` binding — which is
-/// what config can name — has to match it.
-#[test]
-fn shift_tab_reaches_a_backtab_binding() {
-    let (mut ctx, mut app) = setup_scroll(setup_clone!());
-
-    ctx.update(&mut app, keys("<shift+backtab>"));
-
-    assert!(
-        !ctx.redact_buffer().contains("line 1 (file-1)"),
-        "shift-tab did nothing:\n{}",
         ctx.redact_buffer()
     );
 }

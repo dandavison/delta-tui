@@ -552,8 +552,8 @@ fn at_slash_opens_prompt_picker_with_builtins_and_sends_walkthrough_prompt() {
         "picker should show prompt name, not full body:\n{picker}"
     );
 
-    // Now open @/ and pick `walkthrough` in one update (since pick() runs a nested loop).
-    ctx.update(&mut app, keys("@/walkthrough<enter>"));
+    // The finder opened by @/ is still open: choose `walkthrough` in it.
+    ctx.update(&mut app, keys("walkthrough<enter>"));
     let after = ctx.redact_buffer();
     assert!(after.contains("Message sent"), "{after}");
     let listened = review_cli(&ctx.dir, &["listen"], "").unwrap();
@@ -738,12 +738,12 @@ fn walkthrough_respects_start_folded_and_shift_tab_toggles_step_outline() {
     );
 
     // shift+tab unfolds all steps, and shift+tab again folds back to the step outline.
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let all_open = ctx.redact_buffer();
     assert!(all_open.contains("First step prose."), "{all_open}");
     assert!(all_open.contains("Second step prose."), "{all_open}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let back_to_outline = ctx.redact_buffer();
     assert!(
         back_to_outline.contains("[1/2] First step"),
@@ -909,7 +909,7 @@ fn walkthrough_request_shows_bottom_agent_status_and_progress_until_set() {
         "expected queued bottom status bar:\n{queued}"
     );
     assert!(
-        !app.screen().threads.as_ref().unwrap().pulsing.get(),
+        !app.screen().threads().unwrap().pulsing.get(),
         "queued request should not pulse before an agent picks it up"
     );
 
@@ -926,7 +926,7 @@ fn walkthrough_request_shows_bottom_agent_status_and_progress_until_set() {
         "expected live progress in bottom status bar:\n{working}"
     );
     assert!(
-        app.screen().threads.as_ref().unwrap().pulsing.get(),
+        app.screen().threads().unwrap().pulsing.get(),
         "active progress should pulse the bottom status bar"
     );
 
@@ -994,7 +994,7 @@ fn review_request_shows_bottom_agent_status_and_clears_on_progress_done() {
         "expected live review progress in bottom status bar:\n{working}"
     );
     assert!(
-        app.screen().threads.as_ref().unwrap().pulsing.get(),
+        app.screen().threads().unwrap().pulsing.get(),
         "active review progress should pulse the bottom status bar"
     );
 

@@ -460,8 +460,8 @@ pub(crate) fn check_conflicts(
     for (idx, w) in existing.iter().enumerate() {
         let w_from_short = &w.from_oid[..w.from_oid.len().min(7)];
         let w_to_short = &w.to_oid[..w.to_oid.len().min(7)];
-        let w_from = Oid::from_str(&w.from_oid).ok();
-        let w_to = Oid::from_str(&w.to_oid).ok();
+        let w_from = crate::git::oid(&w.from_oid).ok();
+        let w_to = crate::git::oid(&w.to_oid).ok();
 
         let superseded = match w_to {
             Some(wt) if wt != to_oid => !repo.graph_descendant_of(to_oid, wt).unwrap_or(false),
@@ -524,8 +524,8 @@ pub(crate) fn build_combined_diff(
     for (chapter_i, chapter) in chapters.iter().enumerate() {
         let key = (chapter.from_oid.clone(), chapter.to_oid.clone());
         let files = cache.entry(key).or_insert_with(|| {
-            let from_oid = Oid::from_str(&chapter.from_oid).ok()?;
-            let to_oid = Oid::from_str(&chapter.to_oid).ok()?;
+            let from_oid = crate::git::oid(&chapter.from_oid).ok()?;
+            let to_oid = crate::git::oid(&chapter.to_oid).ok()?;
             extract_diff(repo, from_oid, to_oid).ok()
         });
         let Some(files) = files else {

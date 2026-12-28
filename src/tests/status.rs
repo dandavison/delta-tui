@@ -164,13 +164,13 @@ fn folding_everything_folds_the_files_not_the_sections() {
     let mut app = ctx.init_app();
     ctx.update(&mut app, keys("<tab>"));
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("a.rs"), "{buffer}");
     assert!(buffer.contains("b.rs"), "{buffer}");
     assert!(!buffer.contains("alpha changed"), "{buffer}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("alpha changed"), "{buffer}");
     assert!(buffer.contains("beta changed"), "{buffer}");

@@ -1,4 +1,3 @@
-use crate::style::Modifier;
 use crate::{
     app::App,
     capped_input::Capped,
@@ -39,6 +38,8 @@ pub struct TestContext {
     /// their output, which most tests assert on.
     pub debug: bool,
     config: Arc<Config>,
+    /// What the finder on top of the screen stack held after the last update.
+    pub(crate) finder_state: Option<super::finder::FinderState>,
 }
 
 #[macro_export]
@@ -77,6 +78,7 @@ impl TestContext {
             size,
             debug: true,
             config: Arc::new(config),
+            finder_state: None,
         }
     }
 
@@ -196,6 +198,12 @@ impl TestContext {
         self.init_app_inner(path, args, None)
     }
 
+    /// Start gitu with `args`, paging `patch` piped to it.
+    pub fn init_app_with_patch_and_args(&mut self, args: Args, patch: String) -> App {
+        let paged = self.piped(patch, None);
+        self.init_app_inner(self.dir.clone(), args, Some(paged))
+    }
+
     /// Start gitu outside a git repository (e.g. `delta tui <file>`).
     pub fn init_app_without_repo(&mut self, args: Args) -> App {
         self.init_app_without_repo_paged(args, None)
@@ -223,6 +231,22 @@ impl TestContext {
         .unwrap();
         app.redraw_now(&mut self.term).unwrap();
         app
+    }
+
+    /// The app started with `args` in the repository at `path`, or why it could not start.
+    pub fn try_init_app_with_args(&mut self, path: PathBuf, args: Args) -> crate::Res<App> {
+        let args = Args {
+            debug: self.debug,
+            ..args
+        };
+        App::create(
+            Some(Rc::new(Repository::open(path).unwrap())),
+            self.size,
+            &args,
+            Arc::clone(&self.config),
+            false,
+            None,
+        )
     }
 
     fn init_app_inner(&mut self, path: PathBuf, args: Args, paged: Option<Paged>) -> App {
@@ -271,6 +295,35 @@ impl TestContext {
 
         let result = app.run(&mut self.term, Duration::ZERO);
         assert!(app.state.quit || matches!(result, Err(Error::NoMoreEvents)));
+        self.finder_state = super::finder::FinderState::of(app);
+    }
+
+    /// Update, as a tick does, until `done` holds of the screen, and return the screen. Fails
+    /// after 10s.
+    pub fn wait_for(&mut self, app: &mut App, done: impl Fn(&str) -> bool) -> String {
+        self.wait_for_state(app, |screen, _| done(screen))
+    }
+
+    /// [`Self::wait_for`], with `done` given the app too.
+    pub fn wait_for_state(&mut self, app: &mut App, done: impl Fn(&str, &App) -> bool) -> String {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            self.update(app, vec![Event::FocusGained]);
+            let screen = self.redact_buffer();
+            if done(&screen, app) {
+                return screen;
+            }
+            assert!(std::time::Instant::now() < deadline, "{screen}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The text of each frame drawn so far.
+    pub fn frames(&self) -> &[String] {
+        let TermBackend::Test { buffer, .. } = &self.term else {
+            unreachable!();
+        };
+        &buffer.frames
     }
 
     /// The text of every search match marked on screen, in reading order.
@@ -311,13 +364,8 @@ impl TestContext {
         let mut line = String::new();
         for column in 0..buffer.width {
             let cell = &buffer.cells[row as usize * buffer.width as usize + column as usize];
-            // The block standing on its own is the cursor; a reversed cell is
-            // the cursor standing on a character.
-            if cell.symbol == "\u{2588}" {
-                line.push('|');
-                continue;
-            }
-            if cell.modifier.contains(Modifier::REVERSED) {
+            // The terminal's cursor is before the cell it is on.
+            if buffer.text_cursor == Some((column, row)) {
                 line.push('|');
             }
             line.push_str(&cell.symbol);
@@ -344,6 +392,18 @@ impl TestContext {
             .into_owned();
 
         debug_output
+    }
+
+    /// Where the terminal's own cursor is shown, and the cell there, if it is shown.
+    pub fn text_cursor(&self) -> Option<((u16, u16), crate::term::TestCell)> {
+        let TermBackend::Test { buffer, .. } = &self.term else {
+            unreachable!();
+        };
+        let (x, y) = buffer.text_cursor?;
+        Some((
+            (x, y),
+            buffer.cells[y as usize * buffer.width as usize + x as usize].clone(),
+        ))
     }
 
     /// Every row as it stands on the terminal, links and all.
@@ -397,6 +457,38 @@ pub(crate) fn renderer() -> Vec<String> {
         .map(String::from)
         .to_vec(),
         Ok(other) => panic!("GITU_TEST_RENDERER={other}: expected delta or unset"),
+    }
+}
+
+/// The command search's rows are drawn with, as `delta tui` sets it: a stand-in for delta that
+/// runs the command it is given, or with `--input-from <command>` reads grep rows on its
+/// input, and marks each `path:line:text` row with its file and line, in magenta as delta draws
+/// a path, leaving a row without a `:` as it is, exiting as the command did, or with `GITU_TEST_RENDERER=delta` the `delta` on `PATH`.
+pub(crate) fn grep_renderer() -> Vec<String> {
+    match std::env::var("GITU_TEST_RENDERER").as_deref() {
+        Err(_) => [
+            "sh",
+            "-c",
+            r#"if [ "$1" = rg ]; then shift; set -- rg -n --no-heading --with-filename "$@"; fi
+out=$(mktemp)
+if [ "$1" = --input-from ]; then cat > "$out"; status=0; else "$@" > "$out"; status=$?; fi
+awk 'BEGIN{bs=sprintf("%c",92);osc="\033]1717;1";st="\033" bs}
+{i=index($0,":");if(i==0){print;next};path=substr($0,1,i-1);rest=substr($0,i+1)
+if(match(rest,/^[0-9]+:/))printf "%s;c;%s;;%s%s\033[35m%s\033[0m:%s\n",osc,substr(rest,1,RLENGTH-1),path,st,path,rest
+else printf "%s;f;;;%s%s\033[35m%s\033[0m:%s\n",osc,path,st,path,rest}' "$out"
+rm -f "$out"; exit $status"#,
+            "fake-delta",
+        ]
+        .map(String::from)
+        .to_vec(),
+        Ok(_) => [
+            "delta",
+            "--no-gitconfig",
+            "--paging=never",
+            "--grep-output-type=classic",
+        ]
+        .map(String::from)
+        .to_vec(),
     }
 }
 

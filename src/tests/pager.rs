@@ -173,6 +173,32 @@ fn an_empty_context_answer_asks_for_no_context_flag() {
     assert_eq!(app.state.context, None);
 }
 
+/// `+` widens from the context the command itself asks for.
+#[test]
+fn plus_widens_from_the_commands_own_context() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", &twenty_lines("line 10"));
+    fs::write(ctx.dir.join("firstfile"), twenty_lines("changed")).unwrap();
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff", "-U10"]);
+    ctx.update(&mut app, keys("+"));
+
+    assert_eq!(app.state.context.as_deref(), Some("-U16"));
+}
+
+/// `U` offers the context the command itself asks for.
+#[test]
+fn the_context_prompt_offers_the_commands_own_context() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", &twenty_lines("line 10"));
+    fs::write(ctx.dir.join("firstfile"), twenty_lines("changed")).unwrap();
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff", "--unified=10"]);
+    ctx.update(&mut app, keys("U"));
+
+    assert_eq!(ctx.prompt_line(), "10|");
+}
+
 /// The key already said what is being set, so the prompt says nothing at all:
 /// a line to type on, and no words explaining it every time.
 #[test]
@@ -300,11 +326,71 @@ fn a_command_git_refuses_says_so_and_changes_nothing() {
     fs::write(ctx.dir.join("firstfile"), "changed\ntesttest\n").unwrap();
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
+    ctx.update(&mut app, keys(": nonsense<enter>"));
+
+    let buffer = ctx.redact_buffer();
+    assert!(buffer.contains("ambiguous argument 'nonsense'"), "{buffer}");
+    assert!(buffer.contains("+changed"), "{buffer}");
+}
+
+/// The command is run again on every refresh, so an edit that would write a file is not run:
+/// it says why, as a finder says it of a line it won't run, and the view stays as it was.
+#[test]
+fn an_edit_that_writes_a_file_wont_run_and_writes_nothing() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", "testing\ntesttest\n");
+    fs::write(ctx.dir.join("firstfile"), "changed\ntesttest\n").unwrap();
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
+    ctx.update(&mut app, keys(": --output=written<enter>"));
+
+    let buffer = ctx.redact_buffer();
+    assert!(
+        buffer.contains("Won't run: git diff's --output changes files"),
+        "{buffer}"
+    );
+    assert!(buffer.contains("+changed"), "{buffer}");
+    assert!(!ctx.dir.join("written").exists());
+}
+
+/// An edit runs only if delta tui knows every option in it, as a finder's line does.
+#[test]
+fn an_edit_with_an_option_delta_tui_doesnt_know_wont_run() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", "testing\ntesttest\n");
+    fs::write(ctx.dir.join("firstfile"), "changed\ntesttest\n").unwrap();
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
     ctx.update(&mut app, keys(": --nonsense<enter>"));
 
     let buffer = ctx.redact_buffer();
-    assert!(buffer.contains("invalid option: --nonsense"), "{buffer}");
+    assert!(
+        buffer.contains("Won't run: delta tui doesn't know git diff's option --nonsense"),
+        "{buffer}"
+    );
     assert!(buffer.contains("+changed"), "{buffer}");
+}
+
+/// Everyday edits ask git the new question.
+#[test]
+fn everyday_edits_ask_the_new_question() {
+    let mut ctx = setup_clone!();
+    commit(&ctx.dir, "firstfile", &twenty_lines("line 10"));
+    fs::write(ctx.dir.join("firstfile"), twenty_lines("changed")).unwrap();
+
+    let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
+    ctx.update(&mut app, keys(":<ctrl+u>git log -p --stat -1<enter>"));
+    let buffer = ctx.redact_buffer();
+    assert!(
+        buffer.contains("1 file changed, 20 insertions(+)"),
+        "{buffer}"
+    );
+    assert!(!buffer.contains("+changed"), "{buffer}");
+
+    ctx.update(&mut app, keys(":<ctrl+u>git diff -U8 main<enter><ctrl+j>"));
+    let buffer = ctx.redact_buffer();
+    assert!(buffer.contains("+changed"), "{buffer}");
+    assert!(buffer.contains("line 2 "), "{buffer}");
 }
 
 /// A renderer that cannot draw (delta refuses a style in the user's config, say)
@@ -582,7 +668,7 @@ fn hiding_a_file_puts_the_command_in_the_history() {
     drop(app);
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
-    ctx.update(&mut app, keys(":<up>"));
+    ctx.update(&mut app, keys(":<alt+up>"));
     assert_eq!(ctx.prompt_line(), "git diff -- ':(top,exclude)a.rs'|");
 }
 
@@ -604,13 +690,13 @@ fn command_and_file_histories_persist_separately() {
     drop(app);
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
-    ctx.update(&mut app, keys(":<up>"));
+    ctx.update(&mut app, keys(":<alt+up>"));
     assert_eq!(ctx.prompt_line(), "git diff --cached|");
 
-    ctx.update(&mut app, keys("&&<up>"));
+    ctx.update(&mut app, keys("&&<alt+up>"));
     assert_eq!(ctx.prompt_line(), "File filters: !a.rs|");
 
-    ctx.update(&mut app, keys(":<up><up><down>"));
+    ctx.update(&mut app, keys(":<alt+up><alt+up><alt+down>"));
     assert_eq!(ctx.prompt_line(), "git diff --cached|");
 }
 
@@ -630,7 +716,7 @@ fn command_history_is_scoped_to_the_worktree() {
     );
     let other = ctx.dir.parent().unwrap().join("other-worktree");
     let mut app = ctx.init_app_as_pager_of_at(other, &["git", "diff"]);
-    ctx.update(&mut app, keys(":<up>"));
+    ctx.update(&mut app, keys(":<alt+up>"));
 
     assert_eq!(ctx.prompt_line(), "git diff|");
 }
@@ -660,7 +746,7 @@ fn opening_a_folded_file_shows_its_diff() {
 
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
 
-    ctx.update(&mut app, keys("<backtab><tab>"));
+    ctx.update(&mut app, keys("<shift+tab><tab>"));
 
     assert!(
         ctx.redact_buffer().contains("changed"),
@@ -712,18 +798,8 @@ fn a_piped_log_with_commit_records_is_navigable() {
         "got {:?}",
         item.data
     );
-    assert!(
-        Op::Show
-            .implementation()
-            .get_action(&item.data, screen)
-            .is_some()
-    );
-    assert!(
-        Op::CopyHash
-            .implementation()
-            .get_action(&item.data, screen)
-            .is_some()
-    );
+    assert!(Op::Show.action(&item.data, screen).is_some());
+    assert!(Op::CopyHash.action(&item.data, screen).is_some());
 }
 
 /// A renderer names the commit as git printed it, and most log formats print
@@ -834,7 +910,7 @@ fn search_reveals_a_match_inside_a_fold() {
     fs::write(ctx.dir.join("firstfile"), "changed\n").unwrap();
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
 
-    ctx.update(&mut app, keys("<backtab>/changed<enter>"));
+    ctx.update(&mut app, keys("<shift+tab>/changed<enter>"));
 
     assert!(
         matches!(
@@ -1124,7 +1200,7 @@ fn offers(app: &App, op: Op) -> bool {
         "expected a hunk to be selected, got {:?}",
         item.data
     );
-    op.implementation().get_action(&item.data, screen).is_some()
+    op.action(&item.data, screen).is_some()
 }
 
 /// A re-render can lay the same patch out in fewer rows: side-by-side fuses a
@@ -1949,7 +2025,7 @@ fn a_replaced_line_and_three_added(ctx: &TestContext) {
 fn folded_to_stat_rows(ctx: &mut TestContext) -> String {
     ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     ctx.redact_buffer()
 }
 
@@ -2060,7 +2136,7 @@ fn a_folded_file_shows_the_renderers_header_with_file_style() {
     ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::FileStyle;
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
 
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("a.rs"), "{buffer}");
@@ -2198,13 +2274,13 @@ fn unfolding_everything_heads_the_files_with_the_renderers_headers() {
     ctx.config().general.file_folded_style = crate::config::FileFoldedStyle::Diffstat;
     let mut app = ctx.init_app_as_pager_of(&["git", "diff"]);
 
-    ctx.update(&mut app, keys("<backtab><backtab>"));
+    ctx.update(&mut app, keys("<shift+tab><shift+tab>"));
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("~ firstfile ~"), "{buffer}");
     assert!(buffer.contains("changed"), "{buffer}");
     assert!(!buffer.contains("firstfile | 2 +-"), "{buffer}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("firstfile | 2 +-"), "{buffer}");
     assert!(!buffer.contains("~ firstfile ~"), "{buffer}");
@@ -2226,7 +2302,7 @@ fn files_starting_unfolded_are_headed_by_the_renderers_headers() {
     assert!(buffer.contains("changed"), "{buffer}");
     assert!(!buffer.contains("firstfile | 2 +-"), "{buffer}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("firstfile | 2 +-"), "{buffer}");
     assert!(!buffer.contains("~ firstfile ~"), "{buffer}");
@@ -2240,7 +2316,7 @@ fn unfolding_everything_from_a_diffstat_heads_the_files_with_the_renderers_heade
     ctx.config().general.diff_renderer.command = file_header_renderer();
     let mut app = ctx.init_app_as_pager_of(&["git", "diff", "--stat"]);
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
 
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("~ firstfile ~"), "{buffer}");

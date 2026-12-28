@@ -8,22 +8,6 @@ fn prompt_after(ctx: TestContext, input: &str) -> String {
     ctx.prompt_line()
 }
 
-/// The row under the separator that a picker draws its search on.
-fn picker_line(ctx: TestContext, input: &str) -> String {
-    let mut ctx = ctx;
-    let mut app = ctx.init_app();
-    ctx.update(&mut app, keys(input));
-    let buffer = ctx.redact_buffer();
-    let mut lines = buffer.lines().skip_while(|line| !line.starts_with('─'));
-    lines.next();
-    lines
-        .next()
-        .unwrap()
-        .trim_end_matches('|')
-        .trim_end()
-        .to_owned()
-}
-
 #[test]
 fn text_prompt_is_its_label_and_a_colon() {
     assert_eq!(prompt_after(setup_clone!(), "zz"), "Stash message: |");
@@ -60,9 +44,15 @@ fn confirm_asks_a_question() {
     );
 }
 
+/// A chooser's row has what is typed and nothing else: the key that opened it says what it is
+/// for.
 #[test]
-fn picker_label_has_a_colon() {
-    assert_eq!(picker_line(setup_clone!(), "bb"), " 2/2  Checkout: █");
+fn a_choosers_row_has_only_what_is_typed() {
+    let mut ctx = setup_clone!();
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys("bbma"));
+
+    assert_eq!(ctx.finder().input, " ma█");
 }
 
 fn after_paste(ctx: TestContext, input: &str, paste: &str) -> TestContext {

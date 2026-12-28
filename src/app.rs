@@ -29,14 +29,13 @@ use crate::cmd_log::CmdLog;
 use crate::cmd_log::CmdLogEntry;
 use crate::config::Config;
 use crate::error::Error;
-use crate::feature_key::FeatureKey;
+use crate::feature_key::{FeatureKey, Named};
 use crate::file_watcher::FileWatcher;
 use crate::item_data::Rev;
 use crate::items::RenderParams;
 use crate::menu::Menu;
 use crate::menu::PendingMenu;
 use crate::ops::Op;
-use crate::picker::PickerData;
 use crate::picker::PickerState;
 use crate::picker::{Picked, PickerStatus};
 use crate::prompt;
@@ -239,17 +238,85 @@ impl App {
                 .ok_or_else(|| Error::LocalPr("This command requires a git repository".to_owned()))
         };
 
+        // Where delta tui was started, where a search command given or grep output piped in is
+        // read from, as a directory within the project's root, ending in `/`, or empty.
+        let started_in = args
+            .dir
+            .clone()
+            .or_else(|| std::env::current_dir().ok())
+            .map(|dir| std::fs::canonicalize(&dir).unwrap_or(dir));
+        // Outside a repository, a search command or an app runs where it was given.
+        let workspace_root = match workspace_root {
+            None if args.opens_finder() => started_in.clone(),
+            root => root,
+        };
+        let dir = match (&started_in, &workspace_root) {
+            (Some(started_in), Some(root)) => {
+                let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.clone());
+                started_in
+                    .strip_prefix(&root)
+                    .ok()
+                    .filter(|within| !within.as_os_str().is_empty())
+                    .map(|within| format!("{}/", within.to_string_lossy().replace('\\', "/")))
+                    .unwrap_or_default()
+            }
+            _ => String::new(),
+        };
+        // The app to open, and what it lists in place of its source, if anything.
+        let given = match &piped {
+            // `git grep` with gitu as its pager, which knows where git ran.
+            Some(paged) if let Some(git_argv) = &paged.git_argv => {
+                crate::calling_process::grep(git_argv, &paged.prefix).map(|command| {
+                    (
+                        "search",
+                        crate::finder::Given::Command {
+                            command,
+                            dir: String::new(),
+                        },
+                    )
+                })
+            }
+            // Paths or grep output piped in.
+            Some(paged)
+                if let Some(root) = &workspace_root
+                    && let Some(name) =
+                        crate::finder::list::app_for_piped(&paged.text, root, &dir) =>
+            {
+                Some((
+                    name,
+                    crate::finder::Given::Rows {
+                        text: paged.text.clone(),
+                        dir: dir.clone(),
+                    },
+                ))
+            }
+            _ => args
+                .search_command()
+                .transpose()
+                .map_err(Error::Finder)?
+                .map(|command| {
+                    (
+                        "search",
+                        crate::finder::Given::Command {
+                            command,
+                            dir: dir.clone(),
+                        },
+                    )
+                }),
+        };
+        let finder = match given {
+            Some((name, given)) => Some((name, Some(given))),
+            None => args.app.as_deref().map(|name| (name, None)),
+        };
         let screens = match args.command {
+            // A finder: put on once the app is made.
+            _ if finder.is_some() => vec![],
             // `git status` with gitu as its pager: the status screen, not git's text.
             _ if let Some(paged) = &piped
                 && let Some(git_argv) = &paged.git_argv
                 && crate::calling_process::is_status(git_argv) =>
             {
-                vec![screen::status::create(
-                    Arc::clone(&config),
-                    require_repo()?,
-                    params,
-                )?]
+                vec![screen::status::create(require_repo()?, params)?]
             }
             // `git blame` with gitu as its pager: the blame screen, asking what git was asked.
             _ if let Some(paged) = &piped
@@ -258,7 +325,6 @@ impl App {
                     crate::calling_process::blame(git_argv, paged.prefix.clone()) =>
             {
                 vec![screen::blame::create(
-                    Arc::clone(&config),
                     require_repo()?,
                     params.clone(),
                     blame,
@@ -268,7 +334,6 @@ impl App {
             // A patch piped to gitu: git's output is already in hand, with the command it ran.
             _ if let Some(paged) = piped => {
                 vec![screen::pager::create(
-                    Arc::clone(&config),
                     repo.clone(),
                     workspace_root.clone(),
                     params,
@@ -280,7 +345,6 @@ impl App {
                     .clone()
                     .expect("file_target sets workspace_root");
                 vec![crate::ops::pr::file_screen(
-                    Arc::clone(&config),
                     repo.clone(),
                     root,
                     params,
@@ -291,7 +355,6 @@ impl App {
             }
             Some(cli::Commands::Show { ref reference }) => {
                 vec![screen::pager::show(
-                    Arc::clone(&config),
                     require_repo()?,
                     params.clone(),
                     reference,
@@ -299,7 +362,6 @@ impl App {
             }
             Some(cli::Commands::Blame { ref rev, ref file }) => {
                 vec![screen::blame::create(
-                    Arc::clone(&config),
                     require_repo()?,
                     params.clone(),
                     crate::git::BlameCommand::of_file(file, rev.as_deref()),
@@ -309,21 +371,23 @@ impl App {
             Some(cli::Commands::Rebase { ref upstream }) => {
                 let repo = require_repo()?;
                 let todo = RebaseTodo::capture(&repo, OsStr::new(upstream), &[])?;
-                vec![rebase_todo_screen(&config, &repo, params.clone(), todo)?]
+                vec![rebase_todo_screen(&repo, params.clone(), todo)?]
             }
             Some(cli::Commands::SequenceEditor { ref file }) => {
                 let repo = require_repo()?;
                 let todo = RebaseTodo::read(&repo, file)?;
-                vec![rebase_todo_screen(&config, &repo, params.clone(), todo)?]
+                vec![rebase_todo_screen(&repo, params.clone(), todo)?]
             }
             Some(cli::Commands::Threads { .. } | cli::Commands::Review { .. }) => {
-                unreachable!("delta_tui::run runs threads/pr commands without the TUI")
+                unreachable!("delta_tui::run runs threads and review without the TUI")
             }
-            None => vec![screen::status::create(
-                Arc::clone(&config),
-                require_repo()?,
-                params,
-            )?],
+            Some(
+                cli::Commands::Rg { .. }
+                | cli::Commands::Git { .. }
+                | cli::Commands::Grep { .. }
+                | cli::Commands::Fd { .. },
+            ) => unreachable!("a search command is matched first"),
+            None => vec![screen::status::create(require_repo()?, params)?],
         };
 
         let clipboard = Clipboard::new()
@@ -377,6 +441,12 @@ impl App {
                 describing_key: false,
             },
         };
+
+        if let Some((name, given)) = finder {
+            let screen =
+                crate::finder::finder_screen(&app, size, name, given).map_err(Error::Finder)?;
+            app.state.screens.push(screen);
+        }
 
         // The menu a screen imposes is in force from the first key on, not from
         // the first key that closes a menu.
@@ -506,7 +576,7 @@ impl App {
                 self.ask_github(asking)?;
             }
             for screen in &mut self.state.screens {
-                if screen.threads.is_some() {
+                if screen.threads().is_some() {
                     screen.redecorate();
                 }
             }
@@ -515,6 +585,12 @@ impl App {
 
         let finished = self.finish_screens();
         self.handle_result(finished)?;
+
+        // A finder's preview starts once the keys that came together are handled, so that a key
+        // held down does not start one for every item it passes.
+        let settled = !matches!(term.poll_event(Duration::ZERO), Ok(true));
+        let found = crate::finder::update(self, term, settled);
+        self.handle_result(found)?;
 
         let handle_pending_cmd_result = self.handle_pending_cmd(term);
         self.handle_result(handle_pending_cmd_result)?;
@@ -540,13 +616,7 @@ impl App {
 
         // A thread an agent is working on pulses: its PR is drawn again on each tick, until none
         // is. Skip during input events so scrolling does not redecorate the whole PR on every key.
-        if is_tick
-            && self
-                .screen()
-                .threads
-                .as_ref()
-                .is_some_and(|t| t.pulsing.get())
-        {
+        if is_tick && self.screen().threads().is_some_and(|t| t.pulsing.get()) {
             self.screen_mut().redecorate();
             self.stage_redraw();
         }
@@ -583,6 +653,10 @@ impl App {
     /// a render at the terminal's new width or clearing a flash message is due sooner.
     pub(crate) fn poll_timeout(&self, max_tick_delay: Duration, now: Instant) -> Duration {
         let mut timeout = max_tick_delay;
+        // A preview being rendered is shown as soon as it arrives.
+        if crate::finder::is_waiting(self) {
+            timeout = timeout.min(FINDER_POLL);
+        }
         for due in [self.resize_render_due(), self.state.flash_until]
             .into_iter()
             .flatten()
@@ -629,7 +703,7 @@ impl App {
         }
 
         for screen in &mut self.state.screens {
-            let height = screen.size.1;
+            let height = screen.size().1;
             screen.resize(width, height)?;
         }
         self.rerender_screens()
@@ -649,29 +723,22 @@ impl App {
         let mut agent_news = false;
         let top = self.state.screens.len().saturating_sub(1);
         for (i, screen) in self.state.screens.iter().enumerate() {
-            if let Some(threads) = &screen.threads {
+            if let Some(threads) = screen.threads() {
                 let activity = threads.whole_activity();
-                if threads.backend.as_workspace().is_some() {
-                    threads.reread_threads()?;
-                } else if let Some(local) = threads.backend.as_local() {
-                    let old_version = threads.pr().and_then(|pr| pr.version.get());
-                    threads.repin()?;
-                    let new_version = threads.pr().and_then(|pr| pr.version.get());
-                    if local.linked_pr().is_some()
-                        && let Some(pr) = threads.pr()
-                    {
-                        let version_changed = new_version != old_version;
-                        let now_pushed = local.pushed()?.is_some();
-                        let newly_pushed = now_pushed && !pr.pushed.replace(now_pushed);
-                        if !pr.asking.get() && (version_changed || newly_pushed) {
-                            to_ask = Some(Rc::clone(threads));
+                match threads.pr() {
+                    None => threads.reread_threads()?,
+                    Some(pr) => {
+                        let old_version = pr.version.get();
+                        threads.repin()?;
+                        if pr.local.linked_pr().is_some() {
+                            let version_changed = pr.version.get() != old_version;
+                            let now_pushed = pr.local.pushed()?.is_some();
+                            let newly_pushed = now_pushed && !pr.pushed.replace(now_pushed);
+                            if !pr.asking.get() && (version_changed || newly_pushed) {
+                                to_ask = Some(Rc::clone(threads));
+                            }
                         }
                     }
-                } else {
-                    return Err(Error::LocalPr(
-                        "Couldn't read review threads: the PR on screen is not a local PR"
-                            .to_owned(),
-                    ));
                 }
                 agent_news |= i == top && threads.whole_activity() != activity;
             }
@@ -698,9 +765,9 @@ impl App {
     /// screens under it keep what they were rendered with.
     pub(crate) fn rerender_screen(&mut self) -> Res<()> {
         self.follow_features();
-        let features = self.overlay();
+        let params = self.render_params((0, 0));
         let screen = self.state.screens.last_mut().unwrap();
-        screen.features = features;
+        screen.render_with(params);
         screen.refresh_keeping_position()?;
         self.stage_redraw();
         Ok(())
@@ -738,7 +805,7 @@ impl App {
                 let config = Arc::new(config);
                 self.state.feature_keys = config.general.diff_renderer.feature_keys.clone();
                 for screen in &mut self.state.screens {
-                    screen.config = Arc::clone(&config);
+                    screen.set_config(Arc::clone(&config));
                 }
                 let before = std::mem::replace(&mut self.state.config, config);
                 self.follow_config_from(&before);
@@ -768,14 +835,9 @@ impl App {
 
     fn rebuild_screens(&mut self, rebuild: impl Fn(&mut Screen) -> Res<()>) -> Res<()> {
         self.follow_features();
-        let features = self.overlay();
-        let difftastic = self.state.difftastic();
-        let markdown = self.state.markdown();
+        let params = self.render_params((0, 0));
         for screen in &mut self.state.screens {
-            screen.features = Rc::clone(&features);
-            screen.context = self.state.context.clone();
-            screen.difftastic = difftastic;
-            screen.markdown = markdown;
+            screen.render_with(params.clone());
             rebuild(screen)?;
         }
 
@@ -796,10 +858,10 @@ impl App {
                 self.stage_redraw();
                 Ok(())
             }
-            Event::Mouse(ref mouse) => {
-                if self.state.config.general.mouse_support
-                    && self.handle_mouse_input(term, mouse)?
-                {
+            Event::Mouse(ref mouse) if self.state.config.general.mouse_support => {
+                if self.screen().finder.is_some() {
+                    crate::finder::handle_mouse(self, term, mouse)?;
+                } else if self.handle_mouse_input(term, mouse)? {
                     self.stage_redraw();
                 }
                 Ok(())
@@ -808,9 +870,7 @@ impl App {
                 if self.state.pending_cmd.is_none() {
                     self.state.current_cmd_log.clear();
                     self.state.flash_until = None;
-                    if let Some(threads) =
-                        self.state.screens.last().and_then(|s| s.threads.as_ref())
-                    {
+                    if let Some(threads) = self.state.screens.last().and_then(|s| s.threads()) {
                         threads.dismiss_answers();
                     }
                 }
@@ -826,7 +886,11 @@ impl App {
                 if self.state.picker.is_some() {
                     self.handle_picker_input(key)?;
                 } else if self.state.prompt.state.focused {
+                    // Before the finder, which can ask a question.
                     self.state.prompt.handle_key(key);
+                } else if self.screen().finder.is_some() {
+                    let result = crate::finder::handle_key(self, term, key);
+                    self.handle_result(result)?;
                 } else if crate::ops::pr::editor_has_focus(self) {
                     let result = crate::ops::pr::handle_editor_key(self, term, key);
                     self.handle_result(result)?;
@@ -843,6 +907,8 @@ impl App {
                     picker.update_filter();
                 } else if self.state.prompt.state.focused {
                     self.state.prompt.state.insert_str(&text);
+                } else if self.screen().finder.is_some() {
+                    crate::finder::paste(self, &text);
                 } else if crate::ops::pr::editor_has_focus(self) {
                     crate::ops::pr::paste_into_editor(self, &text);
                 } else {
@@ -868,6 +934,10 @@ impl App {
     /// until either an item arrives or drawing finishes.
     pub fn is_empty(&mut self) -> Res<bool> {
         let screen = self.state.screens.last_mut().unwrap();
+        // A finder's rows are its list's, not the screen's.
+        if screen.finder.is_some() {
+            return Ok(false);
+        }
         loop {
             if !screen.has_no_items() {
                 return Ok(false);
@@ -886,6 +956,10 @@ impl App {
     /// for the rest of a screen still being drawn while what there is fits.
     pub fn print_if_one_screen(&mut self, term: &mut Term) -> Res<bool> {
         let screen = self.state.screens.last_mut().unwrap();
+        // A finder is to be used, not read.
+        if screen.finder.is_some() {
+            return Ok(false);
+        }
         let (_, rows) = term.size().map_err(Error::Term)?;
         let rows = rows.saturating_sub(1).into();
         loop {
@@ -948,14 +1022,7 @@ impl App {
                 let target = self.screen().selected_target();
                 let op = matching_bindings
                     .iter()
-                    .find(|binding| {
-                        binding
-                            .op
-                            .clone()
-                            .implementation()
-                            .get_action(&target, self.screen())
-                            .is_some()
-                    })
+                    .find(|binding| binding.op.action(&target, self.screen()).is_some())
                     .unwrap_or(&first)
                     .op
                     .clone();
@@ -971,14 +1038,12 @@ impl App {
                 };
                 self.state.pending_keys.clear();
                 if let Some(name) = feature {
-                    if self.state.config.general.commands.contains_key(&name) {
-                        crate::ops::command::run(self, term, &name)?;
-                    } else if self.state.config.general.views.contains_key(&name) {
-                        crate::ops::command::open_view(self, term, &name)?;
-                    } else if crate::ops::pr::is_agent_prompt(&self.state.config, &name) {
-                        crate::ops::pr::send_named_prompt(self, term, &name)?;
-                    } else {
-                        crate::ops::editor::toggle_feature(self, &name)?;
+                    match Named::of(&self.state.config, &name) {
+                        Named::Command => crate::ops::command::run(self, term, &name)?,
+                        Named::View => crate::ops::command::open_view(self, term, &name)?,
+                        Named::App => crate::finder::open_app(self, term, &name)?,
+                        Named::AgentPrompt => crate::ops::pr::send_named_prompt(self, term, &name)?,
+                        Named::Feature => crate::ops::editor::toggle_feature(self, &name)?,
                     }
                 }
             }
@@ -1074,7 +1139,7 @@ impl App {
     /// Draw the screens showing `pr` again, without rendering their diffs again.
     pub(crate) fn redecorate_pr(&mut self, pr: &Rc<crate::pr::OpenThreads>) {
         for screen in &mut self.state.screens {
-            if screen.threads.as_ref().is_some_and(|on| Rc::ptr_eq(on, pr)) {
+            if screen.threads().is_some_and(|on| Rc::ptr_eq(on, pr)) {
                 screen.redecorate();
             }
         }
@@ -1122,9 +1187,7 @@ impl App {
             return Ok(());
         }
         let item_data = self.screen().selected_target();
-        let implementation = op.clone().implementation();
-
-        if let Some(mut action) = implementation.get_action(&item_data, self.screen()) {
+        if let Some(mut action) = op.action(&item_data, self.screen()) {
             let what = op.doing().into_owned();
             let style = crate::style::Style::from(&self.state.config.style.info_msg);
             self.state.busy = Some(Busying {
@@ -1593,6 +1656,10 @@ impl App {
             let event = term.read_event()?;
             self.handle_event(term, event)?;
 
+            // esc and ctrl+c answer no.
+            if self.state.prompt.state.status == text_input::Status::Aborted {
+                return Err(Error::PromptAborted);
+            }
             match self.state.prompt.state.value.as_str() {
                 "y" => {
                     return Ok(());
@@ -1607,45 +1674,8 @@ impl App {
         }
     }
 
-    /// Show a picker and wait for user to select an item or cancel.
-    ///
-    /// Returns:
-    /// - `Ok(Some(data))` - User selected an item
-    /// - `Ok(None)` - User cancelled (Esc or Ctrl-C)
-    /// - `Err(e)` - An error occurred
-    ///
-    /// # Example
-    /// ```ignore
-    /// let items = vec![
-    ///     PickerItem::new("main", PickerData::Item("main".to_string())),
-    ///     PickerItem::new("develop", PickerData::Item("develop".to_string())),
-    /// ];
-    /// let picker = PickerState::new("Select branch", items, false);
-    ///
-    /// match app.pick(term, picker)? {
-    ///     Some(PickerData::Item(name)) => {
-    ///         // User selected a branch
-    ///         println!("Selected: {}", name);
-    ///     }
-    ///     Some(PickerData::CustomInput(_)) => {
-    ///         // Should not happen when allow_custom_input is false
-    ///     }
-    ///     None => {
-    ///         // User cancelled
-    ///         println!("Cancelled");
-    ///     }
-    /// }
-    /// ```
-    pub fn pick(&mut self, term: &mut Term, picker_state: PickerState) -> Res<Option<PickerData>> {
-        Ok(self
-            .pick_or_set_key(term, picker_state)?
-            .map(|picked| match picked {
-                Picked::Item(data) => data,
-                Picked::KeySet(..) => unreachable!("only a picker assigning keys sets them"),
-            }))
-    }
-
-    /// [`App::pick`], for a picker whose items can be given keys.
+    /// Run `picker_state` until an item is picked or given a key, or the picker is cancelled:
+    /// the modal picker, which the features picker still is.
     pub(crate) fn pick_or_set_key(
         &mut self,
         term: &mut Term,
@@ -1659,13 +1689,14 @@ impl App {
         })
     }
 
-    /// [`App::pick`], calling `preview` with each item the cursor stops on.
+    /// [`App::pick_or_set_key`] for a picker whose items are not given keys, calling `preview`
+    /// with each item the cursor stops on: the theme picker.
     pub(crate) fn pick_previewing(
         &mut self,
         term: &mut Term,
         picker_state: PickerState,
-        preview: &mut dyn FnMut(&mut App, &PickerData) -> Res<()>,
-    ) -> Res<Option<PickerData>> {
+        preview: &mut dyn FnMut(&mut App, &str) -> Res<()>,
+    ) -> Res<Option<String>> {
         let result = self.asking(term, |app, term| {
             app.state.picker = Some(picker_state);
             let result = app.handle_picker(term, preview);
@@ -1702,7 +1733,7 @@ impl App {
     /// its own keymap, and the loop runs until `select_commit` names one or the
     /// screen is closed.
     pub fn pick_commit(&mut self, term: &mut Term) -> Res<Option<String>> {
-        let params = self.render_params(self.screen().size);
+        let params = self.render_params(self.screen().size());
         let selected = match &self.screen().get_selected_item().data {
             crate::item_data::ItemData::Commit { oid, .. } => Some(oid.clone()),
             _ => None,
@@ -1714,7 +1745,6 @@ impl App {
             ..params
         };
         self.state.screens.push(screen::pager::log(
-            Arc::clone(&self.state.config),
             self.state.repo()?,
             params,
             COMMIT_PICK_LIMIT,
@@ -1754,7 +1784,7 @@ impl App {
     fn handle_picker(
         &mut self,
         term: &mut Term,
-        preview: &mut dyn FnMut(&mut App, &PickerData) -> Res<()>,
+        preview: &mut dyn FnMut(&mut App, &str) -> Res<()>,
     ) -> Res<Option<Picked>> {
         self.redraw_now(term)?;
         let selected = |app: &App| {
@@ -1762,7 +1792,7 @@ impl App {
                 .picker
                 .as_ref()
                 .and_then(|picker| picker.selected())
-                .map(|item| item.data.clone())
+                .map(|item| item.value.clone())
         };
         let mut previewed = selected(self);
 
@@ -1771,7 +1801,7 @@ impl App {
             self.handle_event(term, event)?;
 
             if let Some(ref picker) = self.state.picker {
-                let selected = || picker.selected().map(|item| item.data.clone());
+                let selected = || picker.selected().map(|item| item.value.clone());
                 match *picker.status() {
                     PickerStatus::Done => return Ok(selected().map(Picked::Item)),
                     PickerStatus::KeySet(key) => {
@@ -1808,12 +1838,8 @@ impl App {
                     && !c.is_ascii_digit()
                     && !quit.iter().any(|b| b == &vec![(key.modifiers, key.code)]) =>
             {
-                self.feature_with_key(c.into()).filter(|name| {
-                    let general = &self.state.config.general;
-                    !general.commands.contains_key(name)
-                        && !general.views.contains_key(name)
-                        && !crate::ops::pr::is_agent_prompt(&self.state.config, name)
-                })
+                self.feature_with_key(c.into())
+                    .filter(|name| Named::of(&self.state.config, name) == Named::Feature)
             }
             _ => None,
         }
@@ -1845,12 +1871,7 @@ impl App {
             .map(|binding| {
                 // As git config and the list of bindings write it.
                 let name = binding.op.config_name().replace('_', "-");
-                let applies = binding
-                    .op
-                    .clone()
-                    .implementation()
-                    .get_action(&target, self.screen())
-                    .is_some();
+                let applies = binding.op.action(&target, self.screen()).is_some();
                 if applies && !runs {
                     runs = true;
                     format!("{name}*")
@@ -1926,6 +1947,11 @@ impl App {
                 picker.next();
             } else if bindings.previous.iter().any(|b| b == &key_combo) {
                 picker.previous();
+            } else if [&bindings.page_down, &bindings.page_up]
+                .iter()
+                .any(|keys| keys.contains(&key_combo))
+            {
+                // Paging is for a finder's list; this picker's columns and one row have no pages.
             } else if bindings.done.iter().any(|b| b == &key_combo) {
                 picker.done();
             } else if bindings.cancel.iter().any(|b| b == &key_combo) {
@@ -2021,17 +2047,11 @@ fn tee(maybe_input: Option<&mut impl Read>, outputs: &mut [&mut dyn Write]) -> s
 }
 
 fn rebase_todo_screen(
-    config: &Arc<Config>,
     repo: &Rc<Repository>,
     params: RenderParams,
     todo: RebaseTodo,
 ) -> Res<Screen> {
-    screen::rebase_todo::create(
-        Arc::clone(config),
-        Rc::clone(repo),
-        params,
-        Rc::new(RefCell::new(todo)),
-    )
+    screen::rebase_todo::create(Rc::clone(repo), params, Rc::new(RefCell::new(todo)))
 }
 
 /// How far back [`App::pick_commit`] lists commits.
@@ -2044,6 +2064,9 @@ const RESIZE_RENDER_DELAY: Duration = Duration::from_millis(50);
 
 /// How long a transient flash message (such as a feature toggle) stays visible before clearing.
 const FLASH_DURATION: Duration = Duration::from_millis(500);
+
+/// How often the event loop looks for a finder's preview while one is being rendered.
+const FINDER_POLL: Duration = Duration::from_millis(10);
 
 pub(crate) fn root_menu(config: &Config) -> Option<Menu> {
     if config.general.always_show_help.enabled {

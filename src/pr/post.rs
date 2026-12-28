@@ -172,9 +172,9 @@ fn refuse_blocked_replies(local: &LocalBackend) -> Res<()> {
 ///
 /// Sync never pushes or pulls: the branch must be where GitHub has it, and otherwise sync says
 /// which command makes them agree (see [`LocalBackend::compare_with_github`]). Draft threads
-/// written before the PR changed are not posted: they are moved with their lines, for the user to
-/// check, and posted at the next sync. A branch with no PR on GitHub gets a draft PR only if
-/// `create_pr`.
+/// written before the PR changed are moved with their lines, as the PR's screen shows them, and
+/// posted there; one whose line has gone is posted on its file. A branch with no PR on GitHub
+/// gets a draft PR only if `create_pr`.
 /// Local-only comments are never posted. Nothing is posted while a draft reply's thread has been
 /// deleted on GitHub, or starts with a local-only comment. If posting stops part way, as when the
 /// network fails, each comment posted is recorded as it is, so that syncing again posts the rest

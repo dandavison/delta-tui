@@ -17,7 +17,7 @@ use super::Item;
 use regex::{Regex, RegexBuilder};
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::iter::{self, successors};
 use std::ops::RangeInclusive;
 use std::rc::Rc;
@@ -241,9 +241,8 @@ impl From<Vec<Item>> for Items {
 }
 
 pub(crate) struct Screen {
-    pub(crate) size: (u16, u16),
     /// The width of the screen the rows were last rendered for. The renderer lays rows out at
-    /// the width, less a PR's checkboxes (see [`Screen::params`]), so when the terminal's width
+    /// the width, less a PR's checkboxes (see [`Screen::render_params`]), so when the terminal's width
     /// is no longer this one, the rows are rendered again.
     pub(crate) rendered_width: u16,
     /// The keymap this screen imposes while it is on top, if it isn't the
@@ -270,33 +269,16 @@ pub(crate) struct Screen {
     /// another row, so a turn back starts from the row kept, not that one.
     page_turned: Option<(usize, usize)>,
     scroll: Scroll,
-    pub(crate) config: Arc<Config>,
-    /// The renderer features to rebuild with, as chosen in-session. Pushed down
-    /// from the app so a screen always renders with the current selection.
-    pub(crate) features: Rc<[String]>,
-    /// How much context to ask git for, pushed down from the app as the
-    /// features are.
-    pub(crate) context: Option<Rc<str>>,
-    /// Whether to show changes as difftastic sees them, pushed down from the app as the
-    /// context is.
-    pub(crate) difftastic: bool,
-    /// Whether to render newly added markdown files in diffs with `markdown_renderer`,
-    /// pushed down from the app as the `markdown` feature is toggled.
-    pub(crate) markdown: bool,
-    /// Whether all files were unfolded at once while `difftastic` is on, so difftastic
-    /// streams across the whole diff instead of running lazily on unfold.
-    difftastic_all: bool,
-    /// Whether this screen defers difftastic until a file is unfolded (true when files start
-    /// folded, as on the status screen or with `start_folded = true`).
-    pub(crate) lazy_difftastic: bool,
-    /// Lazy per-file difftastic hunk items, cached by file `ItemId` until the next refresh.
-    /// `None` means difftastic does not apply to that file (added/deleted/binary/fallback).
-    difftastic_files: HashMap<ItemId, Option<Vec<Item>>>,
-    /// Background pre-renderer for folded files on a `lazy_difftastic` screen.
-    difftastic_prefetch: Option<crate::difftastic::Prefetch>,
-    /// The repository, for lazy per-file difftastic rendering on unfold.
-    pub(crate) repo: Option<Rc<git2::Repository>>,
-    streaming: bool,
+    /// What the rows are rendered with. Its size is the screen's: a review's rows are rendered
+    /// narrower, leaving room for its checkboxes (see [`Self::render_params`]). The app sets the
+    /// settings it chooses in-session with [`Self::render_with`]; `streaming` and
+    /// `difftastic_all` are the screen's own.
+    params: RenderParams,
+    /// difftastic's view of each file, rendered as the file is unfolded, on a screen whose files
+    /// start folded (as the status screen's do, or with `start_folded = true`), until all its
+    /// files are unfolded at once while it is drawn: then difftastic runs across the whole diff
+    /// as it is built (`difftastic_all`).
+    lazy_difftastic: Option<crate::difftastic::Lazy>,
     /// The command this screen is showing the output of, where it is one gitu
     /// can put again. Shared with the closure that rebuilds the screen, so that
     /// editing it is what the next rebuild asks.
@@ -322,37 +304,41 @@ pub(crate) struct Screen {
     /// does not add to it.
     unfolded: HashSet<ItemId>,
     search: Option<Search>,
-    /// Line-anchored threads open on this screen (workspace files or a PR).
-    pub(crate) threads: Option<Rc<crate::threads::OpenThreads>>,
+    /// The threads shown among the rows (a workspace's or a review's), added to the rows each
+    /// time they are built (see [`crate::threads::OpenThreads::decorate`]).
+    threads: Option<Rc<crate::threads::OpenThreads>>,
     /// For the file view, the file it shows whole, by its path.
     pub(crate) file: Option<String>,
-    /// What adds rows of gitu's own to those built, such as a PR's review threads, each time
-    /// they are built (see [`crate::screen::pager::Decorate`]).
-    decorate: Option<crate::screen::pager::Decorate>,
-    /// The rows as built, before `decorate`, so that it can be applied again without building
-    /// them again, as typing in a comment box needs.
+    /// While threads are shown, the rows as built, before the threads were added, so that they
+    /// can be added again without building the rows again, as typing in a comment box needs.
+    /// Without threads, the rows as built are `items`.
     undecorated: Vec<Item>,
+    /// The finder this screen is, if it is one: then it is drawn and keyed as the finder, and its
+    /// own rows are empty.
+    pub(crate) finder: Option<Box<crate::finder::Finder>>,
+    /// Whether a row too long for the screen is cut rather than wrapped onto the rows below, as
+    /// in a finder's preview.
+    pub(crate) cut_rows: bool,
 }
 
 impl Screen {
-    pub(crate) fn new(
-        config: Arc<Config>,
-        params: RenderParams,
-        refresh_items: RefreshItems,
-    ) -> Res<Self> {
+    pub(crate) fn new(params: RenderParams, refresh_items: RefreshItems) -> Res<Self> {
         Self::streamed(
-            config,
             params,
+            None,
             Box::new(move |params| refresh_items(params).map(Items::from)),
         )
     }
 
+    /// A screen of the rows `refresh_items` builds, some perhaps later, with `threads` among
+    /// them.
     pub(crate) fn streamed(
-        config: Arc<Config>,
         params: RenderParams,
+        threads: Option<Rc<crate::threads::OpenThreads>>,
         refresh_items: RefreshStreamed,
     ) -> Res<Self> {
-        let collapsed = config
+        let collapsed = params
+            .config
             .general
             .collapsed_sections
             .clone()
@@ -370,19 +356,9 @@ impl Screen {
             show_menu: false,
             is_status: false,
             scroll: Scroll::default(),
-            size: params.size,
             rendered_width: params.size.0,
-            config,
-            features: params.features,
-            context: params.context,
-            difftastic: params.difftastic,
-            difftastic_all: params.difftastic_all,
-            markdown: params.markdown,
-            lazy_difftastic: false,
-            difftastic_files: HashMap::new(),
-            difftastic_prefetch: None,
-            repo: None,
-            streaming: params.streaming,
+            params,
+            lazy_difftastic: None,
             git_command: None,
             refresh_items,
             later: None,
@@ -394,13 +370,14 @@ impl Screen {
             seen: HashSet::new(),
             unfolded: HashSet::new(),
             search: None,
-            threads: None,
+            threads,
             file: None,
-            decorate: None,
             undecorated: vec![],
+            finder: None,
+            cut_rows: false,
         };
 
-        let Items { now, later } = (screen.refresh_items)(screen.params())?;
+        let Items { now, later } = (screen.refresh_items)(screen.render_params())?;
         screen.take_items(now);
         screen.later = later;
 
@@ -415,33 +392,81 @@ impl Screen {
         Ok(screen)
     }
 
-    /// Attach `threads` (workspace files or a PR) to this screen. For a PR, its rows were rendered
-    /// narrower than the screen by [`crate::threads::FILE_PREFIX_WIDTH`] to leave room for Viewed
-    /// checkboxes.
-    pub(crate) fn show_threads(&mut self, threads: Rc<crate::threads::OpenThreads>) {
-        if threads.pr().is_some() {
-            self.size.0 += crate::threads::FILE_PREFIX_WIDTH;
-            self.rendered_width += crate::threads::FILE_PREFIX_WIDTH;
-        }
-        self.threads = Some(threads);
+    /// The threads shown among the rows.
+    pub(crate) fn threads(&self) -> Option<&Rc<crate::threads::OpenThreads>> {
+        self.threads.as_ref()
     }
 
-    fn params(&self) -> RenderParams {
+    /// Show a workspace's `threads` among the rows, in place of any shown. A review's threads,
+    /// whose checkboxes make its rows narrower, are given to the screen as it is made.
+    pub(crate) fn show_threads(&mut self, threads: Rc<crate::threads::OpenThreads>) {
+        debug_assert!(threads.pr().is_none(), "a review's threads after its rows");
+        if self.threads.is_none() {
+            self.undecorated = if self.empty {
+                vec![]
+            } else {
+                std::mem::take(&mut self.items)
+            };
+        }
+        self.threads = Some(threads);
+        self.redecorate();
+    }
+
+    /// Show no threads among the rows.
+    pub(crate) fn hide_threads(&mut self) {
+        if self.threads.take().is_some() {
+            let items = std::mem::take(&mut self.undecorated);
+            self.install_items(items);
+            self.invalidate();
+            self.update_cursor();
+        }
+    }
+
+    /// What the rows are rendered with: the screen's own, less a review's checkboxes.
+    fn render_params(&self) -> RenderParams {
         let prefix = if self.threads.as_ref().is_some_and(|t| t.pr().is_some()) {
             crate::threads::FILE_PREFIX_WIDTH
         } else {
             0
         };
+        let (width, height) = self.params.size;
         RenderParams {
-            size: (self.size.0.saturating_sub(prefix), self.size.1),
-            features: Rc::clone(&self.features),
-            context: self.context.clone(),
-            difftastic: self.difftastic,
-            difftastic_all: self.difftastic_all,
-            markdown: self.markdown,
-            streaming: self.streaming,
-            config: Arc::clone(&self.config),
+            size: (width.saturating_sub(prefix), height),
+            ..self.params.clone()
         }
+    }
+
+    /// The screen's size.
+    pub(crate) fn size(&self) -> (u16, u16) {
+        self.params.size
+    }
+
+    /// The config the screen is drawn and its rows are built with.
+    pub(crate) fn config(&self) -> &Arc<Config> {
+        &self.params.config
+    }
+
+    /// Draw the screen with `config`, and build its rows with it from the next build.
+    pub(crate) fn set_config(&mut self, config: Arc<Config>) {
+        self.params.config = config;
+    }
+
+    /// The renderer features the screen's rows are rendered with.
+    pub(crate) fn features(&self) -> &[String] {
+        &self.params.features
+    }
+
+    /// Render with the settings chosen in-session that `params` has, from the next build:
+    /// the screen keeps its size, whether it streams, and whether difftastic runs across all
+    /// its files.
+    pub(crate) fn render_with(&mut self, params: RenderParams) {
+        let own = &self.params;
+        self.params = RenderParams {
+            size: own.size,
+            streaming: own.streaming,
+            difftastic_all: own.difftastic_all,
+            ..params
+        };
     }
 
     /// What to set, on a log in which the renderer marked no commit: its rows
@@ -535,7 +560,7 @@ impl Screen {
     /// The last row the content may occupy before running into the bottom
     /// context lines.
     fn rows_above_context(&self) -> usize {
-        (self.size.1 as usize).saturating_sub(BOTTOM_CONTEXT_LINES + 1)
+        (self.params.size.1 as usize).saturating_sub(BOTTOM_CONTEXT_LINES + 1)
     }
 
     /// The last visible item before the next one after the cursor that it can
@@ -630,9 +655,17 @@ impl Screen {
     }
 
     /// The lines the selection spans; just the cursor's line when none is being
-    /// made.
+    /// made. It never reaches outside the cursor's hunk, which is as far as one patch reaches.
     fn selection(&self) -> RangeInclusive<usize> {
-        let anchor = self.anchor.unwrap_or(self.cursor);
+        let anchor = self
+            .anchor
+            .filter(|&anchor| {
+                self.items
+                    .get(anchor)
+                    .zip(self.items.get(self.cursor))
+                    .is_some_and(|(anchor, cursor)| same_hunk(&anchor.data, &cursor.data))
+            })
+            .unwrap_or(self.cursor);
         anchor.min(self.cursor)..=anchor.max(self.cursor)
     }
 
@@ -701,20 +734,20 @@ impl Screen {
     }
 
     pub(crate) fn half_page_up(&mut self) {
-        self.turn_page(self.size.1 as usize / 2, false);
+        self.turn_page(self.params.size.1 as usize / 2, false);
     }
 
     pub(crate) fn half_page_down(&mut self) {
-        self.turn_page(self.size.1 as usize / 2, true);
+        self.turn_page(self.params.size.1 as usize / 2, true);
     }
 
     /// A page is a whole viewport, which is two half pages.
     pub(crate) fn full_page_up(&mut self) {
-        self.turn_page(self.size.1 as usize, false);
+        self.turn_page(self.params.size.1 as usize, false);
     }
 
     pub(crate) fn full_page_down(&mut self) {
-        self.turn_page(self.size.1 as usize, true);
+        self.turn_page(self.params.size.1 as usize, true);
     }
 
     /// Move the view by `lines`, taking the cursor with it. Once the view has
@@ -759,7 +792,7 @@ impl Screen {
     }
 
     /// Which row of the viewport the cursor is drawn on, when it is on screen.
-    fn cursor_row(&self) -> Option<usize> {
+    pub(crate) fn cursor_row(&self) -> Option<usize> {
         self.screen_rows()
             .find(|&(item_i, _)| item_i == self.cursor)
             .map(|(_, row)| row)
@@ -856,13 +889,12 @@ impl Screen {
         }
 
         if self.renderer_headers == Some(true)
-            && self.difftastic
-            && self.lazy_difftastic
-            && !self.difftastic_all
+            && self.params.difftastic
+            && self.lazy_difftastic.is_some()
         {
             if self.is_drawing() {
-                self.difftastic_all = true;
-                self.lazy_difftastic = false;
+                self.params.difftastic_all = true;
+                self.lazy_difftastic = None;
                 let _ = self.refresh();
                 return;
             }
@@ -1068,10 +1100,11 @@ impl Screen {
         // The rebuilt items are a different diff; the lines that were selected
         // are no longer the same lines.
         self.anchor = None;
-        self.difftastic_files.clear();
-        self.difftastic_prefetch = None;
-        if !self.difftastic {
-            self.difftastic_all = false;
+        if let Some(lazy) = &mut self.lazy_difftastic {
+            lazy.clear();
+        }
+        if !self.params.difftastic {
+            self.params.difftastic_all = false;
         }
         // A rebuild before the last one drew the item is still returning to it.
         let was_on = self
@@ -1081,8 +1114,8 @@ impl Screen {
             .or_else(|| {
                 (!self.items.is_empty()).then(|| (self.lineage(self.cursor), self.cursor_row()))
             });
-        self.rendered_width = self.size.0;
-        let Items { now, later } = (self.refresh_items)(self.params())?;
+        self.rendered_width = self.params.size.0;
+        let Items { now, later } = (self.refresh_items)(self.render_params())?;
         self.later = later;
         self.take_items(now);
         self.enqueue_difftastic_prefetch();
@@ -1113,6 +1146,9 @@ impl Screen {
     /// not drawn yet, wait for it to be drawn and select it, so that the
     /// screen comes back where it was left.
     pub(crate) fn come_back(&mut self) -> Res<()> {
+        if let Some(finder) = &mut self.finder {
+            finder.came_back();
+        }
         while self.returning_to.is_some() && self.is_drawing() {
             if !self.finish()? {
                 std::thread::sleep(Duration::from_millis(10));
@@ -1184,11 +1220,11 @@ impl Screen {
     /// frame asks for this one. The cursor is left where it is: this is not the
     /// user moving it.
     pub(crate) fn fit_to(&mut self, w: u16, h: u16) {
-        if self.size == (w, h) {
+        if self.params.size == (w, h) {
             return;
         }
 
-        self.size = (w, h);
+        self.params.size = (w, h);
         self.invalidate();
     }
 
@@ -1337,32 +1373,12 @@ impl Screen {
         }
     }
 
-    /// Add rows of gitu's own to those built with `decorate`, now and each time they are built.
-    pub(crate) fn set_decorate(&mut self, decorate: crate::screen::pager::Decorate) {
-        self.undecorated = if self.empty {
-            vec![]
-        } else {
-            std::mem::take(&mut self.items)
-        };
-        self.decorate = Some(decorate);
-        self.redecorate();
-    }
-
-    pub(crate) fn clear_decorate(&mut self) {
-        if self.decorate.take().is_some() {
-            let items = std::mem::take(&mut self.undecorated);
-            self.install_items(items);
-            self.invalidate();
-            self.update_cursor();
-        }
-    }
-
-    /// Apply the screen's decoration again to the rows as they were built, without building
-    /// them again: what it adds has changed, as a comment box's text does with each key or a
-    /// thread grows/shrinks when an agent posts progress or a reply. Preserves the viewport
-    /// anchor and cursor by item id so the view does not jump when items above change height.
+    /// Add the threads again to the rows as they were built, without building them again: what
+    /// they add has changed, as a comment box's text does with each key or a thread grows/shrinks
+    /// when an agent posts progress or a reply. Preserves the viewport anchor and cursor by item
+    /// id so the view does not jump when items above change height.
     pub(crate) fn redecorate(&mut self) {
-        let Some(decorate) = &self.decorate else {
+        let Some(threads) = self.threads.clone() else {
             return;
         };
         let is_unique = |item: &Item| {
@@ -1418,7 +1434,7 @@ impl Screen {
         } else {
             None
         };
-        let items = decorate(&self.params(), self.undecorated.clone());
+        let items = threads.decorate(&self.render_params(), self.undecorated.clone());
         self.install_items(items);
         if let Some((base, offset, fallback_ids)) = was_anchor {
             if let Some((base_id, base_unselectable, delta)) = base
@@ -1483,96 +1499,58 @@ impl Screen {
         }
     }
 
-    /// Make `items`, as built, the screen's, with its decoration added.
+    /// Make `items`, as built, the screen's, with its threads added.
     fn take_items(&mut self, mut items: Vec<Item>) {
-        if !self.difftastic_files.is_empty() {
-            splice_difftastic_files(&mut items, &self.difftastic_files);
+        if let Some(lazy) = &self.lazy_difftastic {
+            lazy.splice(&mut items);
         }
-        let items = match &self.decorate {
-            Some(decorate) => {
+        let items = match &self.threads {
+            Some(threads) => {
                 self.undecorated = items.clone();
-                decorate(&self.params(), items)
+                threads.decorate(&self.render_params(), items)
             }
             None => items,
         };
         self.install_items(items);
     }
 
-    /// Enable per-file lazy difftastic rendering for a folded screen and kick off background
-    /// pre-rendering for the files already on screen.
+    /// Render difftastic's view of each file as it is unfolded, starting on the files on
+    /// screen now in the background.
     pub(crate) fn enable_lazy_difftastic(&mut self, repo: Rc<git2::Repository>) {
-        self.repo = Some(repo);
-        self.lazy_difftastic = true;
+        self.lazy_difftastic = Some(crate::difftastic::Lazy::new(repo));
         self.enqueue_difftastic_prefetch();
     }
 
-    /// Queue any files on screen not yet rendered with difftastic onto the background pre-renderer.
+    /// Start rendering difftastic's view of the files not yet rendered, in the background.
     fn enqueue_difftastic_prefetch(&mut self) {
-        if !self.difftastic || !self.lazy_difftastic || self.difftastic_all {
-            return;
-        }
-        let Some(repo) = &self.repo else {
+        let params = self.render_params();
+        let Some(lazy) = self.lazy_difftastic.as_mut().filter(|_| params.difftastic) else {
             return;
         };
-        let source_items = if self.decorate.is_some() {
+        let built = if self.threads.is_some() {
             &self.undecorated
         } else {
             &self.items
         };
-        let files: Vec<(ItemId, Option<crate::difftastic::FileInput>)> = source_items
-            .iter()
-            .filter_map(|item| {
-                if let ItemData::Delta { diff, file_i, .. } = &item.data
-                    && !self.difftastic_files.contains_key(&item.id)
-                {
-                    let input = crate::difftastic::FileInput::of(
-                        &diff.text,
-                        &diff.file_diffs[*file_i],
-                        *file_i,
-                    );
-                    Some((item.id, input))
-                } else {
-                    None
-                }
-            })
-            .collect();
-        if files.is_empty() {
-            return;
-        }
-        if self.difftastic_prefetch.is_none() {
-            let params = self.params();
-            let Some(renderer) = crate::diff_renderer::RendererSpec::new(
-                &self.config.general.diff_renderer.command,
-                &params,
-                None,
-            ) else {
-                return;
-            };
-            let options = crate::difftastic::Options {
-                repo_path: repo.path().to_owned(),
-                command: self.config.general.difftastic.command.clone(),
-                layout: crate::difftastic::Layout::of(&params, &self.config, repo),
-            };
-            self.difftastic_prefetch = Some(crate::difftastic::Prefetch::new(options, renderer));
-        }
-        if let Some(prefetch) = &self.difftastic_prefetch {
-            prefetch.enqueue(files);
-        }
+        lazy.prefetch(built, &params);
     }
 
-    /// Render difftastic's view for every currently unfolded file that has not yet been
-    /// rendered with difftastic (when lazy difftastic is active).
+    /// Splice in difftastic's view of every unfolded file not yet rendered with it.
     fn ensure_difftastic_for_unfolded(&mut self) {
-        if !self.difftastic || !self.lazy_difftastic || self.difftastic_all {
+        let Some(lazy) = self
+            .lazy_difftastic
+            .as_ref()
+            .filter(|_| self.params.difftastic)
+        else {
             return;
-        }
+        };
         let unfolded_ids: Vec<ItemId> = self
             .items
             .iter()
             .filter(|item| {
                 matches!(item.data, ItemData::Delta { .. })
                     && !self.is_collapsed(item)
-                    && !self.difftastic_files.contains_key(&item.id)
+                    && !lazy.has(item.id)
             })
             .map(|item| item.id)
             .collect();
@@ -1581,85 +1559,24 @@ impl Screen {
         }
     }
 
-    /// If lazy difftastic is active and `id` is a file not yet rendered with difftastic,
-    /// take its background-rendered difftastic output (blocking or prioritizing if still
-    /// running) and splice its hunk items in.
+    /// If `id` is a file not yet rendered with difftastic, render it, waiting for its rendering
+    /// in the background if one has started, and splice its hunk items in. Says whether it did.
     fn ensure_difftastic_for(&mut self, id: ItemId) -> bool {
-        if !self.difftastic
-            || !self.lazy_difftastic
-            || self.difftastic_all
-            || self.difftastic_files.contains_key(&id)
-        {
-            return false;
-        }
-        let Some(repo) = self.repo.clone() else {
+        let params = self.render_params();
+        let Some(lazy) = self.lazy_difftastic.as_mut().filter(|_| params.difftastic) else {
             return false;
         };
-        let source_items = if self.decorate.is_some() {
-            &self.undecorated
-        } else {
-            &self.items
-        };
-        let Some((diff, file_i, depth)) = source_items.iter().find_map(|item| {
-            if item.id == id
-                && let ItemData::Delta { diff, file_i, .. } = &item.data
-            {
-                Some((Rc::clone(diff), *file_i, item.depth))
-            } else {
-                None
+        if self.threads.is_some() {
+            if !lazy.render(id, &self.undecorated, &params) {
+                return false;
             }
-        }) else {
-            return false;
-        };
-
-        let rendered_file = if let Some(prefetch) = &self.difftastic_prefetch
-            && let Some(result) = prefetch.take_or_wait(id, &repo)
-        {
-            result
-        } else {
-            let params = self.params();
-            let layout = crate::difftastic::Layout::of(&params, &self.config, &repo);
-            crate::difftastic::display_file(
-                &repo,
-                &diff.text,
-                &diff.file_diffs[file_i],
-                file_i,
-                &self.config.general.difftastic.command,
-                layout,
-            )
-            .and_then(|(single_text, stands_for)| {
-                crate::diff_renderer::run(
-                    &self.config.general.diff_renderer.command,
-                    Some(&single_text),
-                    &params,
-                    None,
-                )
-                .ok()
-                .flatten()
-                .map(|rendered| (stands_for, rendered))
-            })
-        };
-
-        let Some((stands_for, rendered)) = rendered_file else {
-            self.difftastic_files.insert(id, None);
-            return false;
-        };
-
-        let hunk_items = crate::items::rendered_file_hunk_items(
-            &diff,
-            file_i,
-            stands_for,
-            &rendered,
-            depth,
-            self.config.general.visit_context_lines,
-        );
-        self.difftastic_files.insert(id, Some(hunk_items));
-
-        if self.decorate.is_some() {
-            splice_difftastic_files(&mut self.undecorated, &self.difftastic_files);
+            lazy.splice(&mut self.undecorated);
             self.redecorate();
         } else {
-            splice_difftastic_files(&mut self.items, &self.difftastic_files);
+            if !lazy.render(id, &self.items, &params) {
+                return false;
+            }
+            lazy.splice(&mut self.items);
             self.invalidate();
         }
         true
@@ -1669,6 +1586,11 @@ impl Screen {
     /// screen has not had before, as it says it starts. This is decided before
     /// anything is drawn, so nothing is shown folded otherwise than it stays.
     fn install_items(&mut self, items: Vec<Item>) {
+        // A selection keeps its start on its line of the patch, wherever the rows put it.
+        let anchor = self
+            .anchor
+            .and_then(|anchor| self.items.get(anchor))
+            .and_then(|item| diff_position(&item.data));
         let folded: Vec<ItemId> = items
             .iter()
             .filter(|item| !self.seen.contains(&item.id))
@@ -1697,6 +1619,12 @@ impl Screen {
         }
         self.empty = items.is_empty();
         self.items = fill_empty(items);
+        self.anchor = anchor.and_then(|position| {
+            self.items.iter().position(|item| {
+                matches!(item.data, ItemData::HunkLine { .. })
+                    && diff_position(&item.data) == Some(position)
+            })
+        });
         self.forget_gone_items();
     }
 
@@ -1711,7 +1639,7 @@ impl Screen {
         let mut gone = std::mem::replace(&mut self.seen, here);
         gone.retain(|id| !self.seen.contains(id));
         // A section configured to start folded does so whenever it comes.
-        for section in &self.config.general.collapsed_sections {
+        for section in &self.config().general.collapsed_sections {
             gone.remove(&hash(section));
         }
         self.collapsed.retain(|id| !gone.contains(id));
@@ -1871,7 +1799,7 @@ impl Screen {
         layout_item(&mut layout, self, false, view);
 
         let height = layout
-            .compute([self.size.0, self.size.1])
+            .compute([self.params.size.0, self.params.size.1])
             .iter()
             .map(|item| item.pos[1] + item.size[1])
             .max()
@@ -1893,7 +1821,9 @@ impl Screen {
                 *row += self.item_height(item_i);
                 Some((item_i, at))
             })
-            .take_while(move |&(item_i, at)| at + self.item_height(item_i) <= self.size.1 as usize)
+            .take_while(move |&(item_i, at)| {
+                at + self.item_height(item_i) <= self.params.size.1 as usize
+            })
     }
 
     /// The image drawn on each row of the viewport the content reaches, if any, by the row.
@@ -2111,7 +2041,7 @@ impl Screen {
     }
 
     fn move_cursor_to_screen_center(&mut self) {
-        let half_screen = self.size.1 as usize / 2;
+        let half_screen = self.params.size.1 as usize / 2;
 
         // Scrolling is allowed to run past the content, so the middle of the
         // screen may hold no item at all. Fall back to the last one drawn.
@@ -2131,7 +2061,7 @@ impl Screen {
     /// Pulls the viewport back up if it has scrolled further than the content
     /// allows.
     fn clamp_scroll(&mut self) {
-        let wanted = (self.size.1 as usize).saturating_sub(BOTTOM_CONTEXT_LINES);
+        let wanted = (self.params.size.1 as usize).saturating_sub(BOTTOM_CONTEXT_LINES);
         let below = self.lines_below_anchor(wanted);
         if below >= wanted {
             return;
@@ -2402,6 +2332,24 @@ impl Screen {
         true
     }
 
+    /// Selects the first selectable item `predicate` matches, scrolled as little from the top as
+    /// shows it, so that what comes before it stays in view when it can.
+    pub(crate) fn select_matching_from_top<F: Fn(&ItemData) -> bool>(
+        &mut self,
+        predicate: F,
+    ) -> bool {
+        let Some(item_i) = self.find_item(|item| !item.unselectable && predicate(&item.data))
+        else {
+            return false;
+        };
+
+        self.cursor = item_i;
+        self.scroll = Scroll::default();
+        self.scroll_fit_end();
+
+        true
+    }
+
     pub(crate) fn select_last_matching<F: Fn(&ItemData) -> bool>(&mut self, predicate: F) -> bool {
         let Some(item_i) = self.rfind_item(|item| !item.unselectable && predicate(&item.data))
         else {
@@ -2423,7 +2371,7 @@ impl Screen {
             offset: 0,
         };
 
-        self.retreat(self.size.1 as usize / 2);
+        self.retreat(self.params.size.1 as usize / 2);
         self.clamp_scroll();
     }
 
@@ -2706,6 +2654,11 @@ impl Screen {
                     .all(|item| item.depth > depth))
     }
 
+    /// How many rows [`layout_screen`] draws.
+    pub(crate) fn rows_drawn(&self) -> usize {
+        self.screen_rows().count()
+    }
+
     fn item_views(&self) -> impl Iterator<Item = ItemView> {
         let selection = self.selection();
         let selection_depth = self.items.get(*selection.start()).map(|item| item.depth);
@@ -2736,39 +2689,6 @@ impl Screen {
 /// A view is legitimately empty — nothing staged, the last hunk staged away, a
 /// branch with no commits — and a screen still has to answer what is selected.
 /// So it gets a row, which nothing can act on.
-/// Replace the hunk subtrees of any files in `items` that have cached difftastic hunk items.
-fn splice_difftastic_files(items: &mut Vec<Item>, files: &HashMap<ItemId, Option<Vec<Item>>>) {
-    let mut i = 0;
-    while i < items.len() {
-        let replace = if matches!(items[i].data, ItemData::Delta { .. }) {
-            files.get(&items[i].id).and_then(|opt| opt.as_ref())
-        } else {
-            None
-        };
-        let Some(hunk_items) = replace else {
-            i += 1;
-            continue;
-        };
-        let delta_depth = items[i].depth;
-        // Skip any renderer header decoration rows nested immediately below the file header.
-        let mut hunks_start = i + 1;
-        while hunks_start < items.len()
-            && items[hunks_start].depth > delta_depth
-            && items[hunks_start].decorates_previous
-        {
-            hunks_start += 1;
-        }
-        // The file's hunks end at a row that isn't nested under it, or that is
-        // the file's own, as the blank row ending it is.
-        let mut end = hunks_start;
-        while end < items.len() && items[end].depth > delta_depth && items[end].id != items[i].id {
-            end += 1;
-        }
-        items.splice(hunks_start..end, hunk_items.iter().cloned());
-        i = hunks_start + hunk_items.len();
-    }
-}
-
 fn fill_empty(mut items: Vec<Item>) -> Vec<Item> {
     if items.is_empty() {
         items.push(Item {
@@ -2876,10 +2796,10 @@ pub(crate) fn print_screen(term: &mut TermBackend, screen: &Screen) -> Res<()> {
         let mut layout = UiTree::new();
         layout.row(opts(), |layout| match screen.standing_in_row(item) {
             Some(row) => ui::item::layout_rendered(layout, row, Style::new()),
-            None => ui::item::layout_item(layout, item, &screen.config, Style::new()),
+            None => ui::item::layout_item(layout, item, &screen.params.config, Style::new()),
         });
 
-        for computed in layout.compute([screen.size.0, 1]).iter() {
+        for computed in layout.compute([screen.size().0, 1]).iter() {
             if let Payload::Leaf(span) = computed.data {
                 ui::print_span(term, span, iter::empty(), Style::new())?;
             }
@@ -2895,7 +2815,7 @@ fn layout_item<'a>(layout: &mut UiTree<'a>, screen: &'a Screen, hide_cursor: boo
     if matches!(screen.items[line.item_index].data, ItemData::MarkdownBody) {
         return;
     }
-    let style = &screen.config.style;
+    let style = &screen.params.config.style;
     let is_line_sel = line.selected;
 
     let area_sel = area_selection_highlight(style, &line);
@@ -2911,7 +2831,12 @@ fn layout_item<'a>(layout: &mut UiTree<'a>, screen: &'a Screen, hide_cursor: boo
         .and_then(|row| row.fill);
     let row_bg = fill.map_or(bg, |fill| bg.patch(fill));
 
-    layout.row_with(row_bg, opts().fill_x(), |layout| {
+    let row_opts = if screen.cut_rows {
+        opts().fill_x().no_wrap()
+    } else {
+        opts().fill_x()
+    };
+    layout.row_with(row_bg, row_opts, |layout| {
         let gutter_char = if !hide_cursor && line.highlighted {
             gutter_char(style, is_line_sel, bg)
         } else {
@@ -2954,7 +2879,7 @@ fn layout_item<'a>(layout: &mut UiTree<'a>, screen: &'a Screen, hide_cursor: boo
         {
             layout_span(layout, ("  ".repeat(nesting).into(), bg));
         }
-        ui::item::layout_item(layout, item, &screen.config, bg);
+        ui::item::layout_item(layout, item, &screen.params.config, bg);
 
         // A collapsed section says so only when it is hiding something.
         if screen.is_folded(line.item_index) {
@@ -3003,7 +2928,6 @@ mod tests {
         let config = Arc::new(init_test_config().unwrap());
 
         Screen::new(
-            config,
             RenderParams {
                 size,
                 features: Rc::from([]),
@@ -3012,7 +2936,7 @@ mod tests {
                 difftastic_all: false,
                 markdown: false,
                 streaming: false,
-                config: Default::default(),
+                config,
             },
             Box::new(move |_params| {
                 Ok((0..item_count)
@@ -3034,7 +2958,6 @@ mod tests {
         let spec = spec.to_vec();
 
         Screen::new(
-            config,
             RenderParams {
                 size,
                 features: Rc::from([]),
@@ -3043,7 +2966,7 @@ mod tests {
                 difftastic_all: false,
                 markdown: false,
                 streaming: false,
-                config: Default::default(),
+                config,
             },
             Box::new(move |_params| {
                 Ok(spec
@@ -3221,7 +3144,6 @@ mod tests {
         });
 
         Screen::new(
-            Arc::new(init_test_config().unwrap()),
             RenderParams {
                 size: (80, height),
                 features: Rc::from([]),
@@ -3230,7 +3152,7 @@ mod tests {
                 difftastic_all: false,
                 markdown: false,
                 streaming: false,
-                config: Default::default(),
+                config: Arc::new(init_test_config().unwrap()),
             },
             Box::new(move |params: RenderParams| {
                 let rows = if params.features.iter().any(|f| f == rows_per_line) {
@@ -3253,7 +3175,6 @@ mod tests {
                 data: ItemData::Delta {
                     diff: Rc::clone(diff),
                     file_i: 0,
-                    commit: None,
                 },
                 ..Default::default()
             },
@@ -3328,7 +3249,7 @@ mod tests {
 
         // Every row below the first now has a second row above where the cursor
         // was, so keeping its line number would land somewhere else entirely.
-        screen.features = Rc::from(["wide".to_string()]);
+        screen.params.features = Rc::from(["wide".to_string()]);
         screen.refresh_keeping_position().unwrap();
 
         assert_eq!(selected_line(&screen), Some(2));
@@ -3341,7 +3262,7 @@ mod tests {
         let mut screen = rendered_screen("wide");
         screen.select_matching(|data| matches!(data, ItemData::HunkLine { line_i: 2, .. }));
 
-        screen.features = Rc::from(["wide".to_string()]);
+        screen.params.features = Rc::from(["wide".to_string()]);
         screen.refresh().unwrap();
 
         assert_ne!(selected_line(&screen), Some(2));
@@ -3381,9 +3302,9 @@ mod tests {
             ]
         }
         let mut screen = Screen::new(
-            Arc::new(init_test_config().unwrap()),
             RenderParams {
                 size: (80, 10),
+                config: Arc::new(init_test_config().unwrap()),
                 ..Default::default()
             },
             Box::new(move |_params| Ok([section(0, "a"), section(10, "b")].concat())),
@@ -3410,9 +3331,9 @@ mod tests {
             ..Default::default()
         };
         let mut screen = Screen::new(
-            Arc::new(init_test_config().unwrap()),
             RenderParams {
                 size: (80, 10),
+                config: Arc::new(init_test_config().unwrap()),
                 ..Default::default()
             },
             Box::new(move |_params| {
@@ -3465,16 +3386,15 @@ mod tests {
                 data: ItemData::Delta {
                     diff: Rc::clone(&diff),
                     file_i: 0,
-                    commit: None,
                 },
                 ..Default::default()
             },
             row(1, "delta"),
             row(1, ""),
         ];
-        let files = HashMap::from([(1, Some(vec![row(1, "difftastic")]))]);
+        let files = std::collections::HashMap::from([(1, Some(vec![row(1, "difftastic")]))]);
 
-        splice_difftastic_files(&mut items, &files);
+        crate::difftastic::splice_files(&mut items, &files);
 
         let texts: Vec<String> = items
             .iter()

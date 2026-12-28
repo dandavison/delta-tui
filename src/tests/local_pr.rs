@@ -835,6 +835,30 @@ fn review_reply_replaces_the_agents_unfinished_comment() {
     assert_eq!(comments[1]["review"], file["reviews"][0]["id"], "{file}");
 }
 
+#[test]
+fn review_reply_replacing_the_agents_unfinished_comment_prints_its_id() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let thread = thread_with_my_comment(&mut ctx);
+    review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--agent", "claude"],
+        "Reading.\n",
+    )
+    .unwrap();
+
+    let out = review_cli_with_input(
+        &ctx.dir,
+        &["reply", &thread, "--agent", "claude"],
+        "Agreed.\n",
+    )
+    .unwrap();
+
+    let file = review_file(&ctx);
+    let id = file["threads"][0]["comments"][1]["id"].as_str().unwrap();
+    assert_eq!(out, format!("{id}\n"), "{file}");
+}
+
 /// The agent's progress, and its reply, go after the comments written since its last progress,
 /// so that the thread stays in the order its comments were written.
 #[test]
@@ -4032,12 +4056,12 @@ fn run_as_printed(
         .map(str::trim)
         .find(|line| line.starts_with(&prefix))
         .unwrap_or_else(|| panic!("no {command} command in:\n{printed}"));
-    let args = command
-        .strip_prefix("delta tui threads ")
-        .unwrap()
-        .split_whitespace()
+    let command = command.strip_prefix("delta tui threads ").unwrap();
+    let args = shell_words::split(command).unwrap_or_else(|e| panic!("{e}: {command}"));
+    let args = args
+        .iter()
         .take_while(|arg| !arg.starts_with("<<"))
-        .map(|arg| match arg {
+        .map(|arg| match arg.as_str() {
             "<your-name>" => "bot",
             "<thread-id>" => thread,
             arg => arg,
@@ -4112,6 +4136,30 @@ fn a_message_about_the_pr_says_how_to_answer_its_threads() {
     assert_eq!(reply["body"], "🤖 done", "{file}");
     assert_eq!(reply["agent"], "bot", "{file}");
     assert!(reply["review"].is_null(), "{file}");
+}
+
+/// The commands a message gives to answer it work on a branch whose name has a character the shell
+/// reads, such as a quote.
+#[test]
+fn a_message_on_a_branch_with_a_quote_in_its_name_says_how_to_answer_it() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    run(&ctx.dir, &["git", "checkout", "-b", "fix-user's-bug"]);
+    review_cli_with_input(
+        &ctx.dir,
+        &["comment", "--path", "lines.txt", "--line", "2", "--message"],
+        "fix this",
+    )
+    .unwrap();
+    let printed = review_cli(&ctx.dir, &["listen"]);
+
+    run_as_printed(&ctx.dir, &printed, "progress", "", "🤖 fixing").unwrap();
+    answer_as_printed(&ctx.dir, &printed, "", "🤖 fixed").unwrap();
+
+    let file = super::storage::review_store(&ctx.dir, "fix-user's-bug", "main");
+    let comments = file["threads"][0]["comments"].as_array().unwrap();
+    assert_eq!(comments.len(), 2, "{file}");
+    assert_eq!(comments[1]["body"], "🤖 fixed", "{file}");
 }
 
 /// With no message waiting, `review listen` waits for one.
@@ -4268,7 +4316,7 @@ fn draw_at(
     app: &mut crate::app::App,
     time: chrono::DateTime<chrono::FixedOffset>,
 ) {
-    app.screen().threads.as_ref().unwrap().now.set(Some(time));
+    app.screen().threads().unwrap().now.set(Some(time));
     app.update(&mut ctx.term, None).unwrap();
 }
 
@@ -4362,8 +4410,7 @@ fn a_keypress_does_not_redecorate_a_pulsing_pr() {
     // Advance time to the blue half of the pulse, then send a keypress: the pulse does not
     // redecorate during key input, and advances on the next tick.
     app.screen()
-        .threads
-        .as_ref()
+        .threads()
         .unwrap()
         .now
         .set(Some(since + chrono::Duration::seconds(1)));
@@ -4925,7 +4972,7 @@ fn a_thread_pulses_from_when_send_message_command_sends_a_message_about_it() {
         keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
     );
     assert!(
-        app.screen().threads.as_ref().unwrap().pulsing.get(),
+        app.screen().threads().unwrap().pulsing.get(),
         "thread should start pulsing immediately after @ sends via send-message-command"
     );
 
@@ -4946,7 +4993,7 @@ fn a_named_prompt_pulses_immediately_with_send_message_command() {
     ctx.update(&mut app, keys("RRgg@/walkthrough<enter>"));
 
     assert!(
-        app.screen().threads.as_ref().unwrap().pulsing.get(),
+        app.screen().threads().unwrap().pulsing.get(),
         "named prompt should start pulsing immediately after sending via send-message-command"
     );
 }
@@ -5057,7 +5104,7 @@ fn send_message_command_sets_env_for_workspace_file_and_commit_threads() {
         )
     );
 
-    ws.add_comment("file-one", 1, "check this line").unwrap();
+    ws.start_thread("file-one", 1, "check this line").unwrap();
     let store = super::storage::workspace_store(&ctx.dir);
     let file_thread = store["threads"][1]["id"].as_str().unwrap().to_owned();
 
@@ -5131,8 +5178,49 @@ fn send_message_command_streams_jsonl_progress_and_reply() {
         "message should be marked done after reply: {file}"
     );
     assert!(
-        !app.screen().threads.as_ref().unwrap().pulsing.get(),
+        !app.screen().threads().unwrap().pulsing.get(),
         "pulsing should stop after reply"
+    );
+}
+
+/// A reply from `send-message-command` that can't be stored says why, rather than being lost
+/// without a word.
+#[test]
+fn a_reply_from_send_message_command_that_cant_be_stored_says_why() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_send_message_command(
+        &mut ctx,
+        "cat > /dev/null; printf '%s\\n' '{\"type\":\"reply\",\"body\":\"Looks good!\"}'",
+    );
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
+    let database =
+        crate::threads::db::repository_path(git2::Repository::open(&ctx.dir).unwrap().commondir());
+    rusqlite::Connection::open(database)
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER refuse_reply BEFORE INSERT ON comments
+             WHEN NEW.body = 'Looks good!'
+             BEGIN SELECT RAISE(ABORT, 'the reply is refused'); END;",
+        )
+        .unwrap();
+
+    ctx.update(&mut app, keys("@review this<enter>"));
+
+    let errors: Vec<String> = app
+        .state
+        .current_cmd_log
+        .entries
+        .iter()
+        .filter_map(|entry| match &*entry.read().unwrap() {
+            crate::cmd_log::CmdLogEntry::Error(error) => Some(error.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        errors.iter().any(|e| e.contains("the reply is refused")),
+        "{errors:?}"
     );
 }
 
@@ -6056,4 +6144,126 @@ fn listen_hears_workspace_messages_on_a_branch_with_nothing_to_review_it_into() 
     let listened = review_cli_with_github(&ctx.dir, &["listen"], "", Arc::new(github)).unwrap();
 
     assert!(listened.contains("make it louder"), "{listened}");
+}
+
+/// A repository with `feature` checked out, which renames `lines.txt`, eight lines `one` to
+/// `eight`, to `moved.txt` and changes its sixth line, `six`, to `SIX`.
+fn setup_renamed(ctx: &mut TestContext) {
+    ctx.debug = false;
+    let lines = "one\ntwo\nthree\nfour\nfive\nsix\nseven\neight\n";
+    commit(&ctx.dir, "lines.txt", lines);
+    run(&ctx.dir, &["git", "checkout", "-b", "feature"]);
+    run(&ctx.dir, &["git", "mv", "lines.txt", "moved.txt"]);
+    fs::write(ctx.dir.join("moved.txt"), lines.replace("six", "SIX")).unwrap();
+    run(&ctx.dir, &["git", "commit", "-am", "move lines.txt"]);
+}
+
+#[test]
+fn a_comment_on_a_removed_line_of_a_renamed_file_is_shown_under_it() {
+    let mut ctx = setup_clone!();
+    setup_renamed(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/-six<enter>ihello<ctrl+s>"));
+
+    let header = header_after(&ctx, "-six", 0);
+    assert!(header.contains("CI ["), "{}", ctx.redact_buffer());
+    assert!(!header.contains("outdated"), "{}", ctx.redact_buffer());
+    let shown = review_cli(&ctx.dir, &["show"]);
+    assert!(shown.contains("> six"), "{shown}");
+}
+
+/// When the branch is rebased, its merge base changes, and a thread on a removed line is found
+/// again in the file as it is at the new merge base, under its old name.
+#[test]
+fn a_comment_on_a_removed_line_of_a_renamed_file_follows_it_when_the_branch_is_rebased() {
+    let mut ctx = setup_clone!();
+    setup_renamed(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/-six<enter>ihello<ctrl+s>"));
+
+    run(&ctx.dir, &["git", "checkout", "main"]);
+    commit(&ctx.dir, "main-only.txt", "main\n");
+    run(&ctx.dir, &["git", "checkout", "feature"]);
+    run(&ctx.dir, &["git", "rebase", "main"]);
+    ctx.update(&mut app, keys("gr"));
+
+    let header = header_after(&ctx, "-six", 0);
+    assert!(header.contains("CI ["), "{}", ctx.redact_buffer());
+    assert!(!header.contains("outdated"), "{}", ctx.redact_buffer());
+}
+
+#[test]
+fn a_github_comment_on_a_removed_line_of_a_renamed_file_is_shown_under_it() {
+    let mut ctx = setup_clone!();
+    setup_renamed(&mut ctx);
+    let github = github_at_head(&ctx);
+    *github.threads.borrow_mut() = vec![crate::pr::Thread {
+        path: "moved.txt".to_owned(),
+        ..super::pr::thread(
+            "t1",
+            Some((crate::pr::Side::Old, 6)),
+            false,
+            &[("alice", "Why not six?")],
+        )
+    }];
+    let mut app = super::pr::init_app(&mut ctx, &github);
+
+    ctx.update(&mut app, keys("RR"));
+
+    let header = header_after(&ctx, "-six", 0);
+    assert!(header.contains("alice ["), "{}", ctx.redact_buffer());
+    assert!(!header.contains("outdated"), "{}", ctx.redact_buffer());
+}
+
+/// GitHub takes a comment on a removed line of a renamed file, so on a PR such a comment goes into
+/// the draft review.
+#[test]
+fn a_comment_on_a_removed_line_of_a_renamed_file_is_a_draft_on_a_pr() {
+    let mut ctx = setup_clone!();
+    setup_renamed(&mut ctx);
+    let github = github_at_head(&ctx);
+    let mut app = super::pr::init_app(&mut ctx, &github);
+
+    ctx.update(&mut app, keys("RR/-six<enter>ihello<ctrl+s>"));
+
+    let screen = super::pr::screen_text(&ctx);
+    assert!(!screen.contains("local-only"), "{screen}");
+    let file = review_file(&ctx);
+    let comment = &file["threads"][0]["comments"][0];
+    assert_eq!(comment["body"], "hello", "{file}");
+    assert!(!comment["review"].is_null(), "{file}");
+}
+
+/// Sync posts a comment on a removed line of a renamed file on the old side of the file under its
+/// new name, as GitHub has it.
+#[test]
+fn os_posts_a_comment_on_a_removed_line_of_a_renamed_file_on_its_old_side() {
+    let mut ctx = setup_clone!();
+    setup_renamed(&mut ctx);
+    let github = github_at_head(&ctx);
+    let mut app = super::pr::init_app(&mut ctx, &github);
+    ctx.update(&mut app, keys("RR/-six<enter>ihello<ctrl+s>"));
+
+    ctx.update(&mut app, keys("Rs"));
+
+    assert_eq!(
+        *github.posted.borrow(),
+        vec![("R1 moved.txt:(Old, 6)".to_owned(), "hello".to_owned())],
+        "{}",
+        super::pr::screen_text(&ctx)
+    );
+}
+
+/// In a commit's diff, a comment on a removed line of a renamed file quotes the line.
+#[test]
+fn a_comment_on_a_removed_line_of_a_renamed_file_in_a_commit_quotes_the_line() {
+    let mut ctx = setup_clone!();
+    setup_renamed(&mut ctx);
+    let mut app = ctx.init_app_as_pager_of(&["git", "log", "-p", "-1"]);
+
+    ctx.update(&mut app, keys("/-six<enter>ihello<ctrl+s>"));
+
+    let shown = review_cli(&ctx.dir, &["show", "--workspace"]);
+    assert!(shown.contains("> six"), "{shown}");
 }

@@ -176,9 +176,8 @@ pub(crate) enum Action {
     /// `O s`: sync. Fetch, then post the store's draft review into its author's pending
     /// review, which is started if they have none, stopping after `stop_after` comments if given,
     /// as when the network fails part way; once all of it is posted, fetch again. A thread whose
-    /// line has gone is posted as a comment on its file. With a draft thread written against
-    /// another head of the PR than its head now, nothing is posted: the drafts are moved to the
-    /// PR's head, for the user to see, and sync again.
+    /// line has gone is posted as a comment on its file. A draft thread written against another
+    /// head of the PR than its head now is moved to the PR's head, and posted there.
     Sync {
         store: Store,
         stop_after: Option<usize>,

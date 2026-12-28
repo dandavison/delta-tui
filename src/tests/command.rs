@@ -55,6 +55,51 @@ fn a_command_key_runs_the_command_on_the_file_under_the_cursor() {
     );
 }
 
+/// A placeholder inside the command's own quotes is refused, as the value filled in there could end
+/// the quotes and run what follows: here a file name does.
+#[cfg(unix)]
+#[test]
+fn a_command_with_a_placeholder_inside_quotes_is_refused() {
+    let ctx = setup_clone!();
+    fs::write(ctx.dir.join("x;touch made;y"), "").unwrap();
+    let mut ctx = with_command(ctx, "record", "echo '{file}' > recorded", 't');
+    let mut app = ctx.init_app();
+
+    ctx.update(&mut app, keys("/touch made<enter>t"));
+
+    let screen = ctx.redact_buffer();
+    assert!(!ctx.dir.join("made").exists(), "{screen}");
+    assert!(!ctx.dir.join("recorded").exists(), "{screen}");
+    assert!(
+        screen.contains("record: {file} is inside quotes: put it outside them"),
+        "{screen}"
+    );
+}
+
+/// Braces that are not one of a command's placeholders may be in quotes, as a shell's `${HOME}` or
+/// awk's `{ print }` are.
+#[test]
+fn a_command_may_have_other_braces_inside_quotes() {
+    let ctx = setup_clone!();
+    fs::write(ctx.dir.join("a file"), "").unwrap();
+    let mut ctx = with_command(
+        ctx,
+        "record",
+        "echo \"${NOTHING}\" {file} | awk '{ print $2 }' > recorded",
+        't',
+    );
+    let mut app = ctx.init_app();
+
+    ctx.update(&mut app, keys("/a file<enter>t"));
+
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("recorded")).unwrap(),
+        "file\n",
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
 /// A command's key can have modifiers, written as `bind` writes keys, and the
 /// help lists it so.
 #[test]
@@ -409,11 +454,11 @@ fn each_commands_prompt_has_its_own_history() {
     drop(app);
 
     let mut app = ctx.init_app();
-    ctx.update(&mut app, keys("t<up>"));
+    ctx.update(&mut app, keys("t<alt+up>"));
     assert_eq!(ctx.prompt_line(), "record: first|");
 
     let mut app = ctx.init_app();
-    ctx.update(&mut app, keys("w<up>"));
+    ctx.update(&mut app, keys("w<alt+up>"));
     assert_eq!(ctx.prompt_line(), "other: |");
 }
 
@@ -458,6 +503,40 @@ fn a_command_key_on_a_comment_runs_on_its_line() {
     assert_eq!(
         fs::read_to_string(ctx.dir.join("recorded")).unwrap_or_default(),
         "2\n",
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
+/// `{commit}` on a file of a commit's diff is that commit, as on its hunks.
+#[test]
+fn a_command_key_on_a_file_of_a_commit_runs_on_that_commit() {
+    let ctx = setup_clone!();
+    commit(&ctx.dir, "a", "a\n");
+    let mut ctx = with_command(ctx, "record", "echo {commit} > recorded", 't');
+    let args = crate::cli::Args {
+        command: Some(crate::cli::Commands::Show {
+            reference: "HEAD".into(),
+        }),
+        ..Default::default()
+    };
+    let mut app = ctx.init_app_with_args(ctx.dir.clone(), args);
+    ctx.update(&mut app, keys("k"));
+    assert!(
+        matches!(
+            app.screen().get_selected_item().data,
+            crate::item_data::ItemData::Delta { .. }
+        ),
+        "{}",
+        ctx.redact_buffer()
+    );
+
+    ctx.update(&mut app, keys("t"));
+
+    let head = run(&ctx.dir, &["git", "rev-parse", "HEAD"]);
+    assert_eq!(
+        fs::read_to_string(ctx.dir.join("recorded")).unwrap_or_default(),
+        head,
         "{}",
         ctx.redact_buffer()
     );

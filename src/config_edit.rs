@@ -3,9 +3,13 @@
 //! through the link.
 //!
 //! gitu's settings are in `[delta]` and in `[delta "feature"]` sections (see
-//! [`crate::config_git`]). A setting gitu writes goes in the section and file
-//! of its last entry, the one git reads last, or else in the file holding the
-//! `[delta]` section, or else in the global git config.
+//! [`crate::config_git`]), where a value in `[delta]` beats a feature's, and a
+//! later feature's in `[delta] features` an earlier one's. A setting gitu
+//! writes goes in the section and file of the entry that has its way: the last
+//! in `[delta]`, else the last in the latest feature in force; or else in the
+//! file holding the `[delta]` section, or else in the global git config. Only
+//! the features `[delta] features` lists are taken to be in force: features
+//! they turn on in turn, and `DELTA_FEATURES`, are not read.
 
 use crate::{Res, config_git, error::Error, feature_key::FeatureKey};
 use std::{collections::BTreeMap, path::Path, process::Command};
@@ -23,9 +27,9 @@ pub(crate) fn set_feature_keys(
     set_feature_keys_with(&git_in(dir), before, after)
 }
 
-/// Make the theme in git config `theme`, or unset it, where its last entry is (see the module
-/// documentation). Unsetting it unsets that entry only: a theme also set in a file git reads
-/// earlier, or in another section, then has its way.
+/// Make the theme in git config `theme`, or unset it, where the entry that has its way is (see
+/// the module documentation). Unsetting it unsets that entry only: a theme also set in a file git
+/// reads earlier, or in another section, then has its way.
 pub(crate) fn set_theme(dir: &Path, theme: Option<&str>) -> Res<()> {
     set_theme_with(&git_in(dir), theme)
 }
@@ -69,16 +73,44 @@ fn entries(git: &dyn Fn() -> Command, setting: &str) -> Res<Vec<Entry>> {
         .collect())
 }
 
+/// The entry of `existing`, entries of `setting`, that has its way: the last in `[delta]`, else
+/// the last in the latest feature in force, else none.
+fn winning<'a>(
+    git: &dyn Fn() -> Command,
+    existing: &'a [Entry],
+    setting: &str,
+) -> Res<Option<&'a Entry>> {
+    let feature_of = |entry: &Entry| {
+        entry
+            .name
+            .strip_prefix("delta.")?
+            .strip_suffix(setting)?
+            .strip_suffix('.')
+            .map(str::to_owned)
+    };
+    let top = format!("delta.{setting}");
+    if let Some(entry) = existing.iter().rev().find(|entry| entry.name == top) {
+        return Ok(Some(entry));
+    }
+    let features = run(git().args(["config", "--get", "delta.features"]))?;
+    Ok(features.split_whitespace().rev().find_map(|feature| {
+        existing
+            .iter()
+            .rev()
+            .find(|entry| feature_of(entry).as_deref() == Some(feature))
+    }))
+}
+
 /// Where to write `setting`: the `git config` arguments picking the file, and the full name.
 fn target(
     git: &dyn Fn() -> Command,
     existing: &[Entry],
     setting: &str,
 ) -> Res<(Vec<String>, String)> {
-    if let Some(last) = existing.last() {
+    if let Some(entry) = winning(git, existing, setting)? {
         return Ok((
-            vec!["--file".to_owned(), last.file.clone()],
-            last.name.clone(),
+            vec!["--file".to_owned(), entry.file.clone()],
+            entry.name.clone(),
         ));
     }
     let name = format!("delta.{setting}");
@@ -90,11 +122,19 @@ fn target(
 
 fn set_theme_with(git: &dyn Fn() -> Command, theme: Option<&str>) -> Res<()> {
     let existing = entries(git, config_git::THEME)?;
-    let (file, name) = target(git, &existing, config_git::THEME)?;
     match theme {
-        Some(theme) => run(git().arg("config").args(&file).args([&name, theme]))?,
-        None => run(git().arg("config").args(&file).args(["--unset-all", &name]))?,
-    };
+        Some(theme) => {
+            let (file, name) = target(git, &existing, config_git::THEME)?;
+            run(git().arg("config").args(&file).args([&name, theme]))?;
+        }
+        None => {
+            if let Some(entry) = winning(git, &existing, config_git::THEME)? {
+                run(git()
+                    .args(["config", "--file", &entry.file, "--unset-all"])
+                    .arg(&entry.name))?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -222,6 +262,20 @@ mod tests {
                 .into_iter()
                 .map(|(feature, key)| (feature, key.char().expect("a character")))
                 .collect()
+        }
+
+        fn set_theme(&self, theme: Option<&str>) {
+            set_theme_with(&|| self.git(), theme).unwrap();
+        }
+
+        /// The theme gitu would read from git config file `name`, with `features` in force as
+        /// `DELTA_FEATURES` gives them.
+        fn theme_with(&self, name: &str, features: Option<&str>) -> Option<String> {
+            configured_with("", &self.read(name), features)
+                .unwrap()
+                .general
+                .diff_renderer
+                .theme
         }
 
         fn feature_keys(&self, name: &str) -> Vec<(String, char)> {
@@ -387,6 +441,73 @@ mod tests {
                 ("render-markdown".into(), '#'),
                 ("side-by-side".into(), 'W')
             ]
+        );
+    }
+
+    /// A feature key set in a feature not in force is not where a key gitu saves is read from.
+    #[test]
+    fn a_key_saved_beside_one_in_a_feature_not_in_force_is_read_back() {
+        let repo = Repo::new(
+            "[delta]\n\tfeature-key = line-numbers w\n\
+             [delta \"other\"]\n\tfeature-key = side-by-side W\n",
+        );
+
+        repo.set_feature_keys(&[("line-numbers", 'w')], &[("line-numbers", 'Q')]);
+
+        assert_eq!(
+            repo.feature_keys("global.gitconfig"),
+            [
+                ("difftastic".into(), '*'),
+                ("line-numbers".into(), 'Q'),
+                ("render-markdown".into(), '#'),
+                ("side-by-side".into(), 'S')
+            ]
+        );
+    }
+
+    /// A theme in `[delta]` beats one in a feature, so a theme chosen goes in `[delta]`.
+    #[test]
+    fn a_theme_goes_where_it_beats_the_others() {
+        let repo = Repo::new(
+            "[delta]\n\tfeatures = x\n\tdiff-renderer-theme = a\n\
+             [delta \"x\"]\n\tdiff-renderer-theme = b\n",
+        );
+
+        repo.set_theme(Some("c"));
+
+        assert_eq!(
+            repo.theme_with("global.gitconfig", None).as_deref(),
+            Some("c")
+        );
+    }
+
+    /// A theme set only in a feature not in force is not read, so a theme chosen does not go
+    /// there.
+    #[test]
+    fn a_theme_does_not_go_in_a_feature_not_in_force() {
+        let repo = Repo::new("[delta \"x\"]\n\tdiff-renderer-theme = b\n");
+
+        repo.set_theme(Some("c"));
+
+        assert_eq!(
+            repo.theme_with("global.gitconfig", None).as_deref(),
+            Some("c")
+        );
+    }
+
+    /// A theme set in a feature in force, and nowhere else, is changed there.
+    #[test]
+    fn a_theme_in_a_feature_in_force_is_changed_there() {
+        let repo = Repo::new(
+            "[delta]\n\tfeatures = x\n\
+             [delta \"x\"]\n\tdiff-renderer-theme = b\n",
+        );
+
+        repo.set_theme(Some("c"));
+
+        assert_eq!(
+            repo.read("global.gitconfig"),
+            "[delta]\n\tfeatures = x\n[delta \"x\"]\n\tdiff-renderer-theme = c\n"
         );
     }
 

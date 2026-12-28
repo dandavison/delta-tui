@@ -159,3 +159,27 @@ fn discard_unstaged_hunk_with_noprefix() {
         "fruit.txt\n"
     );
 }
+
+/// `confirm_discard` asks before discarding at its own level and above:
+/// `hunk` asks for files and hunks but not for lines, `file` only for files.
+#[test]
+fn confirm_discard_asks_only_at_its_level_and_above() {
+    fn discards_without_asking(level: crate::config::ConfirmDiscardOption, keys_: &str) -> bool {
+        let mut ctx = setup_clone!();
+        commit(&ctx.dir, "file-one", "FOO\nBAR\n");
+        fs::write(ctx.dir.join("file-one"), "blahonga\n").unwrap();
+        ctx.config().general.confirm_discard = level;
+        let mut app = ctx.init_app();
+        ctx.update(&mut app, keys(keys_));
+        fs::read_to_string(ctx.dir.join("file-one")).unwrap() != "blahonga\n"
+    }
+    use crate::config::ConfirmDiscardOption::*;
+    let (file, hunk, line) = ("jjK", "jj<tab>jK", "jj<tab>jjK");
+
+    assert!(!discards_without_asking(Line, line));
+    assert!(discards_without_asking(Hunk, line));
+    assert!(!discards_without_asking(Hunk, hunk));
+    assert!(discards_without_asking(File, hunk));
+    assert!(!discards_without_asking(File, file));
+    assert!(discards_without_asking(Never, file));
+}

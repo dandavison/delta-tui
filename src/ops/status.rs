@@ -1,24 +1,11 @@
-use super::{Action, OpTrait};
-use crate::{
-    Res,
-    app::{App, State},
-    item_data::ItemData,
-    screen,
-    term::Term,
-};
-use std::{rc::Rc, sync::Arc};
+use super::Action;
+use crate::{Res, app::App, screen, term::Term};
+use std::rc::Rc;
 
-pub(crate) struct Status;
-impl OpTrait for Status {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, _term: &mut Term| {
-            goto_status_screen(app)
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Status".into()
-    }
+pub(crate) fn status() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, _term: &mut Term| {
+        goto_status_screen(app)
+    }))
 }
 
 /// Leaves the screen gitu was started on at the bottom of the stack: it is the
@@ -31,12 +18,10 @@ fn goto_status_screen(app: &mut App) -> Res<()> {
         return Ok(());
     }
 
-    let params = app.render_params(app.state.screens[0].size);
-    app.state.screens.push(screen::status::create(
-        Arc::clone(&app.state.config),
-        app.state.repo()?,
-        params,
-    )?);
+    let params = app.render_params(app.state.screens[0].size());
+    app.state
+        .screens
+        .push(screen::status::create(app.state.repo()?, params)?);
 
     Ok(())
 }

@@ -29,6 +29,8 @@ pub(crate) enum HistoryKind {
     AgentMessage,
     /// What the thread view was narrowed to.
     ThreadFilter,
+    /// What was typed in the app of this name, in the input mode of this name.
+    Finder(String, &'static str),
 }
 
 pub(crate) struct Prompt {
@@ -37,13 +39,46 @@ pub(crate) struct Prompt {
     history_dir: Option<PathBuf>,
     /// Whether history is read but not added to.
     history_read_only: bool,
-    active_history: Option<ActiveHistory>,
+    active_history: Option<History>,
 }
 
-struct ActiveHistory {
+/// The lines typed before, while alt+up and alt+down step through them, in a prompt or a finder:
+/// each once, where it was last typed, then the line as it was before stepping. An edit to a line
+/// shown is kept while stepping, and forgotten after.
+pub(crate) struct History {
+    /// Oldest first, the line as it was before stepping last.
     entries: Vec<String>,
+    /// The entry shown.
     position: usize,
-    draft: String,
+}
+
+impl History {
+    /// Stepping through `entries`, oldest first, from `typed`, the line as it is.
+    pub(crate) fn new(entries: Vec<String>, typed: &str) -> Self {
+        let mut seen = std::collections::HashSet::new();
+        let mut entries: Vec<String> = entries
+            .into_iter()
+            .rev()
+            .filter(|entry| entry != typed && seen.insert(entry.clone()))
+            .collect();
+        entries.reverse();
+        entries.push(typed.to_owned());
+        Self {
+            position: entries.len() - 1,
+            entries,
+        }
+    }
+
+    /// Keep `shown`, the line as it is, in place of the entry shown, and give the one `step`
+    /// entries along, stopping at either end.
+    pub(crate) fn step(&mut self, shown: &str, step: isize) -> &str {
+        self.entries[self.position] = shown.to_owned();
+        self.position = self
+            .position
+            .saturating_add_signed(step)
+            .min(self.entries.len() - 1);
+        &self.entries[self.position]
+    }
 }
 
 impl Prompt {
@@ -87,17 +122,16 @@ impl Prompt {
         let (Some(kind), Some(dir)) = (kind, &self.history_dir) else {
             return Ok(());
         };
-        let draft = self.state.value.as_str().to_owned();
-        let entries = read_history(dir, kind)?
-            .into_iter()
-            .filter(|entry| entry != &draft)
-            .collect::<Vec<_>>();
-        self.active_history = Some(ActiveHistory {
-            position: entries.len(),
-            entries,
-            draft,
-        });
+        self.active_history = Some(History::new(read_history(dir, kind)?, &self.state.value));
         Ok(())
+    }
+
+    /// What was typed for `kind`, oldest first.
+    pub(crate) fn history(&self, kind: &HistoryKind) -> Res<Vec<String>> {
+        match &self.history_dir {
+            Some(dir) => read_history(dir, kind),
+            None => Ok(vec![]),
+        }
     }
 
     pub(crate) fn remember(&self, kind: &HistoryKind, value: &str) -> Res<()> {
@@ -119,59 +153,27 @@ impl Prompt {
             .map_err(Error::WritePromptHistory)
     }
 
-    /// Up and down step through the prompt's history; the line is edited with readline's keys
-    /// (see [`TextInput::handle_key_event`]).
+    /// alt+up and alt+down step through the prompt's history, as in finders; the line is edited
+    /// with readline's keys (see [`TextInput::handle_key_event`]).
     pub(crate) fn handle_key(&mut self, key: KeyEvent) {
         if key.kind == KeyEventKind::Release {
             return;
         }
         match (key.code, key.modifiers) {
-            (KeyCode::Up, KeyModifiers::NONE) => self.history_previous(),
-            (KeyCode::Down, KeyModifiers::NONE) => self.history_next(),
+            (KeyCode::Up, KeyModifiers::ALT) => self.step_history(-1),
+            (KeyCode::Down, KeyModifiers::ALT) => self.step_history(1),
+            // up and down move a list's cursor, and a prompt has none.
+            (KeyCode::Up | KeyCode::Down, _) => {}
             _ => self.state.handle_key_event(key),
         }
     }
 
-    fn history_previous(&mut self) {
+    fn step_history(&mut self, step: isize) {
         let Some(history) = &mut self.active_history else {
             return;
         };
-        save_history_edit(history, self.state.value.as_str());
-        if history.position > 0 {
-            history.position -= 1;
-        }
-        self.show_history_value();
-    }
-
-    fn history_next(&mut self) {
-        let Some(history) = &mut self.active_history else {
-            return;
-        };
-        save_history_edit(history, self.state.value.as_str());
-        if history.position < history.entries.len() {
-            history.position += 1;
-        }
-        self.show_history_value();
-    }
-
-    fn show_history_value(&mut self) {
-        let Some(history) = &self.active_history else {
-            return;
-        };
-        let value = history
-            .entries
-            .get(history.position)
-            .unwrap_or(&history.draft);
-        self.state.value = value.clone();
+        self.state.value = history.step(&self.state.value, step).to_owned();
         self.state.move_to(usize::MAX);
-    }
-}
-
-fn save_history_edit(history: &mut ActiveHistory, value: &str) {
-    if let Some(entry) = history.entries.get_mut(history.position) {
-        *entry = value.to_owned();
-    } else {
-        history.draft = value.to_owned();
     }
 }
 
@@ -190,6 +192,10 @@ fn history_path(dir: &Path, kind: &HistoryKind) -> PathBuf {
         HistoryKind::Search => dir.join("search-history"),
         HistoryKind::AgentMessage => dir.join("agent-message-history"),
         HistoryKind::ThreadFilter => dir.join("thread-filter-history"),
+        HistoryKind::Finder(name, mode) => dir
+            .join("finder-history")
+            .join(mode)
+            .join(name.replace('%', "%25").replace('/', "%2F")),
         // A name is any string, so it is escaped to be one file name.
         HistoryKind::Input(name) => dir
             .join("input-history")

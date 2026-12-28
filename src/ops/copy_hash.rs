@@ -1,25 +1,15 @@
-use super::{Action, OpTrait};
-use crate::{app::State, error::Error, item_data::ItemData};
+use super::Action;
+use crate::{error::Error, item_data::ItemData};
 use std::rc::Rc;
 
-pub(crate) struct CopyHash;
-impl OpTrait for CopyHash {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        match target {
-            ItemData::Commit { oid, .. } => copy_hash(oid.clone()),
-            _ => None,
-        }
-    }
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Copy hash".into()
+pub(crate) fn copy_hash(target: &ItemData) -> Option<Action> {
+    match target {
+        ItemData::Commit { oid, .. } => copy(oid.clone()),
+        _ => None,
     }
 }
 
-fn copy_hash(r: String) -> Option<Action> {
+fn copy(r: String) -> Option<Action> {
     Some(Rc::new(move |app, _term| {
         match &mut app.state.clipboard {
             Some(cb) => {

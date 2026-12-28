@@ -44,7 +44,7 @@ pub(crate) fn take_turn(turns: &Mutex<u64>) -> MutexGuard<'_, u64> {
 }
 
 /// How long gitu can be busy before it says what with.
-const BUSY_DELAY: Duration = Duration::from_millis(200);
+pub(crate) const BUSY_DELAY: Duration = Duration::from_millis(200);
 
 /// A spinner saying what gitu is busy with, drawn from a thread of its own, since gitu's own
 /// thread is busy and can't draw: on the terminal's last row, from [`BUSY_DELAY`] on, until gitu
@@ -109,8 +109,7 @@ fn spin(
             .chars()
             .take(columns.saturating_sub(1) as usize)
             .collect();
-        // Save the cursor, draw on the last row, and put the cursor back.
-        let row = format!("\x1b7\x1b[{rows};1H\x1b[2K{}\x1b8", styled(&text, &style));
+        let row = spinner_row(&text, &style, rows);
         let mut out = stdout();
         if out
             .write_all(row.as_bytes())
@@ -124,6 +123,16 @@ fn spin(
         wait = crate::ui::cmd_log::SPINNER_STEP;
     }
     drew
+}
+
+/// What draws `text` in `style` on the terminal's last row, `rows`, as the spinner does: hiding the
+/// cursor, as nothing is typed while the spinner turns (the next frame shows it again where typing
+/// goes), saving its place, drawing, and putting it back.
+fn spinner_row(text: &str, style: &Style, rows: u16) -> String {
+    format!(
+        "\x1b[?25l\x1b7\x1b[{rows};1H\x1b[2K{}\x1b8",
+        styled(text, style)
+    )
 }
 
 pub fn backend() -> TermBackend {
@@ -178,6 +187,21 @@ impl<W: Write> CrosstermWriter<W> {
         }
         crossterm::queue!(&mut self.buf, MoveTo(x, y))?;
         self.cursor = Some((x, y));
+        Ok(())
+    }
+
+    fn text_cursor(&mut self, at: Option<(u16, u16)>) -> io::Result<()> {
+        match at {
+            // Moved to whatever the writer last recorded: printing since may have moved the
+            // terminal's cursor.
+            Some((x, y)) => {
+                crossterm::queue!(&mut self.buf, MoveTo(x, y), cursor::Show)?;
+                self.cursor = Some((x, y));
+            }
+            None => {
+                self.buf.queue(cursor::Hide)?;
+            }
+        }
         Ok(())
     }
 
@@ -249,12 +273,15 @@ impl<W: Write> CrosstermWriter<W> {
         self.buf.queue(cursor::Hide)?;
         // A paste arrives whole rather than as keys, for a comment box to take.
         self.buf.queue(EnableBracketedPaste)?;
-        // Ask modern terminals to distinguish shift+enter from enter. On Windows crossterm reads
-        // keys from the console, which tells them apart already, and refuses this request.
+        // Ask modern terminals to distinguish shift+enter from enter, and to say which character
+        // a key pressed with shift and another modifier types: without that, alt+? arrives as
+        // alt+shift+/. On Windows crossterm reads keys from the console, which tells them apart
+        // already, and refuses this request.
         #[cfg(not(windows))]
         self.buf
             .queue(crossterm::event::PushKeyboardEnhancementFlags(
-                crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES,
+                crossterm::event::KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+                    | crossterm::event::KeyboardEnhancementFlags::REPORT_ALTERNATE_KEYS,
             ))?;
         if in_tmux {
             // tmux ignores Kitty keyboard enhancement flags and requires xterm
@@ -317,7 +344,7 @@ pub enum TermBackend {
     },
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TestCell {
     pub symbol: String,
     /// The OSC-8 link the cell was printed inside, if any.
@@ -377,6 +404,8 @@ pub struct TestBuffer {
     pub width: u16,
     pub height: u16,
     cursor: (u16, u16),
+    /// Where the terminal shows its cursor, if it does: where text is typed.
+    pub text_cursor: Option<(u16, u16)>,
     /// The link printing is currently inside, if any.
     link: Option<String>,
     /// The text of each frame flushed, so that a test can see what was drawn while the TUI was
@@ -401,6 +430,7 @@ impl TestBuffer {
             width,
             height,
             cursor: (0, 0),
+            text_cursor: None,
             link: None,
             frames: vec![],
             busy: Arc::new(Mutex::new(vec![])),
@@ -413,13 +443,24 @@ impl TestBuffer {
     fn text(&self) -> String {
         self.cells
             .chunks(self.width as usize)
-            .map(|row| {
+            .enumerate()
+            .map(|(y, row)| {
                 row.iter()
-                    .map(|cell| cell.symbol.as_str())
+                    .enumerate()
+                    .map(|(x, cell)| self.symbol_at(x, y, cell))
                     .collect::<String>()
                     + "\n"
             })
             .collect()
+    }
+
+    /// What a cell shows: its symbol, or, where the terminal shows its cursor on a blank cell,
+    /// `█`, as a terminal draws a block cursor.
+    pub(crate) fn symbol_at<'a>(&self, x: usize, y: usize, cell: &'a TestCell) -> &'a str {
+        match self.text_cursor {
+            Some((cx, cy)) if (cx as usize, cy as usize) == (x, y) && cell.symbol == " " => "█",
+            _ => &cell.symbol,
+        }
     }
 
     fn clear(&mut self) {
@@ -473,6 +514,17 @@ impl TestBuffer {
 }
 
 impl TermBackend {
+    /// Show the terminal's own cursor at `at`, where text is typed, or hide it.
+    pub(crate) fn queue_text_cursor(&mut self, at: Option<(u16, u16)>) -> Res<()> {
+        match self {
+            TermBackend::Crossterm(t) => t.text_cursor(at).map_err(Error::Term),
+            TermBackend::Test { buffer, .. } => {
+                buffer.text_cursor = at;
+                Ok(())
+            }
+        }
+    }
+
     pub(crate) fn queue_move_cursor(&mut self, x: u16, y: u16) -> Res<()> {
         match self {
             TermBackend::Crossterm(t) => t.move_cursor(x, y).map_err(Error::Term),
@@ -908,6 +960,19 @@ mod writer_tests {
     use crate::style::{Color, Modifier, Style};
     use std::io::{self, Write};
 
+    /// The spinner hides the terminal's cursor, which would otherwise be seen jumping to the last
+    /// row and back each time it turns.
+    #[test]
+    fn the_spinner_hides_the_cursor_and_draws_on_the_last_row() {
+        let row = super::spinner_row("⠋ fetching", &Style::new(), 24);
+        assert!(
+            row.starts_with("\x1b[?25l\x1b7\x1b[24;1H\x1b[2K"),
+            "{row:?}"
+        );
+        assert!(row.contains("⠋ fetching"), "{row:?}");
+        assert!(row.ends_with("\x1b8"), "{row:?}");
+    }
+
     #[derive(Default)]
     struct CountingWriter {
         bytes: Vec<u8>,
@@ -981,6 +1046,20 @@ mod writer_tests {
         let frame2 = String::from_utf8(w.out.bytes).unwrap();
         assert!(frame2.contains("\x1b[1;1H"), "{frame2:?}");
         assert!(frame2.contains("\x1b[0m"), "{frame2:?}");
+    }
+
+    /// A terminal speaking the kitty keyboard protocol is asked to tell shift+enter from enter,
+    /// and to say what character a shifted key types, so that alt+? arrives as alt+? and not as
+    /// alt+shift+/.
+    #[cfg(not(windows))]
+    #[test]
+    fn kitty_keyboard_protocol_terminals_report_shifted_characters() {
+        let mut w = CrosstermWriter::new(CountingWriter::default());
+        w.queue_setup_sequences(false).unwrap();
+        w.flush().unwrap();
+        let setup = String::from_utf8(std::mem::take(&mut w.out.bytes)).unwrap();
+        // 1, disambiguate escape codes, and 4, report alternate keys.
+        assert!(setup.contains("\x1b[>5u"), "{setup:?}");
     }
 
     #[test]

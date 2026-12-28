@@ -1,4 +1,4 @@
-use super::{Action, Op, OpTrait};
+use super::{Action, Op};
 use crate::feature_key::FeatureKey;
 use crate::{
     Res,
@@ -8,246 +8,129 @@ use crate::{
     error::Error,
     item_data::ItemData,
     menu::PendingMenu,
-    picker::{Picked, PickerData, PickerItem, PickerState, PickerStatus},
+    picker::{Picked, PickerItem, PickerState, PickerStatus},
     screen::NavMode,
     term::Term,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
 
-pub(crate) struct Quit;
-impl OpTrait for Quit {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, term| {
-            let menu = app
-                .state
-                .pending_menu
-                .as_ref()
-                .map(|pending_menu| pending_menu.menu);
+pub(crate) fn quit() -> Option<Action> {
+    Some(Rc::new(|app, term| {
+        let menu = app
+            .state
+            .pending_menu
+            .as_ref()
+            .map(|pending_menu| pending_menu.menu);
 
-            if menu == app.base_menu() {
-                if app.state.screens.len() == 1 {
-                    if app.state.config.general.confirm_quit.enabled {
-                        app.confirm(term, "Really quit? [y/n]")?;
-                    };
+        if menu == app.base_menu() {
+            if app.state.screens.len() == 1 {
+                if app.state.config.general.confirm_quit.enabled {
+                    app.confirm(term, "Really quit? [y/n]")?;
+                };
 
-                    app.state.quit = true;
-                } else {
-                    app.state.screens.pop();
-                    app.screen_mut().come_back()?;
-                }
+                app.state.quit = true;
+            } else {
+                app.state.screens.pop();
+                app.screen_mut().come_back()?;
             }
+        }
 
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Quit/Close".into()
-    }
+        Ok(())
+    }))
 }
 
 /// Folds the section the user unfolded on this screen that the cursor is on or
 /// inside. Otherwise closes the screen on top, as quit does, but on the first
 /// screen does nothing rather than leave gitu.
-pub(crate) struct FoldOrBack;
-impl OpTrait for FoldOrBack {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            let menu = app
-                .state
-                .pending_menu
-                .as_ref()
-                .map(|pending_menu| pending_menu.menu);
+pub(crate) fn fold_or_back() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        let menu = app
+            .state
+            .pending_menu
+            .as_ref()
+            .map(|pending_menu| pending_menu.menu);
 
-            if menu != app.base_menu() {
-                return Ok(());
-            }
-            // A PR's screen is not left by going back, which would lose where the user is in
-            // it: q closes it.
-            if !app.screen_mut().fold_unfolded_here()?
-                && app.state.screens.len() > 1
-                && !app
-                    .screen()
-                    .threads
-                    .as_ref()
-                    .is_some_and(|t| t.pr().is_some())
-            {
-                app.state.screens.pop();
-                app.screen_mut().come_back()?;
-            }
-
-            Ok(())
-        }))
-    }
-
-    fn display(&self, state: &State) -> String {
-        let screen = state.screens.last().unwrap();
-        if screen.has_unfolded_here() || screen.threads.as_ref().is_some_and(|t| t.pr().is_some()) {
-            "Fold".into()
-        } else {
-            "Back".into()
+        if menu != app.base_menu() {
+            return Ok(());
         }
-    }
+        // A PR's screen is not left by going back, which would lose where the user is in
+        // it: q closes it.
+        if !app.screen_mut().fold_unfolded_here()?
+            && app.state.screens.len() > 1
+            && !app.screen().threads().is_some_and(|t| t.pr().is_some())
+        {
+            app.state.screens.pop();
+            app.screen_mut().come_back()?;
+        }
+
+        Ok(())
+    }))
 }
 
-pub(crate) struct OpenMenu(pub crate::menu::Menu);
-impl OpTrait for OpenMenu {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let submenu = self.0;
-        Some(Rc::new(move |app, _term| {
-            app.state.pending_menu = Some(PendingMenu::init(submenu));
-            app.inhibit_close_menu();
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Submenu".into()
-    }
+pub(crate) fn open_menu(submenu: crate::menu::Menu) -> Option<Action> {
+    Some(Rc::new(move |app, _term| {
+        app.state.pending_menu = Some(PendingMenu::init(submenu));
+        app.inhibit_close_menu();
+        Ok(())
+    }))
 }
 
-pub(crate) struct Suspend;
-impl OpTrait for Suspend {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|_app, term| term.suspend().map_err(Error::Term)))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Suspend".into()
-    }
+pub(crate) fn suspend() -> Option<Action> {
+    Some(Rc::new(|_app, term| term.suspend().map_err(Error::Term)))
 }
 
-pub(crate) struct Refresh;
-impl OpTrait for Refresh {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.reload_config();
-            super::pr::refresh_pr(app)
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Refresh".into()
-    }
+pub(crate) fn refresh() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.reload_config();
+        super::pr::refresh_pr(app)
+    }))
 }
 
-pub(crate) struct ToggleArg(pub String);
-impl OpTrait for ToggleArg {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let arg_name = self.0.clone();
-        Some(Rc::new(move |app, term| {
-            let mut need_prompt = None;
-            let mut default = None;
+pub(crate) fn toggle_arg(arg_name: &str) -> Option<Action> {
+    let arg_name = arg_name.to_owned();
+    Some(Rc::new(move |app, term| {
+        let mut need_prompt = None;
+        let mut default = None;
 
-            let maybe_entry = if let Some(menu) = &mut app.state.pending_menu {
-                Some(menu.args.entry(arg_name.clone().into()))
-            } else {
-                None
-            };
-
-            if let Some(entry) = maybe_entry {
-                entry.and_modify(|arg| {
-                    if arg.is_active() {
-                        arg.unset();
-                    } else if arg.expects_value() {
-                        default = arg.default_as_string();
-                        need_prompt = Some(arg.display);
-                    } else {
-                        arg.set("").expect("Should succeed");
-                    }
-                });
-            }
-
-            let arg_name = arg_name.clone();
-            let parse_and_set_arg =
-                Box::new(move |app: &mut App, _term: &mut Term, value: &str| {
-                    if let Some(menu) = &mut app.state.pending_menu
-                        && let Some(entry) = menu.args.get_mut(arg_name.as_str())
-                    {
-                        return entry.set(value);
-                    }
-
-                    Ok(())
-                });
-
-            if let Some(display) = need_prompt {
-                let arg = app.prompt(
-                    term,
-                    &PromptParams {
-                        prompt: display.into(),
-                        create_default_value: Box::new(move |_| default.clone()),
-                        hide_menu: false,
-                        prefill: false,
-                        history: None,
-                        bare: false,
-                        on_edit: None,
-                        on_key: None,
-                    },
-                )?;
-
-                parse_and_set_arg(app, term, &arg)?;
-            }
-
-            app.inhibit_close_menu();
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        self.0.clone()
-    }
-}
-
-pub(crate) struct ToggleSection;
-impl OpTrait for ToggleSection {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        if target.is_section() {
-            Some(Rc::new(|app, _term| {
-                app.screen_mut().toggle_section()?;
-                Ok(())
-            }))
+        let maybe_entry = if let Some(menu) = &mut app.state.pending_menu {
+            Some(menu.args.entry(arg_name.clone().into()))
         } else {
             None
-        }
-    }
+        };
 
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, state: &State) -> String {
-        let item = state.screens.last().unwrap().get_selected_item();
-        if state.screens.last().unwrap().is_collapsed(item) {
-            "Unfold".into()
-        } else {
-            "Fold".into()
+        if let Some(entry) = maybe_entry {
+            entry.and_modify(|arg| {
+                if arg.is_active() {
+                    arg.unset();
+                } else if arg.expects_value() {
+                    default = arg.default_as_string();
+                    need_prompt = Some(arg.display);
+                } else {
+                    arg.set("").expect("Should succeed");
+                }
+            });
         }
-    }
-}
 
-/// Ask git for a different amount of the file around each change: a number of
-/// lines, or the whole enclosing function.
-pub(crate) struct DiffContext;
-impl OpTrait for DiffContext {
-    fn get_action(&self, _target: &ItemData, screen: &crate::screen::Screen) -> Option<Action> {
-        if !screen.has_diff_context() {
-            return None;
-        }
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let current = app.state.context.clone();
-            let answer = app.prompt(
+        let arg_name = arg_name.clone();
+        let parse_and_set_arg = Box::new(move |app: &mut App, _term: &mut Term, value: &str| {
+            if let Some(menu) = &mut app.state.pending_menu
+                && let Some(entry) = menu.args.get_mut(arg_name.as_str())
+            {
+                return entry.set(value);
+            }
+
+            Ok(())
+        });
+
+        if let Some(display) = need_prompt {
+            let arg = app.prompt(
                 term,
                 &PromptParams {
-                    prompt: "".into(),
-                    create_default_value: Box::new(move |_| {
-                        current.as_deref().map(|flag| match flag {
-                            "-W" => "W".to_owned(),
-                            flag => flag.trim_start_matches("-U").to_owned(),
-                        })
-                    }),
+                    prompt: display.into(),
+                    create_default_value: Box::new(move |_| default.clone()),
                     hide_menu: false,
-                    prefill: true,
+                    prefill: false,
                     history: None,
                     bare: false,
                     on_edit: None,
@@ -255,164 +138,187 @@ impl OpTrait for DiffContext {
                 },
             )?;
 
-            let Some(flag) = context_flag(&answer) else {
-                app.display_error(format!("Not a number of lines, nor W: {answer}"));
-                return Ok(());
-            };
+            parse_and_set_arg(app, term, &arg)?;
+        }
 
-            app.state.context = flag;
-            app.rerender_screens()
+        app.inhibit_close_menu();
+        Ok(())
+    }))
+}
+
+pub(crate) fn toggle_section(target: &ItemData) -> Option<Action> {
+    if target.is_section() {
+        Some(Rc::new(|app, _term| {
+            app.screen_mut().toggle_section()?;
+            Ok(())
         }))
+    } else {
+        None
     }
+}
 
-    fn display(&self, _state: &State) -> String {
-        "Diff context".into()
+/// Ask git for a different amount of the file around each change: a number of
+/// lines, or the whole enclosing function.
+pub(crate) fn diff_context(screen: &crate::screen::Screen) -> Option<Action> {
+    if !screen.has_diff_context() {
+        return None;
     }
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let current = context_asked(app);
+        let answer = app.prompt(
+            term,
+            &PromptParams {
+                prompt: "".into(),
+                create_default_value: Box::new(move |_| {
+                    current.as_deref().map(|flag| match flag {
+                        "-W" => "W".to_owned(),
+                        flag => flag.trim_start_matches("-U").to_owned(),
+                    })
+                }),
+                hide_menu: false,
+                prefill: true,
+                history: None,
+                bare: false,
+                on_edit: None,
+                on_key: None,
+            },
+        )?;
+
+        let Some(flag) = context_flag(&answer) else {
+            app.display_error(format!("Not a number of lines, nor W: {answer}"));
+            return Ok(());
+        };
+
+        app.state.context = flag;
+        app.rerender_screens()
+    }))
+}
+
+/// The context git is asked for: gitu's own, else what the screen's command says.
+fn context_asked(app: &App) -> Option<Rc<str>> {
+    app.state.context.clone().or_else(|| {
+        let git = app.screen().git_command.as_ref()?;
+        git.borrow().context().map(|flag| Rc::from(flag.as_str()))
+    })
 }
 
 /// Widen (`true`) or narrow the context git is asked for, by a power of two: to the next power of
 /// two above the context, or below it, down to none. From the whole function, there is nothing
 /// to step from.
-pub(crate) struct StepDiffContext(pub(crate) bool);
-impl OpTrait for StepDiffContext {
-    fn get_action(&self, _target: &ItemData, screen: &crate::screen::Screen) -> Option<Action> {
-        if !screen.has_diff_context() {
-            return None;
-        }
-        let wider = self.0;
-        Some(Rc::new(move |app: &mut App, term: &mut Term| {
-            let from = match app.state.context.as_deref() {
-                Some("-W") => {
-                    app.display_error("The context is the whole function; U sets a number");
-                    return Ok(());
-                }
-                Some(flag) => flag.trim_start_matches("-U").parse().unwrap_or(3),
-                // git's own context, as configured or by default.
-                None => app
-                    .state
-                    .repo
-                    .as_deref()
-                    .and_then(|repo| repo.config().ok())
-                    .and_then(|config| config.get_i32("diff.context").ok())
-                    .map_or(3, |lines| lines.max(0) as u32),
-            };
-            let to = if wider {
-                (from + 1).next_power_of_two()
-            } else if from <= 1 {
-                0
-            } else {
-                // The largest power of two below `from`.
-                1 << (u32::BITS - 1 - (from - 1).leading_zeros())
-            };
-            let doing = if wider { "Widening" } else { "Narrowing" };
-            let said = format!("{doing} context: {from} -> {to}");
-            app.busy_with(term, said.clone());
-            app.state.context = Some(Rc::from(format!("-U{to}").as_str()));
-            app.rerender_screens()?;
-            app.display_info(said);
-            Ok(())
-        }))
+pub(crate) fn step_diff_context(screen: &crate::screen::Screen, wider: bool) -> Option<Action> {
+    if !screen.has_diff_context() {
+        return None;
     }
-
-    fn display(&self, _state: &State) -> String {
-        if self.0 {
-            "Wider context".into()
+    Some(Rc::new(move |app: &mut App, term: &mut Term| {
+        let from = match context_asked(app).as_deref() {
+            Some("-W") => {
+                app.display_error("The context is the whole function; U sets a number");
+                return Ok(());
+            }
+            Some(flag) => flag.trim_start_matches("-U").parse().unwrap_or(3),
+            // git's own context, as configured or by default.
+            None => app
+                .state
+                .repo
+                .as_deref()
+                .and_then(|repo| repo.config().ok())
+                .and_then(|config| config.get_i32("diff.context").ok())
+                .map_or(3, |lines| lines.max(0) as u32),
+        };
+        let to = if wider {
+            (from + 1).next_power_of_two()
+        } else if from <= 1 {
+            0
         } else {
-            "Narrower context".into()
-        }
-    }
+            // The largest power of two below `from`.
+            1 << (u32::BITS - 1 - (from - 1).leading_zeros())
+        };
+        let doing = if wider { "Widening" } else { "Narrowing" };
+        let said = format!("{doing} context: {from} -> {to}");
+        app.busy_with(term, said.clone());
+        app.state.context = Some(Rc::from(format!("-U{to}").as_str()));
+        app.rerender_screens()?;
+        app.display_info(said);
+        Ok(())
+    }))
 }
 
 /// Edit the question git is being asked. Everything a view is — the revs, what
 /// is compared with what, which paths, how much context — is in that command,
-/// so this is the general case of which [`DiffContext`] is one canned edit.
-pub(crate) struct EditGitCommand;
-impl OpTrait for EditGitCommand {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let Some(git) = app.screen().git_command.clone() else {
-                app.display_error(NOT_ASKED_FOR);
+/// so this is the general case of which [`diff_context`] is one canned edit.
+pub(crate) fn edit_git_command() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let Some(git) = app.screen().git_command.clone() else {
+            app.display_error(NOT_ASKED_FOR);
+            return Ok(());
+        };
+
+        let line = git.borrow().line(app.state.context.as_deref());
+        let answer = app.prompt(
+            term,
+            &PromptParams {
+                prompt: "".into(),
+                create_default_value: Box::new(move |_| Some(line.clone())),
+                prefill: true,
+                history: Some(crate::prompt::HistoryKind::GitCommand),
+                ..Default::default()
+            },
+        )?;
+
+        let edited = git.borrow().edited(&answer);
+        match edited {
+            Ok(edited) => *git.borrow_mut() = edited,
+            Err(err) => {
+                app.display_error(err.to_string());
                 return Ok(());
-            };
-
-            let line = git.borrow().line(app.state.context.as_deref());
-            let answer = app.prompt(
-                term,
-                &PromptParams {
-                    prompt: "".into(),
-                    create_default_value: Box::new(move |_| Some(line.clone())),
-                    prefill: true,
-                    history: Some(crate::prompt::HistoryKind::GitCommand),
-                    ..Default::default()
-                },
-            )?;
-
-            let edited = git.borrow().edited(&answer);
-            match edited {
-                Ok(edited) => *git.borrow_mut() = edited,
-                Err(err) => {
-                    app.display_error(err.to_string());
-                    return Ok(());
-                }
             }
+        }
 
-            // The edit said what context it wants, in the line it was given.
-            app.state.context = None;
-            if let Ok(repo) = app.state.repo() {
-                crate::ops::pr::sync_workspace_threads(app.screen_mut(), &repo)?;
-            }
-            app.rerender_screens()
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Edit git command".into()
-    }
+        // The edit said what context it wants, in the line it was given.
+        app.state.context = None;
+        if let Ok(repo) = app.state.repo() {
+            crate::ops::pr::sync_workspace_threads(app.screen_mut(), &repo)?;
+        }
+        app.rerender_screens()
+    }))
 }
 
 /// Limit the view to some of the files it covers, picked by fuzzy matching their names: the
 /// view shows the files the picker lists, or, with nothing typed, all of them. `&` again, in the
 /// picker, asks for patterns instead (see [`ask_for_patterns`]). Both are edits of the command,
-/// and so of the same kind as [`EditGitCommand`].
-pub(crate) struct FilePatterns;
-impl OpTrait for FilePatterns {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let Some(git) = app.screen().git_command.clone() else {
-                app.display_error(NOT_ASKED_FOR);
-                return Ok(());
-            };
+/// and so of the same kind as [`edit_git_command`].
+pub(crate) fn file_patterns() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let Some(git) = app.screen().git_command.clone() else {
+            app.display_error(NOT_ASKED_FOR);
+            return Ok(());
+        };
 
-            let files = files_covered(app, &git.borrow())?;
-            let items = files
-                .into_iter()
-                .map(|file| PickerItem::new(file.clone(), PickerData::Item(file)))
-                .collect();
-            let picker = PickerState::new("Files", items, false).switched_by(Op::FilePatterns);
-            let picker = app.pick_listed(term, picker)?;
-            let typed = picker.pattern().to_owned();
-            match picker.status() {
-                PickerStatus::Done if typed.is_empty() => ask_for(app, &git, &[]),
-                PickerStatus::Done => {
-                    let patterns: Vec<String> = picker
-                        .filtered_items()
-                        .map(|(_, item)| crate::calling_process::including(item.data.display()))
-                        .collect();
-                    if patterns.is_empty() {
-                        app.display_error(format!("No file matches {typed}"));
-                        return Ok(());
-                    }
-                    ask_for(app, &git, &patterns)
+        let files = files_covered(app, &git.borrow())?;
+        let items = files
+            .into_iter()
+            .map(|file| PickerItem::new(file.clone(), file))
+            .collect();
+        let picker = PickerState::new("Files", items).switched_by(Op::FilePatterns);
+        let picker = app.pick_listed(term, picker)?;
+        let typed = picker.pattern().to_owned();
+        match picker.status() {
+            PickerStatus::Done if typed.is_empty() => ask_for(app, &git, &[]),
+            PickerStatus::Done => {
+                let patterns: Vec<String> = picker
+                    .filtered_items()
+                    .map(|(_, item)| crate::calling_process::including(&item.value))
+                    .collect();
+                if patterns.is_empty() {
+                    app.display_error(format!("No file matches {typed}"));
+                    return Ok(());
                 }
-                PickerStatus::Switched => ask_for_patterns(app, term, &git, typed),
-                _ => Ok(()),
+                ask_for(app, &git, &patterns)
             }
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Files".into()
-    }
+            PickerStatus::Switched => ask_for_patterns(app, term, &git, typed),
+            _ => Ok(()),
+        }
+    }))
 }
 
 /// Ask for the patterns of the files to show, in git's own language less the magic, starting from
@@ -476,31 +382,23 @@ fn files_covered(app: &App, git: &crate::calling_process::GitCommand) -> Res<Vec
 /// Drop the file whose header is under the cursor from the view, as if it were
 /// not in the patch. The frequent case, and the one worth a keystroke: the noise is in
 /// front of you and it goes away.
-pub(crate) struct HideFile;
-impl OpTrait for HideFile {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let path = file_of(target)?;
+pub(crate) fn hide_file(target: &ItemData) -> Option<Action> {
+    let ItemData::Delta { .. } = target else {
+        return None;
+    };
+    let path = target.file()?;
 
-        Some(Rc::new(move |app: &mut App, _term: &mut Term| {
-            let Some(git) = app.screen().git_command.clone() else {
-                app.display_error(NOT_ASKED_FOR);
-                return Ok(());
-            };
+    Some(Rc::new(move |app: &mut App, _term: &mut Term| {
+        let Some(git) = app.screen().git_command.clone() else {
+            app.display_error(NOT_ASKED_FOR);
+            return Ok(());
+        };
 
-            let mut patterns = git.borrow().file_patterns();
-            patterns.push(crate::calling_process::excluding(&path));
+        let mut patterns = git.borrow().file_patterns();
+        patterns.push(crate::calling_process::excluding(&path));
 
-            ask_for(app, &git, &patterns)
-        }))
-    }
-
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Hide file".into()
-    }
+        ask_for(app, &git, &patterns)
+    }))
 }
 
 const NOT_ASKED_FOR: &str = "This view is not something delta tui asked git for";
@@ -521,21 +419,6 @@ fn ask_for(
     app.rerender_screens()
 }
 
-/// The file a row is the header of.
-fn file_of(target: &ItemData) -> Option<String> {
-    let ItemData::Delta { diff, file_i, .. } = target else {
-        return None;
-    };
-
-    let header = &diff.file_diffs[*file_i].header;
-    let path = match header.status {
-        crate::gitu_diff::Status::Deleted => &header.old_file,
-        _ => &header.new_file,
-    };
-
-    Some(path.fmt(&diff.text).into_owned())
-}
-
 /// The git flag an answer asks for: `None` for no answer, which is to pass no
 /// flag at all and leave the context to the command and git's config. An
 /// answer that is neither a count nor the whole function isn't one, since a
@@ -552,208 +435,174 @@ fn context_flag(answer: &str) -> Option<Option<Rc<str>>> {
 }
 
 /// Fold the whole view down to its headings, or open all of it.
-pub(crate) struct ToggleAllSections;
-impl OpTrait for ToggleAllSections {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.screen_mut().toggle_all_sections();
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Fold all".into()
-    }
+pub(crate) fn toggle_all_sections() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.screen_mut().toggle_all_sections();
+        Ok(())
+    }))
 }
 
 /// Show or hide the list of what a screen's own keymap does.
-pub(crate) struct ToggleMenu;
-impl OpTrait for ToggleMenu {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, _term: &mut Term| {
-            let screen = app.screen_mut();
-            screen.show_menu = !screen.show_menu;
-            Ok(())
-        }))
-    }
-
-    fn display(&self, state: &State) -> String {
-        if state.screens.last().unwrap().show_menu {
-            "Hide keys".into()
-        } else {
-            "Show keys".into()
-        }
-    }
+pub(crate) fn toggle_menu() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, _term: &mut Term| {
+        let screen = app.screen_mut();
+        screen.show_menu = !screen.show_menu;
+        Ok(())
+    }))
 }
 
 /// Turn one of the configured renderer features on or off, re-rendering with
 /// it. The diff is what changes, not the position in it: a row's identity is
 /// its place in the patch, which no amount of re-rendering moves.
-pub(crate) struct RendererFeatures;
-impl OpTrait for RendererFeatures {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let git_config = match &app.state.repo {
-                Some(repo) => repo.config().map_err(Error::ReadGitConfig)?,
-                None => git2::Config::open_default().map_err(Error::ReadGitConfig)?,
-            };
-            let offered = crate::diff_renderer::offered_features(
-                &app.state.config.general.diff_renderer.features,
-                &git_config,
-            )?;
-            let general = &app.state.config.general;
-            let commands: Vec<String> = general.commands.keys().cloned().collect();
-            let views: Vec<String> = general.views.keys().cloned().collect();
-            if offered.is_empty() && commands.is_empty() && views.is_empty() {
-                app.display_error("No renderer features are configured");
-                return Ok(());
-            }
-            // A column each: a feature's key toggles it, a command's runs it,
-            // and a view's opens it.
-            let names: Vec<&String> = offered.iter().chain(&commands).chain(&views).collect();
-            let columns: Vec<usize> = [(0, offered.len()), (1, commands.len()), (2, views.len())]
-                .into_iter()
-                .flat_map(|(column, len)| std::iter::repeat_n(column, len))
-                .collect();
-            let is_command = |name: &str| commands.iter().any(|command| command == name);
-            let is_view = |name: &str| views.iter().any(|view| view == name);
+pub(crate) fn renderer_features() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let git_config = match &app.state.repo {
+            Some(repo) => repo.config().map_err(Error::ReadGitConfig)?,
+            None => git2::Config::open_default().map_err(Error::ReadGitConfig)?,
+        };
+        let offered = crate::diff_renderer::offered_features(
+            &app.state.config.general.diff_renderer.features,
+            &git_config,
+        )?;
+        let general = &app.state.config.general;
+        let commands: Vec<String> = general.commands.keys().cloned().collect();
+        let views: Vec<String> = general.views.keys().cloned().collect();
+        if offered.is_empty() && commands.is_empty() && views.is_empty() {
+            app.display_error("No renderer features are configured");
+            return Ok(());
+        }
+        // A column each: a feature's key toggles it, a command's runs it,
+        // and a view's opens it.
+        let names: Vec<&String> = offered.iter().chain(&commands).chain(&views).collect();
+        let columns: Vec<usize> = [(0, offered.len()), (1, commands.len()), (2, views.len())]
+            .into_iter()
+            .flat_map(|(column, len)| std::iter::repeat_n(column, len))
+            .collect();
+        let is_command = |name: &str| commands.iter().any(|command| command == name);
+        let is_view = |name: &str| views.iter().any(|view| view == name);
 
-            let mut cursor = 0;
-            loop {
-                let items = feature_items(app, &offered)
-                    .into_iter()
-                    .chain(named_items(app, &commands))
-                    .chain(named_items(app, &views))
-                    .collect();
-                let picker = PickerState::new("Features", items, false)
-                    .assigning_keys()
-                    .in_columns(vec!["Features", "Commands", "Views"], columns.clone())
-                    .closed_by(Op::RendererFeatures)
-                    .with_cursor(cursor);
-                match app.pick_or_set_key(term, picker)? {
-                    None => return Ok(()),
-                    Some(Picked::Item(picked)) if is_command(picked.display()) => {
-                        return crate::ops::command::run(app, term, picked.display());
-                    }
-                    Some(Picked::Item(picked)) if is_view(picked.display()) => {
-                        return crate::ops::command::open_view(app, term, picked.display());
-                    }
-                    Some(Picked::Item(picked)) => return toggle_feature(app, picked.display()),
-                    Some(Picked::KeySet(key, picked)) => {
-                        let name = picked.display();
-                        cursor = names.iter().position(|held| *held == name).unwrap_or(0);
-                        // Space enables or disables a feature and keeps the list open; any
-                        // other key becomes the feature's, command's or view's key.
-                        if key != ' ' {
-                            set_feature_key(app, name, key);
-                        } else if !is_command(name) && !is_view(name) {
-                            toggle_feature_quiet(app, name)?;
-                        }
+        let mut cursor = 0;
+        loop {
+            let items = feature_items(app, &offered)
+                .into_iter()
+                .chain(named_items(app, &commands))
+                .chain(named_items(app, &views))
+                .collect();
+            let picker = PickerState::new("Features", items)
+                .assigning_keys()
+                .in_columns(vec!["Features", "Commands", "Views"], columns.clone())
+                .closed_by(Op::RendererFeatures)
+                .with_cursor(cursor);
+            match app.pick_or_set_key(term, picker)? {
+                None => return Ok(()),
+                Some(Picked::Item(picked)) if is_command(&picked) => {
+                    return crate::ops::command::run(app, term, &picked);
+                }
+                Some(Picked::Item(picked)) if is_view(&picked) => {
+                    return crate::ops::command::open_view(app, term, &picked);
+                }
+                Some(Picked::Item(picked)) => return toggle_feature(app, &picked),
+                Some(Picked::KeySet(key, picked)) => {
+                    let name = picked.as_str();
+                    cursor = names.iter().position(|held| *held == name).unwrap_or(0);
+                    // Space enables or disables a feature and keeps the list open; any
+                    // other key becomes the feature's, command's or view's key.
+                    if key != ' ' {
+                        set_feature_key(app, name, key);
+                    } else if !is_command(name) && !is_view(name) {
+                        toggle_feature_quiet(app, name)?;
                     }
                 }
             }
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Hotkeys".into()
-    }
+        }
+    }))
 }
 
 /// Move through the themes defined in git config, rendering the screen in view
 /// with each, shown in one row so that the screen stays in view. Enter keeps
 /// the theme and saves it; cancelling restores the one there was.
-pub(crate) struct RendererThemes;
-impl OpTrait for RendererThemes {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            // The git config the renderer reads, since a theme it cannot find would change
-            // nothing.
-            let dir = app.state.config_dir();
-            let git_config = match app.state.config.general.diff_renderer.git_config.open(&dir) {
-                Some(Some(git_config)) => git_config,
-                Some(None) => git2::Config::new().map_err(Error::ReadGitConfig)?,
-                None => match &app.state.repo {
-                    Some(repo) => repo.config().map_err(Error::ReadGitConfig)?,
-                    None => git2::Config::open_default().map_err(Error::ReadGitConfig)?,
-                },
-            };
-            let themes = crate::diff_renderer::themes(
-                &git_config,
-                &app.state.config.general.diff_renderer.builtin_themes,
-            )?;
-            if themes.is_empty() {
-                app.display_error("No themes are defined in git config");
-                return Ok(());
-            }
+pub(crate) fn renderer_themes() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        // The git config the renderer reads, since a theme it cannot find would change
+        // nothing.
+        let dir = app.state.config_dir();
+        let git_config = match app.state.config.general.diff_renderer.git_config.open(&dir) {
+            Some(Some(git_config)) => git_config,
+            Some(None) => git2::Config::new().map_err(Error::ReadGitConfig)?,
+            None => match &app.state.repo {
+                Some(repo) => repo.config().map_err(Error::ReadGitConfig)?,
+                None => git2::Config::open_default().map_err(Error::ReadGitConfig)?,
+            },
+        };
+        let themes = crate::diff_renderer::themes(
+            &git_config,
+            &app.state.config.general.diff_renderer.builtin_themes,
+        )?;
+        if themes.is_empty() {
+            app.display_error("No themes are defined in git config");
+            return Ok(());
+        }
 
-            // Those for the mode delta renders in first, the others saying which
-            // mode they are for, in the list only. A theme that does not say is
-            // for either.
-            let mode = app.state.config.general.diff_renderer.color_mode;
-            let other =
-                |theme: &Theme| mode.is_some() && theme.mode.is_some_and(|m| Some(m) != mode);
-            let (others, matching): (Vec<Theme>, Vec<Theme>) =
-                themes.into_iter().partition(|theme| other(theme));
-            let themes: Vec<Theme> = matching.into_iter().chain(others).collect();
+        // Those for the mode delta renders in first, the others saying which
+        // mode they are for, in the list only. A theme that does not say is
+        // for either.
+        let mode = app.state.config.general.diff_renderer.color_mode;
+        let other = |theme: &Theme| mode.is_some() && theme.mode.is_some_and(|m| Some(m) != mode);
+        let (others, matching): (Vec<Theme>, Vec<Theme>) =
+            themes.into_iter().partition(|theme| other(theme));
+        let themes: Vec<Theme> = matching.into_iter().chain(others).collect();
 
-            let entered = app.state.theme.clone();
-            let cursor = entered
-                .as_ref()
-                .and_then(|theme| themes.iter().position(|held| &held.name == theme))
-                .map_or(0, |i| i + 1);
-            // The first item is no theme: the user's own configuration as it is.
-            let items = std::iter::once(PickerItem::new(NO_THEME, PickerData::Item(String::new())))
-                .chain(themes.iter().map(|theme| {
-                    let display = match theme.mode {
-                        Some(ColorMode::Dark) if other(theme) => format!("{} (dark)", theme.name),
-                        Some(ColorMode::Light) if other(theme) => format!("{} (light)", theme.name),
-                        _ => theme.name.clone(),
-                    };
-                    let item = PickerItem::new(display, PickerData::Item(theme.name.clone()));
-                    if other(theme) {
-                        item.only_in_list()
-                    } else {
-                        item
-                    }
-                }))
-                .collect();
-            let picker = PickerState::new("Theme", items, false)
-                .one_row()
-                .closed_by(Op::RendererThemes)
-                .with_cursor(cursor);
-
-            let picked = app.pick_previewing(term, picker, &mut |app, data| {
-                app.state.theme = theme_of(data);
-                app.rerender_screen()
-            })?;
-
-            match picked {
-                Some(data) => {
-                    app.state.theme = theme_of(&data);
-                    let dir = app.state.config_dir();
-                    if !app.state.read_only
-                        && let Err(e) =
-                            crate::config_edit::set_theme(&dir, app.state.theme.as_deref())
-                    {
-                        app.display_error(e.to_string());
-                    }
+        let entered = app.state.theme.clone();
+        let cursor = entered
+            .as_ref()
+            .and_then(|theme| themes.iter().position(|held| &held.name == theme))
+            .map_or(0, |i| i + 1);
+        // The first item is no theme: the user's own configuration as it is.
+        let items = std::iter::once(PickerItem::new(NO_THEME, String::new()))
+            .chain(themes.iter().map(|theme| {
+                let display = match theme.mode {
+                    Some(ColorMode::Dark) if other(theme) => format!("{} (dark)", theme.name),
+                    Some(ColorMode::Light) if other(theme) => format!("{} (light)", theme.name),
+                    _ => theme.name.clone(),
+                };
+                let item = PickerItem::new(display, theme.name.clone());
+                if other(theme) {
+                    item.only_in_list()
+                } else {
+                    item
                 }
-                None => app.state.theme = entered,
-            }
-            app.rerender_screens()
-        }))
-    }
+            }))
+            .collect();
+        let picker = PickerState::new("Theme", items)
+            .one_row()
+            .closed_by(Op::RendererThemes)
+            .with_cursor(cursor);
 
-    fn display(&self, _state: &State) -> String {
-        "Themes".into()
-    }
+        let picked = app.pick_previewing(term, picker, &mut |app, data| {
+            app.state.theme = theme_of(data);
+            app.rerender_screen()
+        })?;
+
+        match picked {
+            Some(data) => {
+                app.state.theme = theme_of(&data);
+                let dir = app.state.config_dir();
+                if !app.state.read_only
+                    && let Err(e) = crate::config_edit::set_theme(&dir, app.state.theme.as_deref())
+                {
+                    app.display_error(e.to_string());
+                }
+            }
+            None => app.state.theme = entered,
+        }
+        app.rerender_screens()
+    }))
 }
 
 const NO_THEME: &str = "(no theme)";
 
-fn theme_of(data: &PickerData) -> Option<String> {
-    Some(data.display().to_owned()).filter(|theme| !theme.is_empty())
+fn theme_of(value: &str) -> Option<String> {
+    Some(value.to_owned()).filter(|theme| !theme.is_empty())
 }
 
 /// Each feature, marked if it is enabled, beside its key if it has one.
@@ -768,10 +617,7 @@ fn feature_items(app: &App, offered: &[String]) -> Vec<PickerItem> {
                 ' '
             };
             let key = key_column(app, feature);
-            PickerItem::new(
-                format!("{mark} {key} {feature}"),
-                PickerData::Item(feature.clone()),
-            )
+            PickerItem::new(format!("{mark} {key} {feature}"), feature.clone())
         })
         .collect()
 }
@@ -782,7 +628,7 @@ fn named_items(app: &App, names: &[String]) -> Vec<PickerItem> {
         .iter()
         .map(|name| {
             let key = key_column(app, name);
-            PickerItem::new(format!("{key} {name}"), PickerData::Item(name.clone()))
+            PickerItem::new(format!("{key} {name}"), name.clone())
         })
         .collect()
 }
@@ -953,286 +799,150 @@ fn toggled(features: &[String], feature: &str, enabled_by_config: bool) -> Rc<[S
 }
 
 /// Name the commit under the cursor as the one [`App::pick_commit`] was after.
-pub(crate) struct SelectCommit;
-impl OpTrait for SelectCommit {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let ItemData::Commit { oid, .. } = target else {
-            return None;
-        };
-        let oid = oid.clone();
+pub(crate) fn select_commit(target: &ItemData) -> Option<Action> {
+    let ItemData::Commit { oid, .. } = target else {
+        return None;
+    };
+    let oid = oid.clone();
 
-        Some(Rc::new(move |app: &mut App, _term: &mut Term| {
-            app.state.picked_commit = Some(oid.clone());
-            Ok(())
-        }))
-    }
-
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Select".into()
-    }
+    Some(Rc::new(move |app: &mut App, _term: &mut Term| {
+        app.state.picked_commit = Some(oid.clone());
+        Ok(())
+    }))
 }
 
-pub(crate) struct MoveUp;
-impl OpTrait for MoveUp {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.screen_mut().select_previous(NavMode::Normal);
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Up".into()
-    }
+pub(crate) fn move_up() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.screen_mut().select_previous(NavMode::Normal);
+        Ok(())
+    }))
 }
 
-pub(crate) struct MoveDown;
-impl OpTrait for MoveDown {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.screen_mut().select_next(NavMode::Normal);
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Down".into()
-    }
+pub(crate) fn move_down() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.screen_mut().select_next(NavMode::Normal);
+        Ok(())
+    }))
 }
 
-pub(crate) struct MoveDownLine;
-impl OpTrait for MoveDownLine {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.screen_mut().select_next(NavMode::IncludeSubLines);
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Down line".into()
-    }
+pub(crate) fn move_down_line() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.screen_mut().select_next(NavMode::IncludeSubLines);
+        Ok(())
+    }))
 }
 
-pub(crate) struct MoveUpLine;
-impl OpTrait for MoveUpLine {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.screen_mut().select_previous(NavMode::IncludeSubLines);
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Up line".into()
-    }
+pub(crate) fn move_up_line() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.screen_mut().select_previous(NavMode::IncludeSubLines);
+        Ok(())
+    }))
 }
 
 /// Reach the selection out over another line, towards the end of the hunk or
 /// back towards its start.
-pub(crate) struct ExtendSelection(pub bool);
-impl OpTrait for ExtendSelection {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let forwards = self.0;
-        Some(Rc::new(move |app: &mut App, _term: &mut Term| {
-            app.screen_mut().extend_selection(forwards);
-            Ok(())
-        }))
-    }
+pub(crate) fn extend_selection(forwards: bool) -> Option<Action> {
+    Some(Rc::new(move |app: &mut App, _term: &mut Term| {
+        app.screen_mut().extend_selection(forwards);
+        Ok(())
+    }))
+}
 
-    fn display(&self, _state: &State) -> String {
-        if self.0 {
-            "Select down".into()
-        } else {
-            "Select up".into()
+pub(crate) fn move_to_screen_line(screen_line: usize) -> Option<Action> {
+    Some(Rc::new(move |app, _term| {
+        app.screen_mut().move_cursor_to_screen_line(screen_line);
+        Ok(())
+    }))
+}
+
+pub(crate) fn move_next_section() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        if let Some(hint) = app.screen().unmarked_commits_hint() {
+            app.display_error(format!("No commit to move to: {hint}"));
+            return Ok(());
         }
-    }
+        let depth = app.screen().get_selected_item().depth;
+        app.screen_mut().select_next(NavMode::Siblings { depth });
+        Ok(())
+    }))
 }
 
-pub(crate) struct MoveToScreenLine(pub usize);
-impl OpTrait for MoveToScreenLine {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let screen_line = self.0;
-        Some(Rc::new(move |app, _term| {
-            app.screen_mut().move_cursor_to_screen_line(screen_line);
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Move to line".into()
-    }
+pub(crate) fn move_prev_section() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        if let Some(hint) = app.screen().unmarked_commits_hint() {
+            app.display_error(format!("No commit to move to: {hint}"));
+            return Ok(());
+        }
+        let depth = app.screen().get_selected_item().depth;
+        app.screen_mut()
+            .select_previous(NavMode::Siblings { depth });
+        Ok(())
+    }))
 }
 
-pub(crate) struct MoveNextSection;
-impl OpTrait for MoveNextSection {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            if let Some(hint) = app.screen().unmarked_commits_hint() {
-                app.display_error(format!("No commit to move to: {hint}"));
-                return Ok(());
-            }
-            let depth = app.screen().get_selected_item().depth;
-            app.screen_mut().select_next(NavMode::Siblings { depth });
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Next section".into()
-    }
+pub(crate) fn move_parent_section() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        let depth = app.screen().get_selected_item().depth.saturating_sub(1);
+        app.screen_mut()
+            .select_previous(NavMode::Siblings { depth });
+        Ok(())
+    }))
 }
 
-pub(crate) struct MovePrevSection;
-impl OpTrait for MovePrevSection {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            if let Some(hint) = app.screen().unmarked_commits_hint() {
-                app.display_error(format!("No commit to move to: {hint}"));
-                return Ok(());
-            }
-            let depth = app.screen().get_selected_item().depth;
-            app.screen_mut()
-                .select_previous(NavMode::Siblings { depth });
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Prev section".into()
-    }
+pub(crate) fn half_page_up() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.screen_mut().half_page_up();
+        Ok(())
+    }))
 }
 
-pub(crate) struct MoveParentSection;
-impl OpTrait for MoveParentSection {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            let depth = app.screen().get_selected_item().depth.saturating_sub(1);
-            app.screen_mut()
-                .select_previous(NavMode::Siblings { depth });
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Parent section".into()
-    }
+pub(crate) fn half_page_down() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.screen_mut().half_page_down();
+        Ok(())
+    }))
 }
 
-pub(crate) struct HalfPageUp;
-impl OpTrait for HalfPageUp {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.screen_mut().half_page_up();
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Scroll half page up".into()
-    }
+pub(crate) fn full_page_up() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.screen_mut().full_page_up();
+        Ok(())
+    }))
 }
 
-pub(crate) struct HalfPageDown;
-impl OpTrait for HalfPageDown {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.screen_mut().half_page_down();
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Scroll half page down".into()
-    }
+pub(crate) fn full_page_down() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.screen_mut().full_page_down();
+        Ok(())
+    }))
 }
 
-pub(crate) struct FullPageUp;
-impl OpTrait for FullPageUp {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.screen_mut().full_page_up();
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Scroll page up".into()
-    }
+pub(crate) fn scroll_view_up() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.close_menu();
+        app.screen_mut().scroll_view_up(1);
+        Ok(())
+    }))
 }
 
-pub(crate) struct FullPageDown;
-impl OpTrait for FullPageDown {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.screen_mut().full_page_down();
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Scroll page down".into()
-    }
+pub(crate) fn scroll_view_down() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.close_menu();
+        app.screen_mut().scroll_view_down(1);
+        Ok(())
+    }))
 }
 
-pub(crate) struct ScrollViewUp;
-impl OpTrait for ScrollViewUp {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.close_menu();
-            app.screen_mut().scroll_view_up(1);
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Scroll view up".into()
-    }
+pub(crate) fn move_top() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.screen_mut().move_cursor_to_top();
+        Ok(())
+    }))
 }
 
-pub(crate) struct ScrollViewDown;
-impl OpTrait for ScrollViewDown {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.close_menu();
-            app.screen_mut().scroll_view_down(1);
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Scroll view down".into()
-    }
-}
-
-pub(crate) struct MoveTop;
-impl OpTrait for MoveTop {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.screen_mut().move_cursor_to_top();
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Top".into()
-    }
-}
-
-pub(crate) struct MoveBottom;
-impl OpTrait for MoveBottom {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app, _term| {
-            app.screen_mut().move_cursor_to_bottom();
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Bottom".into()
-    }
+pub(crate) fn move_bottom() -> Option<Action> {
+    Some(Rc::new(|app, _term| {
+        app.screen_mut().move_cursor_to_bottom();
+        Ok(())
+    }))
 }

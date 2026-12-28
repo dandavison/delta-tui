@@ -2,9 +2,7 @@ use crate::items::RenderParams;
 use std::{iter, rc::Rc, sync::Arc};
 
 use crate::{
-    Res,
-    config::Config,
-    git,
+    Res, git,
     item_data::{ItemData, SectionHeader},
     items::{self, Item, hash},
 };
@@ -12,14 +10,8 @@ use git2::Repository;
 
 use super::Screen;
 
-pub(crate) fn create(
-    config: Arc<Config>,
-    repo: Rc<Repository>,
-    params: RenderParams,
-    stash_ref: String,
-) -> Res<Screen> {
+pub(crate) fn create(repo: Rc<Repository>, params: RenderParams, stash_ref: String) -> Res<Screen> {
     Screen::new(
-        Arc::clone(&config),
         params,
         Box::new(move |params: RenderParams| {
             // The config in force when the rows are built, which follows the features in force.
@@ -63,7 +55,7 @@ pub(crate) fn create(
                 // The sections' diffs are all tree to tree, so without the
                 // section a file's id would be the same in each.
                 out.extend(
-                    items::create_diff_items(&config, &params, &diff, 1, false, None)
+                    items::create_diff_items(&config, &params, &diff, 1, false)
                         .into_iter()
                         .map(|item| Item {
                             id: hash((section, item.id)),

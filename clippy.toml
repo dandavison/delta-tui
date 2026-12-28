@@ -1,0 +1,5 @@
+disallowed-methods = [
+    { path = "git2::Oid::from_str", reason = "it reads only SHA-1 ids: use crate::git::oid" },
+    { path = "git2::Oid::hash_object", reason = "it hashes with SHA-1 whatever the repository uses: use Oid::hash_object_ext with the repository's object_format()" },
+    { path = "git2::Oid::hash_file", reason = "it hashes with SHA-1 whatever the repository uses: use Oid::hash_file_ext with the repository's object_format()" },
+]

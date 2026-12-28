@@ -3,9 +3,7 @@
 //! until they submit it on GitHub.
 
 use super::{
-    Comment, Deletion, Place, PrBackend, Reaction, Reactor, Side, Subject, Thread, ThreadsBackend,
-    ViewedState,
-    remote::{self, Change, Consent, WriteToken},
+    Comment, Place, Reaction, Reactor, Side, Subject, Thread, ViewedState, remote::WriteToken,
 };
 use crate::{Res, error::Error};
 use serde::{Deserialize, Serialize};
@@ -95,7 +93,7 @@ pub(crate) enum ReviewDecision {
 
 /// The URL of the file at `path` in the PR's diff on GitHub, at `line` when
 /// given.
-fn file_url(pr: &GitHubPr, path: &str, line: Option<(Side, u32)>) -> String {
+pub(crate) fn file_url(pr: &GitHubPr, path: &str, line: Option<(Side, u32)>) -> String {
     let hash: String = Sha256::digest(path.as_bytes())
         .iter()
         .map(|byte| format!("{byte:02x}"))
@@ -108,98 +106,11 @@ fn file_url(pr: &GitHubPr, path: &str, line: Option<(Side, u32)>) -> String {
     format!("{}/files#diff-{hash}{line}", pr.url)
 }
 
-/// The [`Backend`] of a PR on GitHub.
+/// A PR on GitHub, with the client that reaches it.
 #[derive(Clone)]
 pub(crate) struct GitHubBackend {
     pub github: Arc<dyn GitHub>,
     pub pr: GitHubPr,
-}
-
-/// What a [`GitHubBackend`] says when asked to write a comment: a GitHub PR is opened as a local
-/// PR linked to it, whose comments reach GitHub by sync.
-fn written_locally() -> Error {
-    Error::Gh("Comments on a GitHub PR are written in the local PR linked to it".to_owned())
-}
-
-impl ThreadsBackend for GitHubBackend {
-    fn threads(&self) -> Res<Vec<Thread>> {
-        self.github.threads(&self.pr)
-    }
-
-    fn reply(&self, _thread_id: &str, _body: &str) -> Res<&'static str> {
-        Err(written_locally())
-    }
-
-    fn comment(&self, _path: &str, _line: (Side, u32), _body: &str) -> Res<String> {
-        Err(written_locally())
-    }
-
-    fn comment_file(&self, _path: &str, _body: &str) -> Res<String> {
-        Err(written_locally())
-    }
-
-    fn comment_review(&self, _body: &str) -> Res<String> {
-        Err(written_locally())
-    }
-
-    fn edit_comment(
-        &self,
-        _thread_id: &str,
-        _comment_id: &str,
-        _body: &str,
-        _consent: Consent,
-    ) -> Res<&'static str> {
-        Err(written_locally())
-    }
-
-    fn delete_comment(
-        &self,
-        _thread_id: &str,
-        _comment_id: &str,
-        _consent: Consent,
-    ) -> Res<&'static str> {
-        Err(written_locally())
-    }
-
-    fn deletion(&self, _thread_id: &str, _comment_id: &str) -> Res<Deletion> {
-        Err(written_locally())
-    }
-
-    fn delete_thread(&self, _thread_id: &str) -> Res<()> {
-        Err(written_locally())
-    }
-}
-
-impl PrBackend for GitHubBackend {
-    fn github_pr(&self) -> Option<GitHubPr> {
-        Some(self.pr.clone())
-    }
-
-    /// The PR is checked out, and its diff taken to HEAD.
-    fn diff_range(&self) -> Res<String> {
-        Ok(format!("{}...HEAD", self.pr.base_oid))
-    }
-
-    fn viewed(&self) -> Res<HashMap<String, ViewedState>> {
-        self.github.viewed(&self.pr)
-    }
-
-    fn set_viewed(&self, path: &str, viewed: bool) -> Res<()> {
-        let change = Change::SetViewed {
-            pr: &self.pr,
-            path,
-            viewed,
-        };
-        remote::write(self.github.as_ref(), change, Consent::Private).map(|_| ())
-    }
-
-    fn file_url(&self, path: &str, line: Option<(Side, u32)>) -> Option<String> {
-        Some(file_url(&self.pr, path, line))
-    }
-
-    fn url(&self) -> Option<String> {
-        Some(self.pr.url.clone())
-    }
 }
 
 pub(crate) trait GitHub: Send + Sync {
@@ -489,7 +400,7 @@ impl Gh {
             let head_ref = repo.head().ok()?;
             head_ref
                 .is_branch()
-                .then(|| head_ref.shorthand().map(str::to_owned))?
+                .then(|| head_ref.shorthand().ok().map(str::to_owned))?
         });
         (checked_out.as_deref() != Some(head)).then_some(head)
     }

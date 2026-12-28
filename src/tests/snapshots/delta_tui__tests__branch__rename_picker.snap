@@ -10,16 +10,16 @@ expression: ctx.redact_buffer()
                                                                                 |
                                                                                 |
                                                                                 |
+                                                                                |
+                                                                                |
+                                                                                |
 ────────────────────────────────────────────────────────────────────────────────|
- 4/4  Rename branch: █                                                          |
+ █                                                                              |
+────────────────────────────────────────────────────────────────────────────────|
 ▌bugfix-123                                                                     |
- feature-a                                                                      |
- feature-b                                                                      |
- main                                                                           |
+▌feature-a                                                                      |
+▌feature-b                                                                      |
+▌main                                                                           |
                                                                                 |
                                                                                 |
-                                                                                |
-                                                                                |
-                                                                                |
-                                                                                |
-styles_hash: 7e003ef240c39e38
+styles_hash: a4c693dc893ddb1e

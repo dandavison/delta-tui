@@ -90,33 +90,47 @@ impl Diff {
         let hunk_header = &self.text[hunk.header.range.clone()];
         let hunk_content = &self.text[hunk.content.range.clone()];
 
-        let modified_content = hunk_content
-            .split_inclusive('\n')
-            .enumerate()
-            .filter_map(|(i, line)| {
-                let add = match mode {
-                    PatchMode::Normal => '+',
-                    PatchMode::Reverse => '-',
-                };
-
-                let remove = match mode {
-                    PatchMode::Normal => '-',
-                    PatchMode::Reverse => '+',
-                };
-
-                if line_indices.contains(&i) {
-                    Some(line.to_string())
-                } else if line.starts_with(add) {
-                    None
-                } else if let Some(stripped) = line.strip_prefix(remove) {
-                    Some(format!(" {stripped}"))
-                } else {
-                    Some(line.to_string())
+        let (add, remove) = match mode {
+            PatchMode::Normal => ('+', '-'),
+            PatchMode::Reverse => ('-', '+'),
+        };
+        let lines: Vec<&str> = hunk_content.split_inclusive('\n').collect();
+        let no_newline = |i: usize| lines.get(i + 1).is_some_and(|line| line.starts_with('\\'));
+        let mut patch = format!("{file_header}{hunk_header}");
+        // Whether the line before is in the patch: a `\ No newline at end of file` goes with it.
+        let mut previous_kept = true;
+        for (i, line) in lines.iter().enumerate() {
+            if line.starts_with('\\') {
+                if previous_kept {
+                    patch.push_str(line);
                 }
-            })
-            .collect::<String>();
-
-        format!("{file_header}{hunk_header}{modified_content}")
+                continue;
+            }
+            previous_kept = true;
+            if line_indices.contains(&i) {
+                patch.push_str(line);
+            } else if line.starts_with(add) {
+                previous_kept = false;
+            } else if let Some(stripped) = line.strip_prefix(remove) {
+                let added_after = line_indices
+                    .iter()
+                    .any(|&j| j > i && lines.get(j).is_some_and(|line| line.starts_with(add)));
+                if no_newline(i) && added_after {
+                    // The line stays, but lines added after it need it to end with a newline.
+                    patch.push_str(line);
+                    patch.push_str(lines[i + 1]);
+                    patch.push(add);
+                    patch.push_str(stripped);
+                    previous_kept = false;
+                } else {
+                    patch.push(' ');
+                    patch.push_str(stripped);
+                }
+            } else {
+                patch.push_str(line);
+            }
+        }
+        patch
     }
 
     /// Whether a file's hunks are a combined diff's, which have a column per

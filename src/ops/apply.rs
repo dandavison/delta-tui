@@ -1,54 +1,41 @@
-use super::OpTrait;
 use crate::{
     Action,
-    app::{App, State},
+    app::App,
     git::diff::{Diff, PatchMode},
     item_data::ItemData,
     term::Term,
 };
 use std::{process::Command, rc::Rc};
 
-pub(crate) struct Apply;
-impl OpTrait for Apply {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let action = match target {
-            ItemData::ReviewThread { thread_id, .. }
-            | ItemData::ReviewComment { thread_id, .. } => {
-                super::pr::reattach_commit_thread(thread_id.clone())
-            }
-            ItemData::Stash { stash_ref, .. } => apply_stash(stash_ref.clone()),
-            target if super::is_patch_of_merge_conflict(target, true) => {
-                super::refuse_patch_of_merge_conflict()
-            }
-            target if super::is_patch_without_prefixes(target) => {
-                super::refuse_patch_without_prefixes()
-            }
-            ItemData::Delta { diff, file_i, .. } => apply_patch(diff.format_file_patch(*file_i)),
-            ItemData::Hunk {
-                diff,
-                file_i,
-                hunk_i,
-            } => apply_patch(diff.format_hunk_patch(*file_i, *hunk_i)),
-            ItemData::HunkLine {
-                diff,
-                file_i,
-                hunk_i,
-                line_indices,
-                ..
-            } => apply_line(diff, *file_i, *hunk_i, line_indices),
-            _ => return None,
-        };
+pub(crate) fn apply(target: &ItemData) -> Option<Action> {
+    let action = match target {
+        ItemData::ReviewThread { thread_id, .. } | ItemData::ReviewComment { thread_id, .. } => {
+            super::pr::reattach_commit_thread(thread_id.clone())
+        }
+        ItemData::Stash { stash_ref, .. } => apply_stash(stash_ref.clone()),
+        target if super::is_patch_of_merge_conflict(target, true) => {
+            super::refuse_patch_of_merge_conflict()
+        }
+        target if super::is_patch_without_prefixes(target) => {
+            super::refuse_patch_without_prefixes()
+        }
+        ItemData::Delta { diff, file_i, .. } => apply_patch(diff.format_file_patch(*file_i)),
+        ItemData::Hunk {
+            diff,
+            file_i,
+            hunk_i,
+        } => apply_patch(diff.format_hunk_patch(*file_i, *hunk_i)),
+        ItemData::HunkLine {
+            diff,
+            file_i,
+            hunk_i,
+            line_indices,
+            ..
+        } => apply_line(diff, *file_i, *hunk_i, line_indices),
+        _ => return None,
+    };
 
-        Some(action)
-    }
-
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Apply".into()
-    }
+    Some(action)
 }
 
 fn apply_stash(stash_ref: String) -> Action {

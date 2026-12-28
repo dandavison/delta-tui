@@ -1,7 +1,6 @@
-use super::OpTrait;
 use crate::{
     Action,
-    app::{App, State},
+    app::App,
     git::{
         self,
         diff::{DiffType, PatchMode},
@@ -12,55 +11,48 @@ use crate::{
 };
 use std::{path::PathBuf, process::Command, rc::Rc};
 
-pub(crate) struct Unstage;
-impl OpTrait for Unstage {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let action = match target {
-            // Only what the index holds can be taken back out of it.
-            ItemData::Delta { diff, .. }
-            | ItemData::Hunk { diff, .. }
-            | ItemData::HunkLine { diff, .. }
-                if !matches!(diff.diff_type, DiffType::IndexToTree) =>
-            {
-                return None;
-            }
-            ItemData::AllStaged(_) => unstage_staged(),
-            ItemData::Delta { diff, file_i, .. } => {
-                let diff_header = &diff.file_diffs[*file_i].header;
-                let file_path = match diff_header.status {
-                    Status::Deleted => &diff_header.old_file,
-                    _ => &diff_header.new_file,
-                };
+pub(crate) fn unstage(target: &ItemData) -> Option<Action> {
+    let action = match target {
+        // Only what the index holds can be taken back out of it.
+        ItemData::Delta { diff, .. }
+        | ItemData::Hunk { diff, .. }
+        | ItemData::HunkLine { diff, .. }
+            if !matches!(diff.diff_type, DiffType::IndexToTree) =>
+        {
+            return None;
+        }
+        ItemData::AllStaged(_) => unstage_staged(),
+        ItemData::Delta { diff, file_i, .. } => {
+            let diff_header = &diff.file_diffs[*file_i].header;
+            let path = |file: &crate::gitu_diff::FilePath| file.fmt(&diff.text).into_owned().into();
+            // A rename is staged as the old path's removal and the new path's addition.
+            let paths = match diff_header.status {
+                Status::Deleted => vec![path(&diff_header.old_file)],
+                Status::Renamed => vec![path(&diff_header.old_file), path(&diff_header.new_file)],
+                _ => vec![path(&diff_header.new_file)],
+            };
 
-                unstage_file(file_path.fmt(&diff.text).into_owned().into())
-            }
-            ItemData::Hunk {
-                diff,
-                file_i,
-                hunk_i,
-            } => unstage_patch(diff.format_hunk_patch(*file_i, *hunk_i).into_bytes()),
-            ItemData::HunkLine {
-                diff,
-                file_i,
-                hunk_i,
-                line_indices,
-                ..
-            } => unstage_line(
-                diff.format_lines_patch(*file_i, *hunk_i, line_indices, PatchMode::Reverse)
-                    .into_bytes(),
-            ),
-            _ => return None,
-        };
+            unstage_files(paths)
+        }
+        ItemData::Hunk {
+            diff,
+            file_i,
+            hunk_i,
+        } => unstage_patch(diff.format_hunk_patch(*file_i, *hunk_i).into_bytes()),
+        ItemData::HunkLine {
+            diff,
+            file_i,
+            hunk_i,
+            line_indices,
+            ..
+        } => unstage_line(
+            diff.format_lines_patch(*file_i, *hunk_i, line_indices, PatchMode::Reverse)
+                .into_bytes(),
+        ),
+        _ => return None,
+    };
 
-        Some(action)
-    }
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Unstage".into()
-    }
+    Some(action)
 }
 
 fn unstage_staged() -> Action {
@@ -72,8 +64,10 @@ fn unstage_staged() -> Action {
     })
 }
 
-fn unstage_file(file: PathBuf) -> Action {
-    Rc::new(move |app: &mut App, term: &mut Term| app.run_cmd(term, &[], git::restore_index(&file)))
+fn unstage_files(files: Vec<PathBuf>) -> Action {
+    Rc::new(move |app: &mut App, term: &mut Term| {
+        app.run_cmd(term, &[], git::restore_index(&files))
+    })
 }
 
 fn unstage_patch(input: Vec<u8>) -> Action {

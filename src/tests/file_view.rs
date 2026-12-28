@@ -40,7 +40,7 @@ fn dot_on_a_diff_line_opens_the_file_whole_at_the_line() {
     assert!(!screen.contains("added.txt"), "{screen}");
 }
 
-/// `.` anywhere else opens a picker of the files git tracks, and the one picked opens.
+/// `.` anywhere else opens a finder of the files git tracks, and the one picked opens.
 #[test]
 fn dot_elsewhere_picks_a_file_to_open() {
     let mut ctx = setup_clone!();
@@ -48,17 +48,17 @@ fn dot_elsewhere_picks_a_file_to_open() {
     let mut app = init_app(&mut ctx);
 
     ctx.update(&mut app, keys("."));
-    let screen = ctx.redact_buffer();
-    assert!(screen.contains("Open file"), "{screen}");
+    // The list fills from a command on another thread.
+    let screen = ctx.wait_for(&mut app, |screen| screen.contains("lines.txt"));
+    assert_eq!(ctx.finder().state().name, "files", "{screen}");
     assert!(screen.contains("notes.md"), "{screen}");
-    assert!(screen.contains("lines.txt"), "{screen}");
 
-    ctx.update(&mut app, keys(".notes<enter>"));
+    ctx.update(&mut app, keys("notes<enter>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("hello world"), "{screen}");
 }
 
-/// In the file view, `.` picks another file.
+/// In the file view, `.` opens a finder to pick another file.
 #[test]
 fn dot_in_the_file_view_picks_a_file() {
     let mut ctx = setup_clone!();
@@ -68,8 +68,7 @@ fn dot_in_the_file_view_picks_a_file() {
 
     ctx.update(&mut app, keys("."));
 
-    let screen = ctx.redact_buffer();
-    assert!(screen.contains("Open file"), "{screen}");
+    assert_eq!(ctx.finder().state().name, "files");
 }
 
 /// The file view shows the working tree version of the file, including uncommitted edits,
@@ -963,8 +962,8 @@ fn git_diff_head_takes_workspace_comments() {
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("check this"), "{screen}");
 
-    // The same thread shows when opening the file whole with `.`.
-    ctx.update(&mut app, keys("."));
+    // The same thread shows when opening the file whole with `.` on its line.
+    ctx.update(&mut app, keys("/head diff line<enter>."));
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("check this"), "{screen}");
 }
@@ -987,13 +986,7 @@ fn git_diff_refuses_commenting_on_deleted_lines() {
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("deleted line"), "{screen}");
     assert!(
-        app.screen()
-            .threads
-            .as_ref()
-            .unwrap()
-            .editor
-            .borrow()
-            .is_none(),
+        app.screen().threads().unwrap().editor.borrow().is_none(),
         "editor should not open on a deleted line"
     );
 }
@@ -1028,13 +1021,7 @@ fn git_diff_cached_takes_comments_when_matching_worktree_and_refuses_when_diverg
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("unstaged"), "{screen}");
     assert!(
-        app.screen()
-            .threads
-            .as_ref()
-            .unwrap()
-            .editor
-            .borrow()
-            .is_none(),
+        app.screen().threads().unwrap().editor.borrow().is_none(),
         "editor should not open when staged file has unstaged edits"
     );
 
@@ -1068,21 +1055,16 @@ fn editing_git_command_updates_workspace_threads() {
 
     // Switch to `git show HEAD`: switches to commit-only threads (working-tree comment hidden).
     ctx.update(&mut app, keys(":<ctrl+u>git show HEAD<enter>"));
-    assert!(
-        app.screen()
-            .threads
-            .as_ref()
-            .is_some_and(|t| t.commits_only)
-    );
+    assert!(app.screen().threads().is_some_and(|t| t.commits_only));
     assert!(!super::pr::screen_text(&ctx).contains("workdir note"));
 
     // Switch to `git diff HEAD~1..HEAD`: workspace threads detach completely.
     ctx.update(&mut app, keys(":<ctrl+u>git diff HEAD~1..HEAD<enter>"));
-    assert!(app.screen().threads.is_none());
+    assert!(app.screen().threads().is_none());
 
     // Switch back to `git diff`: workspace threads re-attach and show the comment.
     ctx.update(&mut app, keys(":<ctrl+u>git diff<enter>"));
-    assert!(app.screen().threads.is_some());
+    assert!(app.screen().threads().is_some());
     assert!(super::pr::screen_text(&ctx).contains("workdir note"));
 }
 
@@ -1145,13 +1127,7 @@ fn status_screen_takes_comments_on_unstaged_and_cleanly_staged_changes() {
     let screen = super::pr::screen_text(&ctx);
     assert!(screen.contains("unstaged"), "{screen}");
     assert!(
-        app.screen()
-            .threads
-            .as_ref()
-            .unwrap()
-            .editor
-            .borrow()
-            .is_none(),
+        app.screen().threads().unwrap().editor.borrow().is_none(),
         "editor should not open on a staged file with unstaged edits"
     );
 }
@@ -1168,7 +1144,7 @@ fn dot_on_untracked_file_opens_it_directly() {
     ctx.update(&mut app, keys("/brand_new.txt<enter>."));
 
     let screen = super::pr::screen_text(&ctx);
-    assert!(!screen.contains("Open file"), "{screen}");
+    assert!(!screen.contains("files: "), "{screen}");
     assert!(screen.contains("first line"), "{screen}");
 
     ctx.update(&mut app, keys("/second line<enter>inew file note<ctrl+s>"));
@@ -1528,7 +1504,7 @@ fn shift_tab_folds_a_markdown_files_outermost_headings() {
     commit(&ctx.dir, "notes.md", OUTLINE);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys(".notes<enter>/beta<enter><backtab>"));
+    ctx.update(&mut app, keys(".notes<enter>/beta<enter><shift+tab>"));
     let screen = ctx.redact_buffer();
     assert!(cursor_row(&ctx).contains("One"), "{screen}");
     assert!(screen.contains("intro"), "{screen}");
@@ -1537,7 +1513,7 @@ fn shift_tab_folds_a_markdown_files_outermost_headings() {
     assert!(!screen.contains("One sub"), "{screen}");
     assert!(!screen.contains("gamma"), "{screen}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("intro"), "{screen}");
     assert!(!screen.contains("alpha"), "{screen}");
@@ -1562,7 +1538,7 @@ fn shift_tab_folds_a_markdown_files_outermost_headings() {
     assert!(!row_of(&screen, "# Two").ends_with('…'), "{screen}");
     assert!(row_of(&screen, "## Two sub").ends_with('…'), "{screen}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("alpha"), "{screen}");
     assert!(screen.contains("beta"), "{screen}");
@@ -1600,7 +1576,7 @@ fn rendered_markdown_headings_show_without_rules_in_the_contents_view() {
     ctx.config().general.markdown_renderer = super::markdown::fake_markdown_renderer();
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys(".notes<enter><backtab><backtab>"));
+    ctx.update(&mut app, keys(".notes<enter><shift+tab><shift+tab>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("One"), "{screen}");
     assert!(screen.contains("Two"), "{screen}");
@@ -1619,7 +1595,7 @@ fn tab_and_right_and_left_on_a_heading_in_the_contents_view() {
 
     ctx.update(
         &mut app,
-        keys(".notes<enter><backtab><backtab>/One<enter><tab>"),
+        keys(".notes<enter><shift+tab><shift+tab>/One<enter><tab>"),
     );
     let screen = ctx.redact_buffer();
     assert!(screen.contains("alpha"), "{screen}");
@@ -1954,7 +1930,10 @@ fn shift_tab_leaves_markdown_details_folded() {
     commit(&ctx.dir, "notes.md", DETAILS);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys(".notes<enter><backtab><backtab><backtab>"));
+    ctx.update(
+        &mut app,
+        keys(".notes<enter><shift+tab><shift+tab><shift+tab>"),
+    );
     let screen = ctx.redact_buffer();
     assert!(screen.contains("before"), "{screen}");
     assert!(screen.contains("d2 source"), "{screen}");
@@ -2285,6 +2264,47 @@ fn threads_show_json_prints_threads_on_their_lines_now() {
     assert_eq!(comments[1]["unfinished"], true);
 }
 
+/// An agent's progress in a workspace thread needs the agent's name, as its reply replaces only
+/// that agent's progress.
+#[test]
+fn workspace_progress_without_an_agent_is_an_error() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &[
+            "comment",
+            "--workspace",
+            "--path",
+            "notes.md",
+            "--line",
+            "2",
+        ],
+        "make it louder",
+    )
+    .unwrap();
+    let thread = files_review(&ctx)["threads"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let result = super::local_pr::review_cli_with_input(
+        &ctx.dir,
+        &["progress", &thread, "--workspace"],
+        "Looking.",
+    );
+
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("--agent"), "{error}");
+    assert_eq!(
+        files_review(&ctx)["threads"][0]["comments"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
 /// A thread whose line has gone has no line in `threads show --json`.
 #[test]
 fn threads_show_json_gives_no_line_for_a_thread_whose_line_has_gone() {
@@ -2547,4 +2567,118 @@ fn a_reply_by_one_agent_leaves_the_message_to_another_open() {
     )
     .unwrap();
     assert_eq!(agent(&ctx), serde_json::Value::Null);
+}
+
+/// The lines `visit-command` wrote to `log`, waiting a while for them, as it runs in the
+/// background.
+fn visits_logged(log: &std::path::Path, count: usize) -> Vec<String> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let lines: Vec<String> = fs::read_to_string(log)
+            .unwrap_or_default()
+            .lines()
+            .map(str::to_owned)
+            .collect();
+        if lines.len() >= count || std::time::Instant::now() > deadline {
+            return lines;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A `visit-command` that appends its `{location}` to a log in the repository's git directory.
+fn log_visits(ctx: &mut TestContext) -> std::path::PathBuf {
+    let log = ctx.dir.join(".git").join("visits.log");
+    ctx.config().general.visit_command = Some(format!("echo {{location}} >> '{}'", log.display()));
+    log
+}
+
+/// A file given on the command line, as `delta tui <file>` is run by scripts and agents, is not a
+/// visit: only a file the user opens from within delta tui is.
+#[test]
+fn visit_command_does_not_run_for_a_file_given_on_the_command_line() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let log = log_visits(&mut ctx);
+
+    let args = crate::cli::try_parse_with(
+        <crate::cli::Args as clap::CommandFactory>::command(),
+        ["gitu", "notes.md", "--line", "2"],
+    )
+    .unwrap();
+    let mut app = ctx.init_app_with_args(ctx.dir.clone(), args);
+    ctx.update(&mut app, vec![]);
+    assert!(super::pr::screen_text(&ctx).contains("hello world"));
+
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(visits_logged(&log, 0), Vec::<String>::new());
+}
+
+/// `.` on a line of a diff is a visit to its file at that line: `{location}` is the file's
+/// absolute path, then `:<line>`.
+#[test]
+fn visit_command_runs_with_the_location_dot_opens() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let log = log_visits(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>"));
+
+    ctx.update(&mut app, keys("."));
+
+    let logged = visits_logged(&log, 1);
+    let [location] = &logged[..] else {
+        panic!("expected one visit, got {logged:?}");
+    };
+    let (path, line) = location.rsplit_once(':').unwrap();
+    let dir = fs::canonicalize(&ctx.dir).unwrap();
+    assert!(
+        std::path::Path::new(path).starts_with(&dir),
+        "{location} is not in {}",
+        dir.display()
+    );
+    assert!(line.parse::<u32>().is_ok(), "{location} has no line");
+}
+
+/// A `visit-command` with `{location}` inside its own quotes is refused, as a file's name filled in
+/// there could end the quotes and run what follows.
+#[test]
+fn visit_command_with_its_location_inside_quotes_is_refused() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let log = ctx.dir.join(".git").join("visits.log");
+    ctx.config().general.visit_command =
+        Some(format!("echo '{{location}}' >> '{}'", log.display()));
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>"));
+
+    ctx.update(&mut app, keys("."));
+
+    std::thread::sleep(std::time::Duration::from_millis(500));
+    assert_eq!(visits_logged(&log, 0), Vec::<String>::new());
+    let screen = super::pr::screen_text(&ctx);
+    assert!(
+        screen.contains("visit-command: {location} is inside quotes: put it outside them"),
+        "{screen}"
+    );
+}
+
+/// A file picked in the files finder is a visit; the finder's preview of a file is not.
+#[test]
+fn visit_command_runs_for_a_file_picked_in_a_finder_but_not_for_its_preview() {
+    let mut ctx = setup_clone!();
+    setup_notes(&mut ctx);
+    let log = log_visits(&mut ctx);
+    let notes = fs::canonicalize(ctx.dir.join("notes.md")).unwrap();
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys(".notes"));
+    ctx.wait_for_finder(&mut app, |finder| {
+        finder.preview_text().contains("hello world")
+    });
+    assert_eq!(visits_logged(&log, 1), Vec::<String>::new());
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    assert_eq!(visits_logged(&log, 1), vec![notes.display().to_string()]);
 }

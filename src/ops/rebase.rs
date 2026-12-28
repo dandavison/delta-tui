@@ -1,11 +1,9 @@
-use super::{Action, OpTrait};
+use super::Action;
 use crate::{
     Res,
-    app::{App, State},
-    git,
+    app::App,
     item_data::{ItemData, Ref},
     menu::arg::Arg,
-    picker::{PickerParams, PickerState},
     rebase_todo::RebaseTodo,
     screen,
     term::Term,
@@ -15,7 +13,6 @@ use std::{
     ffi::{OsStr, OsString},
     process::Command,
     rc::Rc,
-    sync::Arc,
 };
 
 pub(crate) fn init_args() -> Vec<Arg> {
@@ -34,78 +31,44 @@ pub(crate) fn init_args() -> Vec<Arg> {
     ]
 }
 
-pub(crate) struct RebaseContinue;
-impl OpTrait for RebaseContinue {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let mut cmd = Command::new("git");
-            cmd.args(["rebase", "--continue"]);
-            app.run_cmd_interactive(term, cmd)?;
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "continue".into()
-    }
+pub(crate) fn rebase_continue() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let mut cmd = Command::new("git");
+        cmd.args(["rebase", "--continue"]);
+        app.run_cmd_interactive(term, cmd)?;
+        Ok(())
+    }))
 }
 
-pub(crate) struct RebaseAbort;
-impl OpTrait for RebaseAbort {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let mut cmd = Command::new("git");
-            cmd.args(["rebase", "--abort"]);
-            app.run_cmd(term, &[], cmd)?;
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "abort".into()
-    }
+pub(crate) fn rebase_abort() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let mut cmd = Command::new("git");
+        cmd.args(["rebase", "--abort"]);
+        app.run_cmd(term, &[], cmd)?;
+        Ok(())
+    }))
 }
 
-pub(crate) struct RebaseElsewhere;
-impl OpTrait for RebaseElsewhere {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let default_ref = if let ItemData::Reference { kind, .. } = target {
-            Some(kind.clone())
-        } else {
-            None
-        };
+pub(crate) fn rebase_elsewhere(target: &ItemData) -> Option<Action> {
+    let default_ref = if let ItemData::Reference { kind, .. } = target {
+        Some(kind.clone())
+    } else {
+        None
+    };
 
-        Some(Rc::new(move |app: &mut App, term: &mut Term| {
-            let args = app.state.pending_menu.as_ref().unwrap().args();
-            let result = app.pick(
-                term,
-                PickerState::with_refs(PickerParams {
-                    prompt: "Rebase onto".into(),
-                    refs: &git::branches_tags(&*app.state.repo()?)?,
-                    exclude_ref: git::head_ref(&*app.state.repo()?)?,
-                    default: default_ref.clone().map(crate::item_data::Rev::Ref),
-                    allow_custom_input: true,
-                }),
-            )?;
-
-            if let Some(data) = result {
-                rebase_elsewhere(app, term, data.display(), &args)?;
-            }
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "onto elsewhere".into()
-    }
+    Some(Rc::new(move |app: &mut App, term: &mut Term| {
+        let args = app.state.pending_menu.as_ref().unwrap().args();
+        super::choose_rev(
+            app,
+            term,
+            "Rebase onto",
+            default_ref.clone().map(crate::item_data::Rev::Ref),
+            Rc::new(move |app, term, rev| rebase_onto(app, term, &rev, &args)),
+        )
+    }))
 }
 
-fn rebase_elsewhere(
-    app: &mut App,
-    term: &mut Term,
-    rev: &str,
-    args: &[std::ffi::OsString],
-) -> Res<()> {
+fn rebase_onto(app: &mut App, term: &mut Term, rev: &str, args: &[std::ffi::OsString]) -> Res<()> {
     let mut cmd = Command::new("git");
     cmd.arg("rebase");
     cmd.args(args);
@@ -114,25 +77,18 @@ fn rebase_elsewhere(
     Ok(())
 }
 
-pub(crate) struct RebaseInteractive;
-impl OpTrait for RebaseInteractive {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        // Rebasing starts at the commit under the cursor; with nothing to point
-        // at (a status view, a file) the log view asks which one.
-        let selected = commit_rev(target);
+pub(crate) fn rebase_interactive(target: &ItemData) -> Option<Action> {
+    // Rebasing starts at the commit under the cursor; with nothing to point
+    // at (a status view, a file) the log view asks which one.
+    let selected = commit_rev(target);
 
-        Some(Rc::new(move |app: &mut App, term: &mut Term| {
-            let args = app.state.pending_menu.as_ref().unwrap().args();
-            let Some(rev) = rev_or_pick(selected.clone(), app, term)? else {
-                return Ok(());
-            };
-            open_todo_screen(app, &parent(&rev), &args)
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "interactively".into()
-    }
+    Some(Rc::new(move |app: &mut App, term: &mut Term| {
+        let args = app.state.pending_menu.as_ref().unwrap().args();
+        let Some(rev) = rev_or_pick(selected.clone(), app, term)? else {
+            return Ok(());
+        };
+        open_todo_screen(app, &parent(&rev), &args)
+    }))
 }
 
 /// The rev to rebase from: the one the target names, or one chosen in the log.
@@ -169,9 +125,8 @@ fn open_todo_screen(app: &mut App, base: &OsStr, args: &[OsString]) -> Res<()> {
         return Ok(());
     }
 
-    let params = app.render_params(app.screen().size);
+    let params = app.render_params(app.screen().size());
     app.state.screens.push(screen::rebase_todo::create(
-        Arc::clone(&app.state.config),
         repo,
         params,
         Rc::new(RefCell::new(todo)),
@@ -185,37 +140,27 @@ fn parent(reference: &OsStr) -> OsString {
     parent
 }
 
-pub(crate) struct RebaseAutosquash;
-impl OpTrait for RebaseAutosquash {
-    fn get_action(&self, target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        let action = match target {
-            ItemData::Commit { oid, .. }
-            | ItemData::Reference {
-                kind: Ref::Tag(oid),
-                ..
-            }
-            | ItemData::Reference {
-                kind: Ref::Head(oid),
-                ..
-            } => {
-                let rev = OsString::from(oid);
-                Rc::new(move |app: &mut App, term: &mut Term| {
-                    let args = app.state.pending_menu.as_ref().unwrap().args();
-                    app.run_cmd_interactive(term, rebase_autosquash_cmd(&args, &rev))
-                })
-            }
-            _ => return None,
-        };
+pub(crate) fn rebase_autosquash(target: &ItemData) -> Option<Action> {
+    let action = match target {
+        ItemData::Commit { oid, .. }
+        | ItemData::Reference {
+            kind: Ref::Tag(oid),
+            ..
+        }
+        | ItemData::Reference {
+            kind: Ref::Head(oid),
+            ..
+        } => {
+            let rev = OsString::from(oid);
+            Rc::new(move |app: &mut App, term: &mut Term| {
+                let args = app.state.pending_menu.as_ref().unwrap().args();
+                app.run_cmd_interactive(term, rebase_autosquash_cmd(&args, &rev))
+            })
+        }
+        _ => return None,
+    };
 
-        Some(action)
-    }
-    fn is_target_op(&self) -> bool {
-        true
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "autosquash".into()
-    }
+    Some(action)
 }
 
 fn rebase_autosquash_cmd(args: &[OsString], rev: &OsStr) -> Command {

@@ -8,20 +8,15 @@ pub enum Error {
     Term(io::Error),
     Config(Box<figment::Error>),
     EditConfig(String),
-    Bindings {
-        bad_key_bindings: Vec<String>,
-    },
     FileWatcher(notify::Error),
     ReadRebaseStatusFile(io::Error),
     ReadRebaseTodo(io::Error),
     ReadPipedInput(io::Error),
     WriteRebaseTodo(io::Error),
     ReadBranchName(io::Error),
-    BranchNameUtf8(Utf8Error),
     GitDiff(io::Error),
     GitDiffUtf8(string::FromUtf8Error),
     GitShow(io::Error),
-    GitShowUtf8(string::FromUtf8Error),
     GitShowMeta(git2::Error),
     NotOnBranch,
     PatchOfMergeConflict,
@@ -29,14 +24,12 @@ pub enum Error {
     GetHead(git2::Error),
     CurrentBranchName(git2::Error),
     GetCurrentBranchUpstream(git2::Error),
-    GetCurrentBranchUpstreamUtf8(Utf8Error),
     RemoteNameUtf8(Utf8Error),
     CannotDeleteCurrentBranch,
     BranchNameRequired,
     IsBranchMerged(git2::Error),
     GetRemote(git2::Error),
     ReadGitConfig(git2::Error),
-    ReadGitConfigUtf8(Utf8Error),
     DeleteGitConfig(git2::Error),
     SetGitConfig(git2::Error),
     RemoteHasNoName,
@@ -47,7 +40,6 @@ pub enum Error {
     FindGitRev(git2::Error),
     NoEditorSet,
     NoRgCommand,
-    GitStatus(git2::Error),
     CmdAlreadyRunning,
     StashWorkTreeEmpty,
     CouldntAwaitCmd(io::Error),
@@ -72,7 +64,6 @@ pub enum Error {
     CannotSpinoffCurrentBranch,
     SpinoffBranchExists(String),
     DoesBranchExist(git2::Error),
-    GetBranchName(git2::Error),
     BaseCommitOid,
     UpstreamCommitOid,
     GitBlame(io::Error),
@@ -81,7 +72,7 @@ pub enum Error {
     InvalidSearchRegex(regex::Error),
     EditedCommandQuotes,
     EditedCommandFixed,
-    EditedCommandWrites(String),
+    EditedCommandWontRun(String),
     GitRefusedTheCommand(String),
     NotATerminal,
     /// gh failed, or what it printed could not be read: what went wrong.
@@ -89,6 +80,8 @@ pub enum Error {
     PrCheckoutDirty,
     /// A local PR could not be opened, read or written: what went wrong.
     LocalPr(String),
+    /// A finder could not be opened: what went wrong.
+    Finder(String),
     /// A thread store or workspace could not be opened, read or written: what went wrong.
     Threads(String),
     /// The branch has no PR to review: why, as that it is the base branch.
@@ -122,28 +115,16 @@ impl Display for Error {
             Error::EditConfig(e) => {
                 f.write_fmt(format_args!("Couldn't save to the config file: {e}"))
             }
-            Error::Bindings { bad_key_bindings } => {
-                let mut error_string =
-                    String::from("Fix these key bindings in git config or delta tui's config file:");
-                for item in bad_key_bindings {
-                    error_string.push_str(&format!("\n{item}"));
-                }
-                f.write_fmt(format_args!("{error_string}"))
-            }
             Error::FileWatcher(e) => f.write_fmt(format_args!("File watcher error: {e}")),
             Error::ReadRebaseStatusFile(e) => {
                 f.write_fmt(format_args!("Couldn't read rebase status file: {e}"))
             }
             Error::ReadBranchName(e) => f.write_fmt(format_args!("Couldn't read branch name: {e}")),
-            Error::BranchNameUtf8(_e) => f.write_str("Branch name error"),
             Error::GitDiff(e) => f.write_fmt(format_args!("Git diff error: {e}")),
             Error::GitDiffUtf8(e) => {
                 f.write_fmt(format_args!("Git diff output is not valid UTF-8: {e}"))
             }
             Error::GitShow(e) => f.write_fmt(format_args!("Git show error: {e}")),
-            Error::GitShowUtf8(e) => {
-                f.write_fmt(format_args!("Git show output is not valid UTF-8: {e}"))
-            }
             Error::GitShowMeta(e) => f.write_fmt(format_args!("Git show metadata error: {e}")),
             Error::NotOnBranch => f.write_str("Head is not a branch"),
             Error::PatchOfMergeConflict => f.write_str(
@@ -159,9 +140,6 @@ impl Display for Error {
             Error::GetCurrentBranchUpstream(e) => {
                 f.write_fmt(format_args!("Couldn't get current branch upstream: {e}"))
             }
-            Error::GetCurrentBranchUpstreamUtf8(_e) => {
-                f.write_str("Current branch upstream is not valid UTF-8")
-            }
             Error::RemoteNameUtf8(_e) => f.write_str("Remote name is not valid UTF-8"),
             Error::CannotDeleteCurrentBranch => f.write_str("Cannot delete current branch"),
             Error::BranchNameRequired => f.write_str("Branch name required"),
@@ -170,7 +148,6 @@ impl Display for Error {
             }
             Error::GetRemote(e) => f.write_fmt(format_args!("Couldn't get remote: {e}")),
             Error::ReadGitConfig(e) => f.write_fmt(format_args!("Couldn't read git config: {e}")),
-            Error::ReadGitConfigUtf8(_e) => f.write_str("Git config is not valid UTF-8"),
             Error::DeleteGitConfig(e) => {
                 f.write_fmt(format_args!("Couldn't delete git config: {e}"))
             }
@@ -186,7 +163,6 @@ impl Display for Error {
                 crate::ops::show::EDITOR_VARS.join(", ")
             )),
             Error::NoRgCommand => f.write_str("No rg command configured"),
-            Error::GitStatus(e) => f.write_fmt(format_args!("Git status error: {e}")),
             Error::CmdAlreadyRunning => f.write_str("A command is already running"),
             Error::StashWorkTreeEmpty => f.write_str("Cannot stash: working tree is empty"),
             Error::CouldntAwaitCmd(e) => f.write_fmt(format_args!("Couldn't await command: {e}")),
@@ -231,7 +207,6 @@ impl Display for Error {
             Error::DoesBranchExist(e) => {
                 f.write_fmt(format_args!("Couldn't check if branch exists: {}", e))
             }
-            Error::GetBranchName(e) => f.write_fmt(format_args!("Couldn't get branch name: {}", e)),
             Error::BaseCommitOid => f.write_str("Could not resolve OID of base commit"),
             Error::UpstreamCommitOid => {
                 f.write_str("Could not resolve OID of upstream branch commit")
@@ -244,9 +219,7 @@ impl Display for Error {
             Error::EditedCommandFixed => f.write_str(
                 "Only git's arguments can be edited, not the program or git's own options",
             ),
-            Error::EditedCommandWrites(subcommand) => f.write_fmt(format_args!(
-                "delta tui re-runs this command on every refresh, so it must only report: {subcommand}"
-            )),
+            Error::EditedCommandWontRun(message) => f.write_str(message),
             Error::GitRefusedTheCommand(stderr) => f.write_str(stderr),
             Error::NotATerminal => f.write_str(
                 "delta tui needs a terminal to draw in. \
@@ -256,7 +229,9 @@ impl Display for Error {
             Error::PrCheckoutDirty => {
                 f.write_str("Cannot check out PR: working tree has uncommitted changes")
             }
-            Error::LocalPr(message) | Error::Threads(message) => f.write_str(message),
+            Error::LocalPr(message) | Error::Threads(message) | Error::Finder(message) => {
+                f.write_str(message)
+            }
             Error::NoPrToReview(why) => write!(f, "No PR to review: {why}"),
         }
     }

@@ -86,3 +86,92 @@ fn error_opening_the_file_with(editor: &str, script: Option<&str>) -> Vec<String
         .take_while(|row| row.starts_with('!') || row.starts_with("  "))
         .collect()
 }
+
+#[test]
+fn delta_editor_template_fills_file_line_and_screen_row() {
+    assert_passes_alone("tests::editor_failure::open_with_delta_editor_template");
+}
+
+#[test]
+#[ignore = "run alone by delta_editor_template_fills_file_line_and_screen_row"]
+fn open_with_delta_editor_template() {
+    if !running_alone() {
+        return;
+    }
+    let bin = temp_dir::TempDir::new().unwrap();
+    let capture = bin.path().join("capture.txt");
+    let editor_path = bin.path().join("capture-editor");
+    fs::write(
+        &editor_path,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$*\" > '{}'\n",
+            capture.display()
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&editor_path, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let mut ctx = TestContext::setup_clone_wide("delta_editor_template");
+    ctx.debug = false;
+    ctx.config().general.editor = Some(format!(
+        "{} -cursor-row={{row}} +{{line}} {{file}}",
+        editor_path.display()
+    ));
+    let body: String = (1..=60).map(|i| format!("line {i}\n")).collect();
+    commit(&ctx.dir, "lines.txt", &body);
+
+    unsafe {
+        std::env::remove_var("GITU_SHOW_EDITOR");
+        std::env::remove_var("VISUAL");
+        std::env::set_var("EDITOR", "false");
+        std::env::remove_var("GIT_EDITOR");
+    }
+
+    let mut app = ctx.init_app_with_args(
+        ctx.dir.clone(),
+        crate::cli::Args {
+            file: Some(std::path::PathBuf::from("lines.txt")),
+            ..Default::default()
+        },
+    );
+    ctx.update(&mut app, keys("/line 40<enter>"));
+    let buffer = ctx.redact_buffer();
+    let expected_row = buffer
+        .lines()
+        .position(|row| row.starts_with('▌') && row.contains("line 40"))
+        .unwrap_or_else(|| panic!("cursor not on line 40:\n{buffer}"));
+
+    ctx.update(&mut app, keys("<enter>"));
+    assert_eq!(
+        fs::read_to_string(&capture).unwrap(),
+        format!("-cursor-row={expected_row} +40 lines.txt\n"),
+        "buffer:\n{buffer}"
+    );
+
+    // On the file header (no line), {row} is -1 and {line} is 1.
+    ctx.update(&mut app, keys("gg<enter>"));
+    assert_eq!(
+        fs::read_to_string(&capture).unwrap(),
+        "-cursor-row=-1 +1 lines.txt\n"
+    );
+
+    // A placeholder inside quotes is refused without running the editor.
+    drop(app);
+    fs::remove_file(&capture).unwrap();
+    ctx.config().general.editor = Some(format!("{} \"{{file}}\"", editor_path.display()));
+    let mut app = ctx.init_app_with_args(
+        ctx.dir.clone(),
+        crate::cli::Args {
+            file: Some(std::path::PathBuf::from("lines.txt")),
+            ..Default::default()
+        },
+    );
+    ctx.update(&mut app, keys("<enter>"));
+    assert!(!capture.exists());
+    assert!(
+        ctx.redact_buffer()
+            .contains("delta.editor: {file} is inside quotes: put it outside them"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}

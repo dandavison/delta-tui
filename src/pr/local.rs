@@ -3,8 +3,8 @@
 //! directory, so that every worktree of the repository sees it (see [`Store`]).
 
 use super::{
-    ADDED_TO_DRAFT as ADDED, Comment, Deletion, PendingReview, Place, PrBackend, Side, Subject,
-    Thread, ThreadsBackend, ViewedState, Working,
+    ADDED_TO_DRAFT as ADDED, Comment, Deletion, PendingReview, Place, Side, Subject, Thread,
+    ViewedState, Written,
     github::{
         CheckState, GitHub, GitHubBackend, GitHubPr, GitHubReview, GitHubReviewState,
         MergeableState, PrState, ReviewDecision,
@@ -16,14 +16,12 @@ use super::{
 };
 use crate::threads::db::{self, Db, Target};
 use crate::threads::{
+    messages::{About, Messages, finish_pr_messages},
     store::{
-        ADDED_LOCAL, Anchor, HAS_REPLIES, ImportPayload, MarkdownThread, QUOTE_CONTEXT, Quote,
-        SendMessageContext, StartedMessage, StoredComment, StoredMessage, StoredThread,
-        build_anchor, finish_pr_messages, locate, merge_imported, message_matches_listener,
-        message_recipients, new_id, prepare_import, replace_unfinished, set_pr_progress,
-        spawn_send_message_command_in, threads_markdown, undeliver_messages, working_messages,
+        ADDED_LOCAL, Anchor, HAS_REPLIES, ImportPayload, QUOTE_CONTEXT, Quote, StoredComment,
+        StoredMessage, StoredThread, build_anchor, locate, markdown_of, merge_imported, new_id,
+        prepare_import, replace_unfinished,
     },
-    workspace::{WorkspaceMessage, WorkspaceThreads},
 };
 use crate::{Res, error::Error};
 use git2::{Oid, Repository};
@@ -59,6 +57,8 @@ pub(crate) struct LocalBackend {
     /// thread's first comment is.
     local: Option<bool>,
     store: Store,
+    /// The messages to agents about the review's threads.
+    messages: Messages,
     /// GitHub, which gives the PR's base, and through which the user's own comments in reviews
     /// copied from GitHub are edited and deleted.
     github: Arc<dyn GitHub>,
@@ -180,6 +180,16 @@ impl LocalBackend {
             return Err(no_pr(&format!("{base} is the base branch")));
         }
         let store = Store::new(repo.commondir(), &head, &base, &reviewer);
+        let messages = Messages::new(
+            store.path.clone(),
+            store.target(),
+            reviewer.clone(),
+            About::Review {
+                head: head.clone(),
+                base: base.clone(),
+                workdir: repo.workdir().map(Path::to_path_buf),
+            },
+        );
         let base_ref = resolve_base(&repo, &base)?;
         let pr = Self {
             repo,
@@ -191,6 +201,7 @@ impl LocalBackend {
             session: None,
             local: None,
             store,
+            messages,
             github: Arc::clone(&github),
             linked: RefCell::new(None),
             unchecked,
@@ -277,7 +288,7 @@ impl LocalBackend {
         for oid in walk {
             let commit = self.repo.find_commit(oid.map_err(error)?).map_err(error)?;
             let author = commit.author();
-            let name = author.name().ok_or_else(|| {
+            let name = author.name().map_err(|_| {
                 Error::LocalPr(format!(
                     "Couldn't read the author of commit {}: the name is not UTF-8",
                     commit.id()
@@ -410,7 +421,7 @@ impl LocalBackend {
             .find(|name| {
                 self.repo
                     .find_remote(name)
-                    .is_ok_and(|r| r.url() == Some(remote.as_str()))
+                    .is_ok_and(|r| r.url().is_ok_and(|url| url == remote))
             })
             .map(str::to_owned))
     }
@@ -647,7 +658,7 @@ impl LocalBackend {
 
     /// The commit `oid` if this repository has it.
     fn commit_here(&self, oid: &str) -> Option<Oid> {
-        Oid::from_str(oid)
+        crate::git::oid(oid)
             .ok()
             .filter(|oid| self.repo.find_commit(*oid).is_ok())
     }
@@ -719,24 +730,17 @@ impl LocalBackend {
     /// branched from its base), as the screen shows them; one whose line has gone goes on its
     /// file. Returns how many went on their files.
     pub fn move_drafts(&self, ids: &[String]) -> Res<usize> {
-        let head = self.head_commit()?;
-        let merge_base = self.merge_base()?;
+        let version = self.version()?;
         let mut moved: HashMap<String, Option<Anchor>> = HashMap::new();
         for thread in self.threads()? {
             if !ids.contains(&thread.id) {
                 continue;
             }
             let anchor = match thread.exact_line() {
-                Some((side, line)) => {
-                    let commit = match side {
-                        Side::New => head,
-                        Side::Old => merge_base,
-                    };
-                    Some(Anchor {
-                        start_line: thread.start_line,
-                        ..self.anchor_at(commit, &thread.path, (side, line))?
-                    })
-                }
+                Some(line) => Some(Anchor {
+                    start_line: thread.start_line,
+                    ..self.anchor_at(&version, &thread.path, line)?
+                }),
                 None => None,
             };
             moved.insert(thread.id, anchor);
@@ -805,7 +809,7 @@ impl LocalBackend {
                 }
             }
         }
-        Oid::from_str(&pr.base_oid)
+        crate::git::oid(&pr.base_oid)
             .ok()
             .filter(|oid| self.repo.find_commit(*oid).is_ok())
             .ok_or_else(|| Error::Gh(missing_commit("base", &pr.base_oid, &pr.base_ref)))
@@ -851,19 +855,41 @@ impl LocalBackend {
             .collect())
     }
 
+    /// The commit whose lines `side` of `version`'s diff of the file at `path` are numbered
+    /// against, and those lines: the head's, or the merge base's, of the file under the name it
+    /// has there if the PR renamed it.
+    fn side_lines(&self, version: &Version, side: Side, path: &str) -> Res<(Oid, Vec<String>)> {
+        match side {
+            Side::New => Ok((version.head, self.file_lines(version.head, path)?)),
+            Side::Old => {
+                let error = |e: git2::Error| {
+                    Error::LocalPr(format!("Couldn't find what {path} was called: {e}"))
+                };
+                let tree = |oid| {
+                    self.repo
+                        .find_commit(oid)
+                        .and_then(|commit| commit.tree())
+                        .map_err(error)
+                };
+                let (old, new) = (tree(version.merge_base)?, tree(version.head)?);
+                let old_path = crate::git::old_path(&self.repo, &old, &new, path).map_err(error)?;
+                Ok((
+                    version.merge_base,
+                    self.file_lines(version.merge_base, &old_path)?,
+                ))
+            }
+        }
+    }
+
     /// Where a comment on `line` of the file at `path` is, with the line and the lines around
     /// it, as they are now.
     fn anchor(&self, path: &str, line: (Side, u32)) -> Res<Anchor> {
-        let commit = match line.0 {
-            Side::New => self.branch_commit(&self.head)?,
-            Side::Old => self.merge_base()?,
-        };
-        self.anchor_at(commit, path, line)
+        self.anchor_at(&self.version()?, path, line)
     }
 
-    /// Where a comment on `line` of the file at `path` is, numbered as in `commit`.
-    fn anchor_at(&self, commit: Oid, path: &str, (side, line): (Side, u32)) -> Res<Anchor> {
-        let lines = self.file_lines(commit, path)?;
+    /// Where a comment on `line` of the file at `path` is in `version`'s diff.
+    fn anchor_at(&self, version: &Version, path: &str, (side, line): (Side, u32)) -> Res<Anchor> {
+        let (commit, lines) = self.side_lines(version, side, path)?;
         Ok(build_anchor(&lines, path, side, line, commit.to_string()))
     }
 
@@ -886,6 +912,8 @@ impl LocalBackend {
         Ok(ids)
     }
 
+    /// The PR's diff of the file at `path`, with the file it was renamed from, as GitHub's diff
+    /// pairs them.
     fn diff_for_path(&self, path: &str) -> Res<git2::Diff<'_>> {
         let error = |e: git2::Error| Error::LocalPr(format!("Couldn't diff the PR: {e}"));
         let tree = |oid| {
@@ -896,11 +924,21 @@ impl LocalBackend {
         };
         let old = tree(self.merge_base()?)?;
         let new = tree(self.branch_commit(&self.head)?)?;
+        let old_path = crate::git::old_path(&self.repo, &old, &new, path).map_err(error)?;
         let mut options = git2::DiffOptions::new();
-        options.pathspec(path).disable_pathspec_match(true);
-        self.repo
+        options
+            .pathspec(path)
+            .map_err(error)?
+            .pathspec(old_path)
+            .map_err(error)?
+            .disable_pathspec_match(true);
+        let mut diff = self
+            .repo
             .diff_tree_to_tree(Some(&old), Some(&new), Some(&mut options))
-            .map_err(error)
+            .map_err(error)?;
+        diff.find_similar(Some(git2::DiffFindOptions::new().renames(true)))
+            .map_err(error)?;
+        Ok(diff)
     }
 
     /// Whether the file at `path` is changed in the PR's diff: GitHub takes a file-level comment
@@ -942,6 +980,11 @@ impl LocalBackend {
         &self.head
     }
 
+    /// The working tree of the repository, or its git directory if it has none.
+    pub(crate) fn workdir(&self) -> &std::path::Path {
+        self.repo.workdir().unwrap_or(self.repo.path())
+    }
+
     pub fn base(&self) -> &str {
         &self.base
     }
@@ -969,7 +1012,7 @@ impl LocalBackend {
             .repo
             .find_commit(first.map_err(error)?)
             .map_err(error)?;
-        let subject = commit.summary().map(str::trim).unwrap_or("");
+        let subject = commit.summary().ok().flatten().map_or("", str::trim);
         if subject.is_empty() {
             Ok(title_from_branch(&self.head))
         } else {
@@ -1065,41 +1108,6 @@ impl LocalBackend {
         Ok((chapter_num, stored))
     }
 
-    /// Record a live progress update for an agent working on the review (e.g. a review or
-    /// walkthrough). Preserves the active request's label if one exists, otherwise uses `"agent"`.
-    pub fn review_progress(&self, body: &str, agent: Option<&str>) -> Res<()> {
-        let trimmed = body.trim();
-        if trimmed.is_empty() {
-            return Err(Error::LocalPr(
-                "Progress message cannot be empty".to_owned(),
-            ));
-        }
-        self.store.update(|file| {
-            set_pr_progress(&mut file.messages, "agent", trimmed, agent);
-        })
-    }
-
-    /// Record `agent`'s answer to the latest message about the whole review, for the bottom bar.
-    pub fn answer_message(&self, body: &str, agent: Option<&str>) -> Res<()> {
-        let mut result = Ok(());
-        self.store.update(|file| {
-            result = crate::threads::store::answer_whole_message(
-                &mut file.messages,
-                body,
-                agent,
-                "review",
-            );
-        })?;
-        result.map_err(Error::LocalPr)
-    }
-
-    /// Mark active PR-wide progress done and clear the bottom status bar.
-    pub fn finish_review_progress(&self) -> Res<()> {
-        self.store.update(|file| {
-            finish_pr_messages(&mut file.messages);
-        })
-    }
-
     /// Clear all walkthrough chapters, or only the chapter with `id`. Returns how many were
     /// removed.
     pub fn clear_walkthroughs(&self, id: Option<&str>) -> Res<usize> {
@@ -1169,15 +1177,14 @@ impl LocalBackend {
             review_of(review)
                 .is_some_and(|r| matches!(r.state, ReviewState::Submitted | ReviewState::Dismissed))
         };
-        let Version { head, merge_base } = *version;
         let pr_body_lines = pr_body_lines(&file);
         let mut files: HashMap<(Oid, String), Vec<String>> = HashMap::new();
         let mut threads = vec![];
         for thread in &file.threads {
             let anchor = &thread.anchor;
             let commit = match anchor.side {
-                Side::New => head,
-                Side::Old => merge_base,
+                Side::New => version.head,
+                Side::Old => version.merge_base,
             };
             let (line, anchor_changed) = if thread.subject == Subject::PrBody {
                 if anchor.line == 0 || anchor.text.is_empty() {
@@ -1201,18 +1208,15 @@ impl LocalBackend {
             } else {
                 let key = (commit, anchor.path.clone());
                 if !files.contains_key(&key) {
-                    files.insert(key.clone(), self.file_lines(commit, &anchor.path)?);
+                    let (_, lines) = self.side_lines(version, anchor.side, &anchor.path)?;
+                    files.insert(key.clone(), lines);
                 }
                 match locate(anchor, &files[&key]) {
                     Some(located) => (Some(located.line), !located.exact),
                     None => (None, false),
                 }
             };
-            // A thread on several lines keeps as many, ending where its line now is.
-            let start_line = line.and_then(|line| {
-                let span = anchor.line.checked_sub(anchor.start_line?)?;
-                line.checked_sub(span)
-            });
+            let start_line = line.and_then(|line| anchor.start_line_at(line));
             threads.push(Thread {
                 id: thread.id.clone(),
                 path: thread.anchor.path.clone(),
@@ -1427,7 +1431,7 @@ impl LocalBackend {
         // A thread's line is numbered as in the PR's head on GitHub, or where it branched from
         // its base for the old side, which must be in the repository to anchor it.
         let commit = |oid: &str, branch: &str, which: &str| {
-            Oid::from_str(oid)
+            crate::git::oid(oid)
                 .ok()
                 .filter(|oid| self.repo.find_commit(*oid).is_ok())
                 .ok_or_else(|| {
@@ -1452,22 +1456,21 @@ impl LocalBackend {
                     after: vec![],
                     commit_anchor: None,
                 },
-                Some((Side::New, n)) => {
+                Some(line) => {
                     let head = commit(&pr.head_oid, &self.head, "head")?;
+                    let merge_base = match line.0 {
+                        // The new side's lines are read from the head alone.
+                        Side::New => head,
+                        Side::Old => {
+                            let base = commit(&pr.base_oid, &pr.base_ref, "base")?;
+                            self.repo.merge_base(base, head).map_err(|e| {
+                                Error::Gh(format!("Couldn't find where the PR branched: {e}"))
+                            })?
+                        }
+                    };
                     Anchor {
                         start_line: thread.start_line,
-                        ..self.anchor_at(head, &thread.path, (Side::New, n))?
-                    }
-                }
-                Some((Side::Old, n)) => {
-                    let head = commit(&pr.head_oid, &self.head, "head")?;
-                    let base = commit(&pr.base_oid, &pr.base_ref, "base")?;
-                    let merge_base = self.repo.merge_base(base, head).map_err(|e| {
-                        Error::Gh(format!("Couldn't find where the PR branched: {e}"))
-                    })?;
-                    Anchor {
-                        start_line: thread.start_line,
-                        ..self.anchor_at(merge_base, &thread.path, (Side::Old, n))?
+                        ..self.anchor_at(&Version { head, merge_base }, &thread.path, line)?
                     }
                 }
                 // Outdated on GitHub: it has no line to find.
@@ -1883,18 +1886,17 @@ impl LocalBackend {
     }
 
     /// Give a comment saying `body`, local-only if `local` and otherwise in the draft review, to
-    /// `add` to put in a thread. If `add` puts one in the draft review, the draft review is
-    /// started if there is none; returns the comment's id if `add` put it in a thread.
+    /// `add` to put in a thread, returning the id it has there, if it put it in one. If `add`
+    /// puts one in the draft review, the draft review is started if there is none.
     fn add_comment(
         &self,
         body: &str,
         local: bool,
-        add: impl FnOnce(&mut Vec<StoredThread>, StoredComment) -> bool,
+        add: impl FnOnce(&mut Vec<StoredThread>, StoredComment) -> Option<String>,
     ) -> Res<Option<String>> {
         let head = self.branch_commit(&self.head)?.to_string();
         let now = chrono::Local::now().fixed_offset();
-        let id = new_id();
-        let mut added = false;
+        let mut added = None;
         self.store.update(|file| {
             let draft = file
                 .reviews
@@ -1903,7 +1905,7 @@ impl LocalBackend {
                 .map(|review| review.id.clone());
             let review = draft.clone().unwrap_or_else(new_id);
             let comment = StoredComment {
-                id: id.clone(),
+                id: new_id(),
                 review: (!local).then(|| review.clone()),
                 author: self.reviewer.clone(),
                 agent: self.agent.clone(),
@@ -1917,7 +1919,7 @@ impl LocalBackend {
                 unfinished: false,
             };
             added = add(&mut file.threads, comment);
-            if added && !local && draft.is_none() {
+            if added.is_some() && !local && draft.is_none() {
                 file.reviews.push(StoredReview {
                     id: review,
                     author: self.reviewer.clone(),
@@ -1930,7 +1932,37 @@ impl LocalBackend {
                 });
             }
         })?;
-        Ok(added.then_some(id))
+        Ok(added)
+    }
+
+    /// Start a thread on `anchor`, about `subject`, with the comment `body`, local-only if
+    /// `local` and otherwise in the draft review, returning `status` with the thread and comment.
+    fn start_thread(
+        &self,
+        anchor: Anchor,
+        subject: Subject,
+        body: &str,
+        local: bool,
+        status: String,
+    ) -> Res<Written> {
+        let thread = new_id();
+        let comment = self.add_comment(body, local, |threads, comment| {
+            let id = comment.id.clone();
+            threads.push(StoredThread {
+                id: thread.clone(),
+                anchor,
+                subject,
+                resolved: false,
+                github: None,
+                comments: vec![comment],
+            });
+            Some(id)
+        })?;
+        Ok(Written {
+            status,
+            thread,
+            comment: comment.expect("a new thread takes its comment"),
+        })
     }
 
     /// Whether a reply to `thread_id` is local-only: as [`LocalBackend::with_bucket`] says, or if
@@ -1949,39 +1981,27 @@ impl LocalBackend {
         })
     }
 
-    /// Start a thread on a line of the diff, returning the status to show and the thread's id.
+    /// Start a thread on a line of the diff. A comment that would go into the draft review by
+    /// default, but is on a line GitHub can't place it on, is local-only instead, and says why.
     pub(crate) fn start_line_thread(
         &self,
         path: &str,
         line: (Side, u32),
         body: &str,
-    ) -> Res<(String, String)> {
-        let thread_id = new_id();
+    ) -> Res<Written> {
         let anchor = self.anchor(path, line)?;
         let unplaceable = self.local.is_none() && !self.in_diff(path, line)?;
         let local = self.local.unwrap_or(unplaceable);
-        self.add_comment(body, local, |threads, comment| {
-            threads.push(StoredThread {
-                id: thread_id.clone(),
-                anchor,
-                subject: Subject::Line,
-                resolved: false,
-                github: None,
-                comments: vec![comment],
-            });
-            true
-        })?;
         let status = match (unplaceable, local) {
             (true, _) => format!("{ADDED_LOCAL}: {UNPUSHABLE}"),
             (false, true) => ADDED_LOCAL.to_owned(),
             (false, false) => ADDED.to_owned(),
         };
-        Ok((status, thread_id))
+        self.start_thread(anchor, Subject::Line, body, local, status)
     }
 
-    /// Start a thread on a whole file, returning the status to show and the thread's id.
-    pub(crate) fn start_file_thread(&self, path: &str, body: &str) -> Res<(String, String)> {
-        let thread_id = new_id();
+    /// Start a thread on a whole file, local-only, saying why, if the file is not in the diff.
+    pub(crate) fn start_file_thread(&self, path: &str, body: &str) -> Res<Written> {
         let head = self.branch_commit(&self.head)?.to_string();
         let anchor = Anchor {
             path: path.to_owned(),
@@ -1996,28 +2016,17 @@ impl LocalBackend {
         };
         let unplaceable = self.local.is_none() && !self.file_in_diff(path)?;
         let local = self.local.unwrap_or(unplaceable);
-        self.add_comment(body, local, |threads, comment| {
-            threads.push(StoredThread {
-                id: thread_id.clone(),
-                anchor,
-                subject: Subject::File,
-                resolved: false,
-                github: None,
-                comments: vec![comment],
-            });
-            true
-        })?;
         let status = match (unplaceable, local) {
             (true, _) => format!("{ADDED_LOCAL}: {UNPUSHABLE_FILE}"),
             (false, true) => ADDED_LOCAL.to_owned(),
             (false, false) => ADDED.to_owned(),
         };
-        Ok((status, thread_id))
+        self.start_thread(anchor, Subject::File, body, local, status)
     }
 
-    /// Start a thread on the whole review, returning the status to show and the thread's id.
-    pub(crate) fn start_review_thread(&self, body: &str) -> Res<(String, String)> {
-        let thread_id = new_id();
+    /// Start a thread on the whole review, which is always local-only: GitHub has no threaded
+    /// PR-level comments.
+    pub(crate) fn start_review_thread(&self, body: &str) -> Res<Written> {
         let head = self.branch_commit(&self.head)?.to_string();
         let anchor = Anchor {
             path: String::new(),
@@ -2030,29 +2039,11 @@ impl LocalBackend {
             after: vec![],
             commit_anchor: None,
         };
-        // Whole-review threads are always local-only: GitHub has no threaded PR-level comments.
-        self.add_comment(body, true, |threads, comment| {
-            threads.push(StoredThread {
-                id: thread_id.clone(),
-                anchor,
-                subject: Subject::Review,
-                resolved: false,
-                github: None,
-                comments: vec![comment],
-            });
-            true
-        })?;
-        let status = ADDED_LOCAL.to_owned();
-        Ok((status, thread_id))
+        self.start_thread(anchor, Subject::Review, body, true, ADDED_LOCAL.to_owned())
     }
 
-    /// Start a thread on the PR's description, returning the status to show and the thread's id.
-    pub(crate) fn start_pr_body_thread(
-        &self,
-        line: Option<u32>,
-        body: &str,
-    ) -> Res<(String, String)> {
-        let thread_id = new_id();
+    /// Start a local-only thread on the PR's description (`line: None`) or a 1-based line of it.
+    pub(crate) fn start_pr_body_thread(&self, line: Option<u32>, body: &str) -> Res<Written> {
         let file = self.store.read()?;
         let body_lines = pr_body_lines(&file);
         let anchor = match line {
@@ -2081,128 +2072,59 @@ impl LocalBackend {
                 commit_anchor: None,
             },
         };
-        self.add_comment(body, true, |threads, comment| {
-            threads.push(StoredThread {
-                id: thread_id.clone(),
-                anchor,
-                subject: Subject::PrBody,
-                resolved: false,
-                github: None,
-                comments: vec![comment],
-            });
-            true
-        })?;
-        let status = ADDED_LOCAL.to_owned();
-        Ok((status, thread_id))
+        self.start_thread(anchor, Subject::PrBody, body, true, ADDED_LOCAL.to_owned())
     }
 
-    /// Send an agent a message asking it to respond to `thread_id`, whose latest comment is
-    /// `comment`, as saving a comment with a message does in delta tui. The message waits for
-    /// `threads listen`: `send-message-command` is not run.
-    pub(crate) fn ask_agent_to_respond(&self, thread_id: &str, comment: &str) -> Res<()> {
-        let body = crate::threads::store::respond_to_thread_message(comment);
-        self.start_message_commands_with_label(
-            &body,
-            Some(thread_id),
-            &self.version()?,
-            None,
-            None,
-        )?;
-        Ok(())
-    }
-
-    fn add_reply_with(&self, thread_id: &str, body: &str, local: bool) -> Res<String> {
-        let id = self
+    /// Add `body` as a reply to the review thread `thread_id`. A reply is local-only if its
+    /// thread's first comment is, unless [`LocalBackend::with_bucket`] says otherwise. An agent's
+    /// reply replaces its unfinished comment in the thread, if it has one, taking its id.
+    pub fn add_reply(&self, thread_id: &str, body: &str) -> Res<Written> {
+        let local = self.reply_is_local(thread_id)?;
+        let comment = self
             .add_comment(body, local, |threads, comment| {
-                let Some(thread) = threads.iter_mut().find(|t| t.id == thread_id) else {
-                    return false;
-                };
-                replace_unfinished(thread, comment);
-                true
+                let thread = threads.iter_mut().find(|t| t.id == thread_id)?;
+                Some(replace_unfinished(thread, comment))
             })?
             .ok_or_else(|| {
                 Error::LocalPr(format!("Couldn't reply: there is no thread {thread_id}"))
             })?;
         if let Some(agent) = &self.agent {
             self.store.update(|file| {
-                crate::threads::store::finish_answered(&mut file.messages, thread_id, agent)
+                crate::threads::messages::finish_answered(&mut file.messages, thread_id, agent)
             })?;
         }
-        Ok(id)
-    }
-
-    /// Add `body` as a reply to the review thread `thread_id`, returning the reply's id. A reply
-    /// is local-only if its thread's first comment is, unless [`LocalBackend::with_bucket`] says
-    /// otherwise. An agent's reply replaces its unfinished comment in the thread, if it has one.
-    pub fn add_reply(&self, thread_id: &str, body: &str) -> Res<String> {
-        let local = self.reply_is_local(thread_id)?;
-        self.add_reply_with(thread_id, body, local)
-    }
-
-    /// Write `body` as the agent's unfinished comment in the thread `thread_id`, local-only,
-    /// replacing what its unfinished comment there said, if it has one. The agent's reply
-    /// replaces it.
-    pub fn progress(&self, thread_id: &str, body: &str) -> Res<()> {
-        if self.agent.is_none() {
-            return Err(Error::LocalPr(
-                "Couldn't write the progress: give --agent".to_owned(),
-            ));
-        }
-        self.add_comment(body, true, |threads, mut comment| {
-            let Some(thread) = threads.iter_mut().find(|t| t.id == thread_id) else {
-                return false;
-            };
-            comment.unfinished = true;
-            replace_unfinished(thread, comment);
-            true
-        })?
-        .ok_or_else(|| {
-            Error::LocalPr(format!(
-                "Couldn't write the progress: there is no thread {thread_id}"
-            ))
+        Ok(Written {
+            status: if local { ADDED_LOCAL } else { ADDED }.to_owned(),
+            thread: thread_id.to_owned(),
+            comment,
         })
-        .map(|_| ())
+    }
+
+    /// The messages to agents about the review's threads.
+    pub fn messages(&self) -> &Messages {
+        &self.messages
     }
 
     /// The PR's review threads as markdown, for `delta tui threads show` (see
     /// [`threads_markdown`]).
     pub fn markdown(&self) -> Res<String> {
         let title = format!("Review of {} into {}", self.head, self.base);
-        Ok(format!(
-            "# {title}\n{}",
-            self.markdown_in(&self.version()?, None)?
-        ))
+        Ok(format!("# {title}\n{}", self.threads_markdown(None, None)?))
     }
 
-    /// The PR's threads in `version`, or only the thread `only`, as [`threads_markdown`] prints
-    /// them, each with the lines it is on in `version`.
-    fn markdown_in(&self, version: &Version, only: Option<&str>) -> Res<String> {
-        let file = self.store.read()?;
-        let threads = self.threads_at(version)?;
-        let entries = threads
-            .iter()
-            .filter(|thread| only.is_none_or(|id| thread.id == id))
-            .map(|thread| {
-                let anchor = &file
-                    .threads
-                    .iter()
-                    .find(|t| t.id == thread.id)
-                    .ok_or_else(|| {
-                        Error::LocalPr(format!(
-                            "Thread {} changed while the review was printed: print it again",
-                            thread.id
-                        ))
-                    })?
-                    .anchor;
-                Ok(MarkdownThread {
-                    thread,
-                    old_side: anchor.side == Side::Old,
-                    recorded_line: Some(anchor.line),
-                    quote: self.quote(version, thread, anchor)?,
-                })
-            })
-            .collect::<Res<Vec<_>>>()?;
-        Ok(threads_markdown(entries))
+    /// The PR's threads in `version`, by default its branch's commits, or only the thread `only`,
+    /// as markdown, each with the lines it is on in `version`.
+    pub fn threads_markdown(&self, version: Option<Version>, only: Option<&str>) -> Res<String> {
+        let version = match version {
+            Some(version) => version,
+            None => self.version()?,
+        };
+        markdown_of(
+            &self.store.read()?.threads,
+            &self.threads_at(&version)?,
+            only,
+            |thread, anchor| self.quote(&version, thread, anchor),
+        )
     }
 
     /// The lines `thread` is on in `version`, with up to [`CONTEXT`] lines either side. For a
@@ -2223,11 +2145,7 @@ impl LocalBackend {
                 after: anchor.after.clone(),
             });
         };
-        let commit = match side {
-            Side::New => version.head,
-            Side::Old => version.merge_base,
-        };
-        let lines = self.file_lines(commit, &thread.path)?;
+        let (commit, lines) = self.side_lines(version, side, &thread.path)?;
         let (start, end) = (thread.start_line.unwrap_or(line) as usize, line as usize);
         if start == 0 || start > end || end > lines.len() {
             return Err(Error::LocalPr(format!(
@@ -2240,285 +2158,6 @@ impl LocalBackend {
             text: lines[start - 1..end].to_vec(),
             after: lines[end..(end + QUOTE_CONTEXT).min(lines.len())].to_vec(),
         })
-    }
-
-    /// `message` as `delta tui review listen` prints it: who sent it, about which PR, at which
-    /// commit, and about which thread, then what it says, then the thread it is about, or every
-    /// thread for a message about the whole PR, as in the commit it was sent at, then the command
-    /// that answers it.
-    pub fn message_markdown(&self, message: &Message) -> Res<String> {
-        self.format_message_markdown(message, false)
-    }
-
-    fn format_message_markdown(&self, message: &Message, in_band: bool) -> Res<String> {
-        let about = match &message.thread {
-            Some(thread) => format!(", about thread {thread}"),
-            None => String::new(),
-        };
-        let on = format!("{} into {}", message.head, message.base);
-        let mut out = format!(
-            "# Message from {} on {on} at {}{about}\n\n{}\n",
-            message.from,
-            &message.version.head.to_string()[..7],
-            message.body
-        );
-        let threads = self.markdown_in(&message.version, message.thread.as_deref())?;
-        let deleted = threads.is_empty() && message.thread.is_some();
-        if deleted {
-            out += "\nThe thread has been deleted since.\n";
-        }
-        out += &threads;
-        if !deleted {
-            if in_band && message.thread.is_some() {
-                out += "\nAnswer directly in your response; your answer will be posted as a reply \
-                        in this thread. Do not run `delta tui threads reply` or `delta tui threads \
-                        progress`.\n";
-            } else {
-                out += &answer_markdown(
-                    &message.head,
-                    &message.base,
-                    message.thread.as_deref(),
-                    message.to.as_deref(),
-                );
-            }
-        }
-        Ok(out)
-    }
-
-    /// Make `messages`, which `listen` took but couldn't print, waiting again.
-    pub fn undeliver(&self, messages: &[Message]) -> Res<()> {
-        let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
-        self.store
-            .update(|file| undeliver_messages(&mut file.messages, &ids))
-    }
-
-    /// Send `body` to an agent about `thread` (or the whole PR), tagged with `label`. When
-    /// `command` is `Some`, spawns it asynchronously and returns the running handles.
-    pub(crate) fn start_message_commands_with_label(
-        &self,
-        body: &str,
-        thread: Option<&str>,
-        version: &Version,
-        command: Option<&str>,
-        label: Option<&str>,
-    ) -> Res<Vec<StartedMessage>> {
-        if let Some(thread) = thread
-            && !self.store.read()?.threads.iter().any(|t| t.id == thread)
-        {
-            return Err(Error::LocalPr(format!(
-                "Couldn't send the message: the PR has no thread {thread}"
-            )));
-        }
-        let now = chrono::Local::now().fixed_offset();
-        let mut to_store = Vec::new();
-        let mut started = Vec::new();
-        let dir = self.repo.workdir().ok_or(Error::NoRepoWorkdir)?;
-        let target = format!(
-            "--head {} --base {}",
-            shell_words::quote(&self.head),
-            shell_words::quote(&self.base)
-        );
-        let commit_str = version.head.to_string();
-        for to in message_recipients(body)? {
-            let id = new_id();
-            let delivered_at = match command {
-                Some(command) => {
-                    let message = Message {
-                        id: id.clone(),
-                        from: self.reviewer.clone(),
-                        head: self.head.clone(),
-                        base: self.base.clone(),
-                        body: body.to_owned(),
-                        thread: thread.map(str::to_owned),
-                        to: to.clone(),
-                        version: *version,
-                    };
-                    let ctx = SendMessageContext {
-                        branch: Some(&self.head),
-                        agent: to.as_deref(),
-                        commit: Some(&commit_str),
-                        thread,
-                        target: &target,
-                    };
-                    let spawned = spawn_send_message_command_in(
-                        dir,
-                        &ctx,
-                        command,
-                        &self.format_message_markdown(&message, true)?,
-                    )?;
-                    started.push(StartedMessage {
-                        message_id: id.clone(),
-                        thread_id: thread.map(str::to_owned),
-                        agent: to.clone(),
-                        spawned,
-                    });
-                    Some(now)
-                }
-                None => None,
-            };
-            to_store.push(StoredMessage {
-                id,
-                body: body.to_owned(),
-                thread: thread.map(str::to_owned),
-                to,
-                commit: commit_str.clone(),
-                merge_base: version.merge_base.to_string(),
-                created_at: now,
-                delivered_at,
-                done_at: None,
-                label: label.map(str::to_owned),
-                progress: None,
-                answer: None,
-            });
-        }
-        self.store.update(|file| {
-            file.messages.extend(to_store);
-        })?;
-        Ok(started)
-    }
-
-    /// Record an in-band agent progress comment on `thread_id` (or PR status bar progress if `None`).
-    pub(crate) fn record_agent_progress(
-        &self,
-        thread_id: Option<&str>,
-        body: &str,
-        agent: &str,
-    ) -> Res<()> {
-        let Some(tid) = thread_id else {
-            return self.store.update(|file| {
-                set_pr_progress(&mut file.messages, "agent", body, Some(agent));
-            });
-        };
-        let comment = StoredComment {
-            id: new_id(),
-            review: None,
-            author: self.reviewer.clone(),
-            agent: Some(agent.to_owned()),
-            session: None,
-            body: body.to_owned(),
-            created_at: chrono::Local::now().fixed_offset(),
-            github: None,
-            url: None,
-            posting_since: None,
-            reactions: vec![],
-            unfinished: true,
-        };
-        self.store.update(|file| {
-            if let Some(thread) = file.threads.iter_mut().find(|t| t.id == tid) {
-                replace_unfinished(thread, comment);
-            }
-        })
-    }
-
-    /// Record an in-band agent reply on `thread_id` (local-only) and mark `message_id` done.
-    pub(crate) fn record_agent_reply(
-        &self,
-        thread_id: &str,
-        body: &str,
-        agent: &str,
-        message_id: &str,
-    ) -> Res<()> {
-        let comment = StoredComment {
-            id: new_id(),
-            review: None,
-            author: self.reviewer.clone(),
-            agent: Some(agent.to_owned()),
-            session: None,
-            body: body.to_owned(),
-            created_at: chrono::Local::now().fixed_offset(),
-            github: None,
-            url: None,
-            posting_since: None,
-            reactions: vec![],
-            unfinished: false,
-        };
-        let now = chrono::Local::now().fixed_offset();
-        self.store.update(|file| {
-            if let Some(thread) = file.threads.iter_mut().find(|t| t.id == thread_id) {
-                replace_unfinished(thread, comment);
-            }
-            if let Some(m) = file.messages.iter_mut().find(|m| m.id == message_id) {
-                m.done_at = Some(now);
-            }
-        })
-    }
-
-    /// Mark `message_id` done, optionally removing any unfinished progress comment on `thread_id`.
-    pub(crate) fn finish_message(
-        &self,
-        message_id: &str,
-        thread_id: Option<&str>,
-        remove_unfinished: bool,
-    ) -> Res<()> {
-        let now = chrono::Local::now().fixed_offset();
-        self.store.update(|file| {
-            if let Some(m) = file.messages.iter_mut().find(|m| m.id == message_id) {
-                m.done_at = Some(now);
-            }
-            if remove_unfinished
-                && let Some(tid) = thread_id
-                && let Some(thread) = file.threads.iter_mut().find(|t| t.id == tid)
-            {
-                thread.comments.retain(|c| !c.unfinished);
-            }
-        })
-    }
-
-    /// Remove `message_id` from the store (used when `send-message-command` fails before producing
-    /// any output).
-    pub(crate) fn discard_message(&self, message_id: &str) -> Res<()> {
-        self.store.update(|file| {
-            file.messages.retain(|m| m.id != message_id);
-        })
-    }
-
-    /// The messages to agents matching `agent` that no `listen` has printed, marked printed.
-    pub(crate) fn take_messages(&self, agent: Option<&str>) -> Res<Vec<Message>> {
-        // Looked for first without writing, which would wake every listener.
-        if self
-            .store
-            .read()?
-            .messages
-            .iter()
-            .all(|m| !message_matches_listener(m.to.as_deref(), agent) || m.delivered_at.is_some())
-        {
-            return Ok(vec![]);
-        }
-        let now = chrono::Local::now().fixed_offset();
-        let mut taken = vec![];
-        let mut unreadable = None;
-        self.store.update(|file| {
-            for message in &mut file.messages {
-                if !message_matches_listener(message.to.as_deref(), agent) {
-                    continue;
-                }
-                if message.delivered_at.is_none() {
-                    let version = match message_version(message) {
-                        Ok(version) => version,
-                        Err(e) => {
-                            unreadable = Some(e);
-                            continue;
-                        }
-                    };
-                    message.delivered_at = Some(now);
-                    taken.push(Message {
-                        id: message.id.clone(),
-                        version,
-                        from: self.reviewer.clone(),
-                        head: self.head.clone(),
-                        base: self.base.clone(),
-                        body: message.body.clone(),
-                        thread: message.thread.clone(),
-                        to: message.to.clone(),
-                    });
-                }
-            }
-        })?;
-        if let Some(e) = unreadable {
-            self.undeliver(&taken)?;
-            return Err(e);
-        }
-        Ok(taken)
     }
 
     /// Change the comment `comment_id` in the thread `thread_id` as `change` says, given the
@@ -2662,7 +2301,6 @@ fn draft_ids(file: &PrFile) -> HashSet<String> {
         .collect()
 }
 
-/// Whether `comment` is local: in a draft review, one of `drafts`, or local-only.
 /// Why `thread` can't be deleted whole, if it can't: none of its comments may be on GitHub, nor
 /// being posted there.
 fn deletable_thread(drafts: &HashSet<String>, thread: &StoredThread) -> Res<()> {
@@ -2679,6 +2317,7 @@ fn deletable_thread(drafts: &HashSet<String>, thread: &StoredThread) -> Res<()> 
     Ok(())
 }
 
+/// Whether `comment` is local: in a draft review, one of `drafts`, or local-only.
 fn is_local(drafts: &HashSet<String>, comment: &StoredComment) -> bool {
     comment
         .review
@@ -2854,7 +2493,7 @@ fn find_pr(
 /// `master`), excluding `head` itself.
 fn local_default_branch(repo: &Repository, head: &str) -> Option<String> {
     if let Ok(r) = repo.find_reference("refs/remotes/origin/HEAD")
-        && let Some(target) = r.symbolic_target()
+        && let Ok(Some(target)) = r.symbolic_target()
         && let Some(branch) = target.strip_prefix("refs/remotes/origin/")
         && branch != head
     {
@@ -3140,7 +2779,7 @@ fn resolve_base(repo: &Repository, base: &str) -> Res<String> {
     let upstream = match repo.branch_upstream_name(&local) {
         Ok(name) => Some(
             name.as_str()
-                .ok_or_else(|| {
+                .map_err(|_| {
                     Error::LocalPr(format!("Couldn't read {base}'s upstream: it is not UTF-8"))
                 })?
                 .to_owned(),
@@ -3205,7 +2844,10 @@ pub(crate) fn current_branch(repo: &Repository) -> Res<String> {
     if !head_ref.is_branch() {
         return Err(not_on_branch());
     }
-    Ok(head_ref.shorthand().ok_or_else(not_on_branch)?.to_owned())
+    Ok(head_ref
+        .shorthand()
+        .map_err(|_| not_on_branch())?
+        .to_owned())
 }
 
 /// Who is reviewing: git's `user.name`.
@@ -3219,40 +2861,20 @@ pub(crate) fn reviewer(repo: &Repository) -> Res<String> {
         })
 }
 
-impl ThreadsBackend for LocalBackend {
-    fn threads(&self) -> Res<Vec<Thread>> {
+impl LocalBackend {
+    /// The review's threads, placed in its branch's commits.
+    pub fn threads(&self) -> Res<Vec<Thread>> {
         self.threads_at(&self.version()?)
     }
 
-    fn reply(&self, thread_id: &str, body: &str) -> Res<&'static str> {
-        let local = self.reply_is_local(thread_id)?;
-        self.add_reply_with(thread_id, body, local)?;
-        Ok(match local {
-            true => ADDED_LOCAL,
-            false => ADDED,
-        })
-    }
-
-    /// A comment that would go into the draft review by default, but is on a line GitHub can't
-    /// place it on, is local-only instead, and says why.
-    fn comment(&self, path: &str, line: (Side, u32), body: &str) -> Res<String> {
-        Ok(self.start_line_thread(path, line, body)?.0)
-    }
-
-    fn comment_file(&self, path: &str, body: &str) -> Res<String> {
-        Ok(self.start_file_thread(path, body)?.0)
-    }
-
-    fn comment_review(&self, body: &str) -> Res<String> {
-        Ok(self.start_review_thread(body)?.0)
-    }
-
-    fn comment_walkthrough(
+    /// Start a local-only thread on a walkthrough chapter's overview (`step: None`) or a step of
+    /// it, quoting what it says.
+    pub(crate) fn start_walkthrough_thread(
         &self,
         chapter_id: &str,
         step: Option<usize>,
         body: &str,
-    ) -> Res<String> {
+    ) -> Res<Written> {
         let head = self.branch_commit(&self.head)?.to_string();
         let file = self.store.read()?;
         let mut quote_lines = Vec::new();
@@ -3284,27 +2906,20 @@ impl ThreadsBackend for LocalBackend {
             after: vec![],
             commit_anchor: None,
         };
-        self.add_comment(body, true, |threads, comment| {
-            threads.push(StoredThread {
-                id: new_id(),
-                anchor,
-                subject: Subject::Walkthrough,
-                resolved: false,
-                github: None,
-                comments: vec![comment],
-            });
-            true
-        })?;
-        Ok(ADDED_LOCAL.to_owned())
+        self.start_thread(
+            anchor,
+            Subject::Walkthrough,
+            body,
+            true,
+            ADDED_LOCAL.to_owned(),
+        )
     }
 
-    fn comment_pr_body(&self, line: Option<u32>, body: &str) -> Res<String> {
-        Ok(self.start_pr_body_thread(line, body)?.0)
-    }
-
-    /// A draft comment is edited locally; the user's own comment in a review copied from GitHub
-    /// is edited on GitHub, and the PR's reviews fetched again.
-    fn edit_comment(
+    /// Change what the comment `comment_id`, in the thread `thread_id`, says to `body`,
+    /// returning what to tell the user. A draft comment is edited locally; the user's own
+    /// comment in a review copied from GitHub is edited on GitHub, and the PR's reviews fetched
+    /// again.
+    pub(crate) fn edit_comment(
         &self,
         thread_id: &str,
         comment_id: &str,
@@ -3328,10 +2943,12 @@ impl ThreadsBackend for LocalBackend {
         Ok("Comment updated")
     }
 
-    /// As [`LocalBackend::edit_comment`] edits. A draft thread's first comment can't be deleted
-    /// while the thread has replies, which would be left replying to nothing; on GitHub, a
-    /// thread's first comment can't be deleted at all, since anyone may have a draft reply to it.
-    fn delete_comment(
+    /// Delete the comment `comment_id`, in the thread `thread_id`, as
+    /// [`LocalBackend::edit_comment`] edits, returning what to tell the user. A draft thread's
+    /// first comment can't be deleted while the thread has replies, which would be left replying
+    /// to nothing; on GitHub, a thread's first comment can't be deleted at all, since anyone may
+    /// have a draft reply to it.
+    pub(crate) fn delete_comment(
         &self,
         thread_id: &str,
         comment_id: &str,
@@ -3369,9 +2986,10 @@ impl ThreadsBackend for LocalBackend {
         Ok("Comment deleted")
     }
 
-    /// A thread's first comment deletes the thread when it has replies and none of its comments
-    /// is on GitHub.
-    fn deletion(&self, thread_id: &str, comment_id: &str) -> Res<Deletion> {
+    /// What deleting the comment `comment_id`, in the thread `thread_id`, would delete, or why it
+    /// can't be deleted: a thread's first comment deletes the thread when it has replies and none
+    /// of its comments is on GitHub.
+    pub(crate) fn deletion(&self, thread_id: &str, comment_id: &str) -> Res<Deletion> {
         if let Changeable::OnGitHub {
             starts_thread: true,
             ..
@@ -3394,7 +3012,9 @@ impl ThreadsBackend for LocalBackend {
         })
     }
 
-    fn delete_thread(&self, thread_id: &str) -> Res<()> {
+    /// Delete the thread `thread_id` with all its comments, which [`LocalBackend::deletion`]
+    /// allows.
+    pub(crate) fn delete_thread(&self, thread_id: &str) -> Res<()> {
         let mut result = Err(Error::LocalPr(
             "Couldn't delete the thread: it has been deleted".to_owned(),
         ));
@@ -3412,23 +3032,9 @@ impl ThreadsBackend for LocalBackend {
         result
     }
 
-    fn working(&self) -> Res<Vec<Working>> {
-        Ok(working_messages(&self.store.read()?.messages))
-    }
-
-    fn answers(&self) -> Res<Vec<crate::threads::Answered>> {
-        Ok(crate::threads::store::answered_messages(
-            &self.store.read()?.messages,
-        ))
-    }
-
-    fn as_local(&self) -> Option<&LocalBackend> {
-        Some(self)
-    }
-}
-
-impl PrBackend for LocalBackend {
-    fn diff_range(&self) -> Res<String> {
+    /// What to give `git diff` for the review's diff: from where its head branched from its
+    /// base, `<base>...<head>`.
+    pub fn diff_range(&self) -> Res<String> {
         Ok(format!(
             "{}...refs/heads/{}",
             self.base_commit()?,
@@ -3436,21 +3042,19 @@ impl PrBackend for LocalBackend {
         ))
     }
 
-    fn github_pr(&self) -> Option<GitHubPr> {
-        self.linked_pr()
-    }
-
-    fn pending_review(&self) -> Res<Option<PendingReview>> {
+    /// The user's pending review on GitHub, as last fetched, if they have one.
+    pub fn pending_review(&self) -> Res<Option<PendingReview>> {
         Ok(pending_review(&self.store.read()?))
     }
 
-    fn summary(&self) -> Res<Option<PrSummary>> {
-        let summary = summarize(&self.repo, &self.store.read()?, &self.base_ref, &self.head)?;
-        Ok(Some(summary))
+    /// The PR in one line, as the top of its screen shows it.
+    pub fn summary(&self) -> Res<PrSummary> {
+        summarize(&self.repo, &self.store.read()?, &self.base_ref, &self.head)
     }
 
-    /// A linked PR's are GitHub's, as last fetched.
-    fn viewed(&self) -> Res<HashMap<String, ViewedState>> {
+    /// The checkbox state of each file of the PR, by path. A linked PR's are GitHub's, as last
+    /// fetched.
+    pub fn viewed(&self) -> Res<HashMap<String, ViewedState>> {
         let file = self.store.read()?;
         if self.linked().is_some() {
             return file
@@ -3479,9 +3083,15 @@ impl PrBackend for LocalBackend {
             .collect())
     }
 
-    fn set_viewed(&self, path: &str, viewed: bool) -> Res<()> {
+    /// Tick or untick the checkbox of the file at `path`.
+    pub fn set_viewed(&self, path: &str, viewed: bool) -> Res<()> {
         if let Some(linked) = self.linked() {
-            linked.set_viewed(path, viewed)?;
+            let change = Change::SetViewed {
+                pr: &linked.pr,
+                path,
+                viewed,
+            };
+            remote::write(linked.github.as_ref(), change, Consent::Private)?;
             let state = match viewed {
                 true => ViewedState::Viewed,
                 false => ViewedState::Unviewed,
@@ -3507,12 +3117,16 @@ impl PrBackend for LocalBackend {
         })
     }
 
-    fn file_url(&self, path: &str, line: Option<(Side, u32)>) -> Option<String> {
-        self.linked().and_then(|linked| linked.file_url(path, line))
+    /// The page on GitHub showing the file at `path` in the PR's diff, at `line` when given, if
+    /// the review is linked to a GitHub PR.
+    pub fn file_url(&self, path: &str, line: Option<(Side, u32)>) -> Option<String> {
+        self.linked_pr()
+            .map(|pr| super::github::file_url(&pr, path, line))
     }
 
-    fn url(&self) -> Option<String> {
-        self.linked().and_then(|linked| linked.url())
+    /// The PR's page on GitHub, if the review is linked to a GitHub PR.
+    pub fn url(&self) -> Option<String> {
+        self.linked_pr().map(|pr| pr.url)
     }
 }
 
@@ -3720,130 +3334,6 @@ pub(crate) fn active_listeners(
     Ok(active)
 }
 
-/// A target that `delta tui threads listen` can watch for messages.
-pub(crate) enum ListenTarget {
-    Workspace(WorkspaceThreads),
-    Pr(Box<LocalBackend>),
-}
-
-/// A message received by `delta tui threads listen`.
-#[derive(Clone)]
-pub(crate) enum ListenedMessage {
-    Workspace(WorkspaceMessage),
-    Pr(Message),
-}
-
-impl ListenTarget {
-    /// The database the target's messages are in.
-    fn database(&self) -> &Path {
-        match self {
-            ListenTarget::Workspace(ws) => ws.store_path(),
-            ListenTarget::Pr(pr) => &pr.store.path,
-        }
-    }
-
-    fn take_messages(&self, agent: Option<&str>) -> Res<Vec<ListenedMessage>> {
-        match self {
-            ListenTarget::Workspace(ws) => Ok(ws
-                .take_messages(agent)?
-                .into_iter()
-                .map(ListenedMessage::Workspace)
-                .collect()),
-            ListenTarget::Pr(pr) => Ok(pr
-                .take_messages(agent)?
-                .into_iter()
-                .map(ListenedMessage::Pr)
-                .collect()),
-        }
-    }
-
-    pub(crate) fn message_markdown(&self, message: &ListenedMessage) -> Res<String> {
-        match (self, message) {
-            (ListenTarget::Workspace(ws), ListenedMessage::Workspace(m)) => ws.message_markdown(m),
-            (ListenTarget::Pr(pr), ListenedMessage::Pr(m)) => pr.message_markdown(m),
-            _ => unreachable!("message belongs to its target"),
-        }
-    }
-
-    pub(crate) fn undeliver(&self, messages: &[ListenedMessage]) -> Res<()> {
-        match self {
-            ListenTarget::Workspace(ws) => {
-                let msgs: Vec<_> = messages
-                    .iter()
-                    .filter_map(|m| match m {
-                        ListenedMessage::Workspace(m) => Some(m.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                ws.undeliver(&msgs)
-            }
-            ListenTarget::Pr(pr) => {
-                let msgs: Vec<_> = messages
-                    .iter()
-                    .filter_map(|m| match m {
-                        ListenedMessage::Pr(m) => Some(m.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                pr.undeliver(&msgs)
-            }
-        }
-    }
-}
-
-/// Wait for undelivered messages matching `agent` in any of `targets`, waking when another
-/// delta commits to one of their databases.
-pub(crate) fn wait_for_messages(
-    targets: &[ListenTarget],
-    agent: Option<&str>,
-) -> Res<Vec<(usize, ListenedMessage)>> {
-    // Before looking, so that a message sent after looking is waited for.
-    let mut commits = db::Commits::new(targets.iter().map(|t| t.database().to_owned()))?;
-    loop {
-        let mut messages = vec![];
-        for (i, target) in targets.iter().enumerate() {
-            messages.extend(target.take_messages(agent)?.into_iter().map(|m| (i, m)));
-        }
-        if !messages.is_empty() {
-            return Ok(messages);
-        }
-        commits.wait()?;
-    }
-}
-
-/// How to answer a message to an agent on the PR `head` into `base`: by replying,
-/// local-only, in `thread`, or in any thread for a message about the whole PR. The agent's name
-/// is left for the agent to fill in.
-fn answer_markdown(head: &str, base: &str, thread: Option<&str>, to: Option<&str>) -> String {
-    let agent_name = to.unwrap_or("<your-name>");
-    match thread {
-        Some(thread) => format!(
-            "\nWhile you work, show your progress in the thread at each step, not only at the \
-             start, with what you have done so far, and what you are doing now, on stdin. Each \
-             progress replaces the last, and your reply replaces it:\n\n\
-             ```sh\n\
-             delta tui threads progress {thread} --head {head} --base {base} --agent {agent_name} <<'EOF'\n\
-             <your progress>\n\
-             EOF\n\
-             ```\n\
-             \nTo answer, reply in the thread, local-only, with the reply on stdin:\n\n\
-             ```sh\n\
-             delta tui threads reply {thread} --head {head} --base {base} --local --agent {agent_name} <<'EOF'\n\
-             <your reply>\n\
-             EOF\n\
-             ```\n"
-        ),
-        None => {
-            let target = format!("--head {head} --base {base}");
-            crate::threads::workspace::whole_answer_markdown(
-                &target,
-                &format!("{target} --local"),
-                agent_name,
-            )
-        }
-    }
-}
-
 /// Why a line comment can't be posted to GitHub, as GitHub takes a comment only on a line in its
 /// diff of the PR, which has 3 lines of context.
 pub(crate) const UNPUSHABLE: &str = "comments must be within 3 lines of a change";
@@ -3865,23 +3355,6 @@ impl Version {
     pub fn range(&self) -> String {
         format!("{}...{}", self.merge_base, self.head)
     }
-}
-
-/// A message from the reviewer to an agent.
-#[derive(Clone)]
-pub(crate) struct Message {
-    pub id: String,
-    pub from: String,
-    /// The PR's branch and base branch.
-    pub head: String,
-    pub base: String,
-    pub body: String,
-    /// The thread the message is about, if it is about one rather than the whole PR.
-    pub thread: Option<String>,
-    /// The specific agent this message is directed to, if any.
-    pub to: Option<String>,
-    /// The commits the PR's diff was of when the message was sent.
-    pub version: Version,
 }
 
 /// What is recorded about a local PR.
@@ -3909,22 +3382,6 @@ struct PrFile {
     /// Per-reviewer locally ticked walkthrough span keys (`<chapter_id>:<step_i>:<span_i>`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     walkthrough_viewed: BTreeMap<String, std::collections::BTreeSet<String>>,
-}
-
-/// The commits the PR's diff was of when `message` was sent.
-fn message_version(message: &StoredMessage) -> Res<Version> {
-    let oid = |id: &str| {
-        Oid::from_str(id).map_err(|e| {
-            Error::LocalPr(format!(
-                "Couldn't read message {}: {id} is not a commit id: {e}",
-                message.id
-            ))
-        })
-    };
-    Ok(Version {
-        head: oid(&message.commit)?,
-        merge_base: oid(&message.merge_base)?,
-    })
 }
 
 /// A GitHub PR, as a local PR's link to it records it.
@@ -4081,10 +3538,10 @@ impl Store {
         }
     }
 
-    fn target(&self) -> Target<'_> {
+    fn target(&self) -> Target {
         Target::Review {
-            head: &self.head,
-            base: &self.base,
+            head: self.head.clone(),
+            base: self.base.clone(),
         }
     }
 
@@ -4180,8 +3637,8 @@ impl Store {
         let path = db.path().to_owned();
         let sql = |e| db::sql_error(&path, e);
         let moved = Target::Review {
-            head: &self.head,
-            base,
+            head: self.head.clone(),
+            base: base.to_owned(),
         };
         db.write(|tx| {
             if moved.id(tx).map_err(sql)?.is_some() {
@@ -4250,8 +3707,8 @@ pub(crate) fn take_in_old_reviews(tx: &Transaction, dir: &Path) -> Res<()> {
             continue;
         }
         let target = Target::Review {
-            head: &file.head,
-            base: &file.base,
+            head: file.head.clone(),
+            base: file.base.clone(),
         };
         let id = target.id_or_insert(tx).map_err(|e| fail(e.to_string()))?;
         save_pr(tx, id, &file).map_err(|e| fail(e.to_string()))?;

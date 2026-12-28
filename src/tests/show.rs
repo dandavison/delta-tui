@@ -105,7 +105,7 @@ fn folding_all_leaves_the_commit_header_in_view() {
     commit(&ctx.dir, "firstfile", "testing\n");
     let mut app = show_head(&mut ctx);
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
 
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("Author:"), "{buffer}");

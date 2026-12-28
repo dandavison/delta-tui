@@ -17,7 +17,7 @@ impl std::fmt::Debug for DebugBuffer<'_> {
             let mut skip: usize = 0;
             for (x, c) in line.iter().enumerate() {
                 if skip == 0 {
-                    f.write_str(&c.symbol)?;
+                    f.write_str(self.0.symbol_at(x, y, c))?;
                 } else {
                     overwritten.push((x, &c.symbol));
                 }

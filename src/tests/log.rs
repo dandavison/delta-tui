@@ -376,7 +376,7 @@ fn a_log_of_patches_heads_each_file_with_its_stat_row() {
     let buffer = ctx.redact_buffer();
     assert!(!buffer.contains(" a.rs | 2 +-"), "{buffer}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains(" a.rs | 2 +-"), "{buffer}");
 }
@@ -560,18 +560,18 @@ fn folding_everything_in_a_log_of_patches_cycles_through_its_levels() {
     let mut ctx = setup_clone!();
     let mut app = log_of_patches(&mut ctx);
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("add b.rs"), "{buffer}");
     assert!(buffer.contains("b.rs"), "{buffer}");
     assert!(!buffer.contains("+beta"), "{buffer}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("commit "), "{buffer}");
     assert!(!buffer.contains("b.rs"), "{buffer}");
 
-    ctx.update(&mut app, keys("<backtab>"));
+    ctx.update(&mut app, keys("<shift+tab>"));
     let buffer = ctx.redact_buffer();
     assert!(buffer.contains("+alpha changed"), "{buffer}");
 }

@@ -154,7 +154,7 @@ fn assert_local_test_repo(repo: &git2::Repository, local_dir: &Path, remote_dir:
     assert!(head.starts_with(INITIAL_COMMIT), "{head}");
 
     let origin = repo.find_remote("origin").unwrap();
-    assert_eq!(origin.url(), Some(ORIGIN_URL));
+    assert_eq!(origin.url().unwrap(), ORIGIN_URL);
     assert_eq!(
         fs::canonicalize(local_dir.join(ORIGIN_URL)).unwrap(),
         fs::canonicalize(remote_dir).unwrap(),

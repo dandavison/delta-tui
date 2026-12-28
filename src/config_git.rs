@@ -13,7 +13,9 @@
 //! A table of named entries is a list whose items start with the name:
 //! `command = html {command} | aha`, `view = diff git diff {commit}...` and
 //! `feature-key = side-by-side S`. Where two items have the same name, the one
-//! of `[delta]`, or of the feature later in force, wins. A binding is
+//! of `[delta]`, or of the feature later in force, wins. An app is a table
+//! of such tables: `app = notion source notion-search --json {query}` sets the
+//! `source` of the app `notion`. A binding is
 //! `bind = root.quit q`, one key an item; a binding's keys are those of every
 //! item for it.
 //!
@@ -50,6 +52,13 @@ pub(crate) const AGENT_PROMPTS: &str = "general.agent_prompts";
 /// Where image commands are in gitu's config.
 pub(crate) const IMAGE_COMMANDS: &str = "general.image_commands";
 
+/// Where apps are in gitu's config.
+pub(crate) const APPS: &str = "general.apps";
+
+/// Where command models are in delta tui's default config. They are not read from the user's
+/// config, so they are not a setting.
+pub(crate) const MODELS: &str = "general.models";
+
 /// The setting a feature key is in git config.
 pub(crate) const FEATURE_KEY: &str = "feature-key";
 
@@ -57,10 +66,12 @@ pub(crate) const FEATURE_KEY: &str = "feature-key";
 pub(crate) const THEME: &str = "diff-renderer-theme";
 
 /// The settings that have no value by default, so are not in gitu's defaults.
-pub(crate) const UNSET_BY_DEFAULT: [&str; 3] = [
+pub(crate) const UNSET_BY_DEFAULT: [&str; 5] = [
     "general.alt_editor",
     "general.diff_renderer.theme",
+    "general.editor",
     "general.send_message_command",
+    "general.visit_command",
 ];
 
 /// The names gitu's styles would have that are delta's options.
@@ -84,6 +95,8 @@ pub(crate) enum Kind {
     List,
     /// A table of named entries: commands, views and feature keys.
     Table,
+    /// A table of named tables: apps, each a table of its parts.
+    Apps,
     Bindings,
 }
 
@@ -115,18 +128,24 @@ pub(crate) fn settings(defaults: &Figment) -> Vec<Setting> {
 fn general_settings(dict: &Dict, path: &mut Vec<String>, settings: &mut Vec<Setting>) {
     for (key, value) in dict {
         path.push(key.clone());
+        let at = path.join(".");
+        if at == MODELS {
+            path.pop();
+            continue;
+        }
         let tables = [
-            (COMMANDS, "command"),
-            (VIEWS, "view"),
-            (AGENT_PROMPTS, "agent-prompt"),
-            (IMAGE_COMMANDS, "image-command"),
-            (FEATURE_KEYS, FEATURE_KEY),
+            (COMMANDS, "command", Kind::Table),
+            (VIEWS, "view", Kind::Table),
+            (AGENT_PROMPTS, "agent-prompt", Kind::Table),
+            (IMAGE_COMMANDS, "image-command", Kind::Table),
+            (FEATURE_KEYS, FEATURE_KEY, Kind::Table),
+            (APPS, "app", Kind::Apps),
         ];
-        if let Some((_, name)) = tables.iter().find(|(at, _)| *at == path.join(".")) {
+        if let Some((_, name, kind)) = tables.iter().find(|(table, ..)| *table == at) {
             settings.push(Setting {
                 name: (*name).to_owned(),
                 path: path.clone(),
-                kind: Kind::Table,
+                kind: *kind,
             });
         } else if let Value::Dict(_, dict) = value {
             general_settings(dict, path, settings);
@@ -195,9 +214,12 @@ pub(crate) fn read(
     defaults: &Figment,
 ) -> Res<Dict> {
     let settings = settings(defaults);
-    let (lists, singles): (Vec<&Setting>, Vec<&Setting>) = settings
-        .iter()
-        .partition(|setting| matches!(setting.kind, Kind::List | Kind::Table | Kind::Bindings));
+    let (lists, singles): (Vec<&Setting>, Vec<&Setting>) = settings.iter().partition(|setting| {
+        matches!(
+            setting.kind,
+            Kind::List | Kind::Table | Kind::Apps | Kind::Bindings
+        )
+    });
     let single_names: Vec<&str> = singles
         .iter()
         .map(|setting| setting.name.as_str())
@@ -231,6 +253,16 @@ pub(crate) fn read(
                     let mut path = setting.path.clone();
                     path.push(entry.to_owned());
                     insert(&mut config, &path, Value::from(rest.to_owned()));
+                }
+            }
+            Kind::Apps => {
+                for value in values {
+                    let (app, rest) = named(&value, &setting.name)?;
+                    let (part, part_value) = named(rest, &setting.name)?;
+                    let mut path = setting.path.clone();
+                    path.push(app.to_owned());
+                    path.push(part.to_owned());
+                    insert(&mut config, &path, Value::from(part_value.to_owned()));
                 }
             }
             Kind::Bindings => {

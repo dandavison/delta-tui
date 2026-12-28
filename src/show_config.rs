@@ -16,7 +16,7 @@ use crate::{
 };
 use figment::{
     Figment,
-    providers::{Format, Serialized, Toml},
+    providers::Serialized,
     value::{Dict, Value},
 };
 use std::{collections::HashMap, path::Path, sync::LazyLock};
@@ -123,7 +123,7 @@ struct Documented {
 /// gitu's defaults, parsed. A figment parses its TOML again for each value found in it, so this
 /// is parsed once and the figments are made from it.
 fn parsed_defaults() -> Res<Value> {
-    Figment::from(Toml::string(DEFAULT_CONFIG))
+    crate::config::defaults()
         .extract()
         .map_err(|error| Error::Config(Box::new(error)))
 }
@@ -310,6 +310,17 @@ fn descriptions(defaults: &str) -> HashMap<String, String> {
             .and_then(|line| line.strip_suffix(']'))
         {
             section = name.to_owned();
+            // A comment over a table describes it, and the table of such tables it is in, as
+            // over `[general.apps.files]` it describes the setting of every app.
+            if !comment.is_empty() {
+                let description = comment.join("\n");
+                if let Some((parent, _)) = name.rsplit_once('.') {
+                    descriptions
+                        .entry(parent.to_owned())
+                        .or_insert_with(|| description.clone());
+                }
+                descriptions.insert(name.to_owned(), description);
+            }
             comment.clear();
             run = None;
         } else if let Some(key) = setting_of(line) {
@@ -352,6 +363,16 @@ fn strings(value: Option<Value>, kind: Kind, name: &str) -> Res<Vec<String>> {
         (Kind::Table, Value::Dict(_, table)) => table
             .iter()
             .filter_map(|(entry, value)| Some(format!("{entry} {}", scalar(value)?)))
+            .collect(),
+        (Kind::Apps, Value::Dict(_, apps)) => apps
+            .iter()
+            .flat_map(|(app, parts)| match parts {
+                Value::Dict(_, parts) => parts
+                    .iter()
+                    .filter_map(|(part, value)| Some(format!("{app} {part} {}", scalar(value)?)))
+                    .collect(),
+                _ => vec![],
+            })
             .collect(),
         (Kind::Bindings, Value::Dict(_, menus)) => bindings(menus),
         _ => return Err(unexpected()),

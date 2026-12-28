@@ -1,6 +1,6 @@
 use super::Screen;
 use crate::items::RenderParams;
-use crate::{Res, config::Config, items, items::RenderedRow, menu::Menu, rebase_todo::RebaseTodo};
+use crate::{Res, items, items::RenderedRow, menu::Menu, rebase_todo::RebaseTodo};
 use git2::Repository;
 use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 
@@ -8,7 +8,6 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc, sync::Arc};
 type CommitRows = Result<HashMap<String, Vec<Rc<RenderedRow>>>, String>;
 
 pub(crate) fn create(
-    config: Arc<Config>,
     repo: Rc<Repository>,
     params: RenderParams,
     todo: Rc<RefCell<RebaseTodo>>,
@@ -19,7 +18,6 @@ pub(crate) fn create(
     let revs = todo.borrow().revs();
 
     let mut screen = Screen::new(
-        config,
         params,
         Box::new(move |params: RenderParams| {
             // The config in force when the rows are built, which follows the features in force.

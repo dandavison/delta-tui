@@ -364,3 +364,25 @@ fn i_on_a_comment_draws_its_code_blocks_as_images() {
     assert_eq!(image[0].x, column_of(&screen, "before"), "{screen}");
     assert_eq!(image[0].rows, 3, "{screen}");
 }
+
+/// An image is drawn again after a finder opened over it closes: the finder's rows erased it.
+#[test]
+fn an_image_is_drawn_again_after_a_finder_over_it_closes() {
+    let mut ctx = setup_clone!();
+    png(&ctx, "doc/pic.png", 100, 60);
+    ctx.config().general.inline_images = crate::config::InlineImages::Sixel;
+    let mut app = open(
+        &mut ctx,
+        "doc.md",
+        "# Doc\n\n![diagram](doc/pic.png)\nafter\n",
+    );
+    let shown = images(&ctx);
+    assert_eq!(shown.len(), 1);
+
+    ctx.update(&mut app, keys(","));
+    ctx.finder();
+    ctx.update(&mut app, keys("<esc>"));
+
+    let screen = ctx.redact_buffer();
+    assert_eq!(images(&ctx), shown, "{screen}");
+}

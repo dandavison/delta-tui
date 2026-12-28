@@ -1,7 +1,7 @@
 //! Every operation a key can be bound to, by menu: its keys, its name in
 //! config, what it does, and, if the user set its keys, the default keys.
 
-use std::{rc::Rc, sync::Arc};
+use std::rc::Rc;
 
 use itertools::Itertools;
 use unicode_width::UnicodeWidthStr;
@@ -16,11 +16,10 @@ use crate::{
     style::Style,
 };
 
-pub(crate) fn create(config: Arc<Config>, params: RenderParams) -> Res<Screen> {
+pub(crate) fn create(params: RenderParams) -> Res<Screen> {
     Screen::new(
-        Arc::clone(&config),
         params,
-        Box::new(move |_params: RenderParams| Ok(items(&config))),
+        Box::new(|params: RenderParams| Ok(items(&params.config))),
     )
 }
 

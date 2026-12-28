@@ -499,7 +499,7 @@ fn adds_each_directory() -> bool {
 }
 
 fn open(git_dir: &Path, workdir: &Path) -> Result<Repository, git2::Error> {
-    let repo = Repository::open(git_dir)?;
+    let mut repo = Repository::open(git_dir)?;
     repo.set_workdir(workdir, false)?;
     Ok(repo)
 }

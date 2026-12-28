@@ -2,13 +2,13 @@ use std::{process::Command, rc::Rc};
 
 use crate::{
     Res,
-    app::{App, PromptParams, State},
-    item_data::{ItemData, Rev},
+    app::{App, PromptParams},
+    item_data::Rev,
     menu::arg::Arg,
     term::Term,
 };
 
-use super::{Action, OpTrait, selected_rev};
+use super::Action;
 
 pub(crate) fn init_args() -> Vec<Arg> {
     vec![
@@ -20,67 +20,46 @@ pub(crate) fn init_args() -> Vec<Arg> {
     ]
 }
 
-pub(crate) struct RevertAbort;
-impl OpTrait for RevertAbort {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let mut cmd = Command::new("git");
-            cmd.args(["revert", "--abort"]);
-            app.run_cmd_interactive(term, cmd)?;
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Abort".into()
-    }
+pub(crate) fn revert_abort() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let mut cmd = Command::new("git");
+        cmd.args(["revert", "--abort"]);
+        app.run_cmd_interactive(term, cmd)?;
+        Ok(())
+    }))
 }
 
-pub(crate) struct RevertContinue;
-impl OpTrait for RevertContinue {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(|app: &mut App, term: &mut Term| {
-            let mut cmd = Command::new("git");
-            cmd.args(["revert", "--continue"]);
-            app.run_cmd_interactive(term, cmd)?;
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Continue".into()
-    }
+pub(crate) fn revert_continue() -> Option<Action> {
+    Some(Rc::new(|app: &mut App, term: &mut Term| {
+        let mut cmd = Command::new("git");
+        cmd.args(["revert", "--continue"]);
+        app.run_cmd_interactive(term, cmd)?;
+        Ok(())
+    }))
 }
 
-pub(crate) struct RevertCommit;
-impl OpTrait for RevertCommit {
-    fn get_action(&self, _target: &ItemData, _screen: &crate::screen::Screen) -> Option<Action> {
-        Some(Rc::new(move |app: &mut App, term: &mut Term| {
-            let commit = app.prompt(
-                term,
-                &PromptParams {
-                    prompt: "Revert commit".into(),
-                    create_default_value: Box::new(|app| {
-                        selected_rev(app)
-                            .as_ref()
-                            .map(Rev::shorthand)
-                            .map(String::from)
-                    }),
-                    ..Default::default()
-                },
-            )?;
+pub(crate) fn revert_commit() -> Option<Action> {
+    Some(Rc::new(move |app: &mut App, term: &mut Term| {
+        let commit = app.prompt(
+            term,
+            &PromptParams {
+                prompt: "Revert commit".into(),
+                create_default_value: Box::new(|app| {
+                    app.selected_rev()
+                        .as_ref()
+                        .map(Rev::shorthand)
+                        .map(String::from)
+                }),
+                ..Default::default()
+            },
+        )?;
 
-            revert_commit(app, term, &commit)?;
-            Ok(())
-        }))
-    }
-
-    fn display(&self, _state: &State) -> String {
-        "Revert commit(s)".into()
-    }
+        run_revert_commit(app, term, &commit)?;
+        Ok(())
+    }))
 }
 
-fn revert_commit(app: &mut App, term: &mut Term, input: &str) -> Res<()> {
+fn run_revert_commit(app: &mut App, term: &mut Term, input: &str) -> Res<()> {
     let mut cmd = Command::new("git");
     cmd.args(["revert"]);
     cmd.args(app.state.pending_menu.as_ref().unwrap().args());

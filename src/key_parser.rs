@@ -41,6 +41,16 @@ fn as_received(modifiers: KeyModifiers, key: KeyCode) -> (KeyModifiers, KeyCode)
     }
 }
 
+/// The key a terminal sends for `key` pressed with `modifiers`: shift+tab
+/// arrives as backtab, with shift still set.
+#[cfg(test)]
+fn as_sent(modifiers: KeyModifiers, key: KeyCode) -> (KeyModifiers, KeyCode) {
+    match key {
+        KeyCode::Tab if modifiers.contains(KeyModifiers::SHIFT) => (modifiers, KeyCode::BackTab),
+        _ => (modifiers, key),
+    }
+}
+
 /// Parse a string of keys that lack '+' delimiters into [`KeyModifiers`] and
 /// [`KeyCode`]s. This function is intended to be used only in tests.
 #[cfg(test)]
@@ -58,7 +68,9 @@ pub(crate) fn parse_test_keys(input: &str) -> IResult<&str, Vec<(KeyModifiers, K
                 char('<'),
                 map(
                     (opt(parse_modifiers), opt(char('+')), parse_normal_key),
-                    |(modifiers, _, key)| vec![(modifiers.unwrap_or(KeyModifiers::NONE), key)],
+                    |(modifiers, _, key)| {
+                        vec![as_sent(modifiers.unwrap_or(KeyModifiers::NONE), key)]
+                    },
                 ),
                 char('>'),
             ),
@@ -168,7 +180,6 @@ fn parse_special_key(input: &str) -> IResult<&str, KeyCode> {
             map(tag("pagedown"), |_| KeyCode::PageDown),
             map(tag("space"), |_| KeyCode::Char(' ')),
             map(tag("tab"), |_| KeyCode::Tab),
-            map(tag("backtab"), |_| KeyCode::BackTab),
             map(tag("delete"), |_| KeyCode::Delete),
             map(tag("insert"), |_| KeyCode::Insert),
             map(tag("esc"), |_| KeyCode::Esc),
