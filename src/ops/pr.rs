@@ -1283,43 +1283,43 @@ fn route_message(
     ask_sessions(app, term, recipients, routed)
 }
 
-/// Ask what session to start each agent of `recipients` from that has none, then do `routed`.
+/// Ask what session to start each agent of `recipients` from that has none, which says which agent
+/// to start where it may be any of several, then do `routed`.
 fn ask_sessions(
     app: &mut App,
     term: &mut Term,
-    mut recipients: Vec<Recipient>,
+    recipients: Vec<Recipient>,
     routed: Routed,
 ) -> Res<()> {
-    let asked = recipients.iter_mut().find_map(|recipient| match recipient {
-        Recipient::Started {
-            name,
-            session: session @ None,
-            ..
-        } => Some((name.clone(), session)),
-        _ => None,
-    });
-    let Some((name, session)) = asked else {
+    let asked = recipients
+        .iter()
+        .enumerate()
+        .find_map(|(i, recipient)| match recipient {
+            Recipient::Started {
+                name,
+                command,
+                session: None,
+            } => Some((i, [(name.clone(), command.clone())].into())),
+            Recipient::OneOf(agents) => Some((i, agents.clone())),
+            _ => None,
+        });
+    let Some((i, agents)): Option<(usize, std::collections::BTreeMap<String, String>)> = asked
+    else {
         return routed(app, term, Route::Agents(recipients));
     };
-    let start_from = |answer: &str| match answer.trim() {
-        NEW_SESSION => Session::New,
-        id => Session::CopyOf(id.to_owned()),
-    };
+    let names: Vec<&str> = agents.keys().map(String::as_str).collect();
     if let Some(session_app) = app.state.config.general.session_app.clone() {
+        let names = names.join(" ");
         let chosen = Rc::new(move |app: &mut App, term: &mut Term, answer: String| {
             let mut recipients = recipients.clone();
-            let session = recipients.iter_mut().find_map(|recipient| match recipient {
-                Recipient::Started {
-                    session: session @ None,
-                    ..
-                } => Some(session),
-                _ => None,
-            });
-            *session.expect("one was asked for") = Some(start_from(&answer));
+            recipients[i] = session_chosen(&answer, &agents)?;
             ask_sessions(app, term, recipients, Rc::clone(&routed))
         });
-        return crate::pipeline_app::choose_session(app, term, &session_app, &name, chosen);
+        return crate::pipeline_app::choose_session(app, term, &session_app, &names, chosen);
     }
+    let [name] = names[..] else {
+        return Err(crate::threads::messages::which_agent(names));
+    };
     let answer = app.prompt(
         term,
         &PromptParams {
@@ -1328,8 +1328,46 @@ fn ask_sessions(
             ..Default::default()
         },
     )?;
-    *session = Some(start_from(&answer));
+    let mut recipients = recipients;
+    recipients[i] = session_chosen(&answer, &agents)?;
     ask_sessions(app, term, recipients, routed)
+}
+
+/// The agent to start, of `agents`, as `answer` says: a session's id or `new`, then the agent's
+/// name, which is needed only if there are several.
+fn session_chosen(
+    answer: &str,
+    agents: &std::collections::BTreeMap<String, String>,
+) -> Res<Recipient> {
+    let error = |why: String| Err(Error::Threads(format!("Couldn't start an agent: {why}")));
+    let mut words = answer.split_whitespace();
+    let (session, name) = match (words.next(), words.next(), words.next()) {
+        (Some(session), name, None) => (session, name),
+        _ => return error(format!("'{answer}' is not a session")),
+    };
+    let name = match name {
+        Some(name) => name,
+        None if agents.len() == 1 => agents.keys().next().expect("there is one"),
+        None => {
+            return error(
+                "session-app's choose key has to give the session's agent after its id".to_owned(),
+            );
+        }
+    };
+    let Some(command) = agents.get(name) else {
+        return error(format!(
+            "session {session} is {name}'s, which isn't one of {}",
+            agents.keys().cloned().collect::<Vec<_>>().join(", ")
+        ));
+    };
+    Ok(Recipient::Started {
+        name: name.to_owned(),
+        command: command.clone(),
+        session: Some(match session {
+            NEW_SESSION => Session::New,
+            id => Session::CopyOf(id.to_owned()),
+        }),
+    })
 }
 
 /// What an agent is started from if no session is given.

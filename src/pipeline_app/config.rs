@@ -25,9 +25,9 @@ pub(crate) const PARTS: [&str; 6] = [
     "preview",
 ];
 
-/// What the pipeline of an app that chooses a session contains where the name of the agent being
-/// started goes.
-const AGENT: &str = "{agent}";
+/// What the pipeline of an app that chooses a session contains where the names of the agents that
+/// may be started go: one word, with spaces between them.
+const AGENTS: &str = "{agents}";
 
 #[derive(Clone, Debug)]
 pub(crate) struct PipelineAppConfig {
@@ -210,16 +210,17 @@ impl PipelineAppConfig {
         })
     }
 
-    /// The app with its pipeline for `agent`, or what is wrong if it is for one and none is given.
-    pub(crate) fn for_agent(mut self, agent: Option<&str>) -> Result<Self, String> {
-        if self.pipeline.contains(AGENT) {
-            let Some(agent) = agent else {
+    /// The app with its pipeline for `agents`, or what is wrong if it is for some and none are
+    /// given.
+    pub(crate) fn for_agents(mut self, agents: Option<&str>) -> Result<Self, String> {
+        if self.pipeline.contains(AGENTS) {
+            let Some(agents) = agents else {
                 return Err(format!(
-                    "{} lists an agent's sessions: delta tui opens it when it starts an agent",
+                    "{} lists agents' sessions: delta tui opens it when it starts an agent",
                     self.name
                 ));
             };
-            self.pipeline = self.pipeline.replace(AGENT, &shell_words::quote(agent));
+            self.pipeline = self.pipeline.replace(AGENTS, &shell_words::quote(agents));
         }
         Ok(self)
     }

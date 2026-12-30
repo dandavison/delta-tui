@@ -319,17 +319,18 @@ impl Messages {
             Route::Agents(recipients) => recipients
                 .into_iter()
                 .map(|recipient| match recipient {
-                    Recipient::Listener(to) => (to, None),
+                    Recipient::Listener(to) => Ok((to, None)),
+                    Recipient::OneOf(agents) => Err(which_agent(agents.keys().map(String::as_str))),
                     Recipient::Started {
                         name,
                         command,
                         session,
-                    } => (
+                    } => Ok((
                         Some(name),
                         Some(Run::Agent(command, session.unwrap_or(Session::New))),
-                    ),
+                    )),
                 })
-                .collect(),
+                .collect::<Res<_>>()?,
         };
         let threads = match copies.iter().any(|(_, run)| run.is_some()) {
             true => threads_markdown()?,
@@ -500,7 +501,8 @@ impl Messages {
     /// agent in the thread, if delta tui started it; or else the only agent connected, or if none
     /// is, the only one of `agents`, those delta tui can start, by name; or else, of several, the
     /// one that last wrote in the thread or was last sent a message about it. With none to be had,
-    /// it is for whichever listens first. A message that could be for several is refused.
+    /// it is for whichever listens first. One that several connected could answer is refused; which
+    /// of several to start is for the person to say.
     pub fn recipients(
         &self,
         body: &str,
@@ -547,13 +549,19 @@ impl Messages {
         {
             return Ok(vec![recipient(wrote)]);
         }
+        // Not those working that delta tui can start: it starts them again, for another thread.
         let mut names: Vec<Option<String>> = vec![];
         for agent in self.connected_to(&stored)? {
-            if !names.contains(&agent.name) {
+            let startable = agent
+                .name
+                .as_ref()
+                .is_some_and(|name| agents.contains_key(name));
+            if !names.contains(&agent.name) && (agent.listening || !startable) {
                 names.push(agent.name);
             }
         }
-        if names.is_empty() {
+        let to_start = names.is_empty();
+        if to_start {
             names = agents.keys().cloned().map(Some).collect();
         }
         if names.len() < 2 {
@@ -571,15 +579,12 @@ impl Messages {
         {
             return Ok(vec![recipient(name)]);
         }
-        let mentions: Vec<String> = names
-            .iter()
-            .map(|name| format!("@{}", name.as_deref().unwrap_or(UNNAMED)))
-            .collect();
-        let (last, rest) = mentions.split_last().expect("there are several");
-        Err(Error::Threads(format!(
-            "Couldn't send: start the message with {} or {last}, as several agents could answer it",
-            rest.join(", ")
-        )))
+        if to_start {
+            return Ok(vec![Recipient::OneOf(agents.clone())]);
+        }
+        Err(which_agent(
+            names.iter().map(|name| name.as_deref().unwrap_or(UNNAMED)),
+        ))
     }
 
     /// The messages for `agent` that no `listen` has printed, marked printed, and as being for
@@ -1199,6 +1204,18 @@ pub(crate) enum Recipient {
         command: String,
         session: Option<Session>,
     },
+    /// Whichever of these agents, by name with their commands, the person starts.
+    OneOf(BTreeMap<String, String>),
+}
+
+/// The error for a message that could be for any of the agents `names`.
+pub(crate) fn which_agent<'a>(names: impl IntoIterator<Item = &'a str>) -> Error {
+    let mentions: Vec<String> = names.into_iter().map(|name| format!("@{name}")).collect();
+    let (last, rest) = mentions.split_last().expect("there are several");
+    Error::Threads(format!(
+        "Couldn't send: start the message with {} or {last}, as several agents could answer it",
+        rest.join(", ")
+    ))
 }
 
 /// What is started for a copy of a message.

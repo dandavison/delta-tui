@@ -33,17 +33,17 @@ pub(crate) fn open_app(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
     Ok(())
 }
 
-/// Open the app `name`, as [`open_app`] does, for the person to choose a session of `agent`'s; it
-/// does `chosen` with what one of its `choose` keys gives.
+/// Open the app `name`, as [`open_app`] does, for the person to choose a session of one of
+/// `agents`, their names with spaces between them; it does `chosen` with what one of its `choose` keys gives.
 pub(crate) fn choose_session(
     app: &mut App,
     term: &mut Term,
     name: &str,
-    agent: &str,
+    agents: &str,
     chosen: Chosen,
 ) -> Res<()> {
     let size = term.size().map_err(crate::error::Error::Term)?;
-    match pipeline_app_screen(app, size, name, Some(agent), None) {
+    match pipeline_app_screen(app, size, name, Some(agents), None) {
         Ok(mut screen) => {
             if let Some(pipeline_app) = &mut screen.pipeline_app {
                 pipeline_app.chosen = Some(chosen);
@@ -65,19 +65,19 @@ pub(crate) enum Given {
 }
 
 /// A screen of the app `name` in a terminal of `size`, its source run in the project's
-/// root, or what is wrong. A session of `agent`'s is to be chosen in it, if given. What is
+/// root, or what is wrong. A session of one of `agents` is to be chosen in it, if given. What is
 /// `given` is listed instead of the app's source.
 pub(crate) fn pipeline_app_screen(
     app: &App,
     size: (u16, u16),
     name: &str,
-    agent: Option<&str>,
+    agents: Option<&str>,
     given: Option<Given>,
 ) -> Result<Screen, String> {
     let Some(parts) = app.state.config.general.apps.get(name) else {
         return Err(format!("There is no pipeline app called {name}"));
     };
-    let definition = config::PipelineAppConfig::parse(name, parts)?.for_agent(agent)?;
+    let definition = config::PipelineAppConfig::parse(name, parts)?.for_agents(agents)?;
     let root = app.state.workspace_root().map_err(|e| e.to_string())?;
     let reading = match definition.items {
         config::Items::Json => list::Reading::Json,
