@@ -79,6 +79,7 @@ mod search;
 mod show;
 mod show_config;
 mod stage;
+mod started_agents;
 mod stash;
 mod status;
 mod storage;

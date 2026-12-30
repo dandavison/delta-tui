@@ -190,6 +190,10 @@ pub struct GeneralConfig {
     /// line.
     #[serde(default)]
     pub visit_command: Option<String>,
+    /// Agents delta tui starts, by name, each a shell command that speaks the Agent Client
+    /// Protocol on its stdin and stdout (see [`crate::threads::acp`]).
+    #[serde(default)]
+    pub agents: BTreeMap<String, String>,
     /// Named prompts for agents, offered by `@@` and bindable via `feature-key`. A value starting
     /// with `@` reads the prompt from that file path at send time.
     #[serde(default)]
@@ -1459,6 +1463,23 @@ mod tests {
                     "walkthrough".to_string(),
                     "@~/prompts/walkthrough.md".to_string()
                 ),
+            ]
+        );
+    }
+
+    #[test]
+    fn git_config_sets_agents_by_name() {
+        let config = configured(
+            "",
+            "[delta]\n\
+             \tagent = claude claude-agent-acp\n\
+             \tagent = agy agy acp\n",
+        );
+        assert_eq!(
+            config.general.agents.into_iter().collect::<Vec<_>>(),
+            [
+                ("agy".to_string(), "agy acp".to_string()),
+                ("claude".to_string(), "claude-agent-acp".to_string()),
             ]
         );
     }

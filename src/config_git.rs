@@ -53,6 +53,9 @@ pub(crate) const VIEWS: &str = "general.views";
 /// Where canned agent prompts are in gitu's config.
 pub(crate) const AGENT_PROMPTS: &str = "general.agent_prompts";
 
+/// Where the agents delta tui starts are in gitu's config.
+pub(crate) const AGENTS: &str = "general.agents";
+
 /// Where image commands are in gitu's config.
 pub(crate) const IMAGE_COMMANDS: &str = "general.image_commands";
 
@@ -149,6 +152,7 @@ fn general_settings(dict: &Dict, path: &mut Vec<String>, settings: &mut Vec<Sett
         let tables = [
             (COMMANDS, "command", Kind::Table),
             (VIEWS, "view", Kind::Table),
+            (AGENTS, "agent", Kind::Table),
             (AGENT_PROMPTS, "agent-prompt", Kind::Table),
             (IMAGE_COMMANDS, "image-command", Kind::Table),
             (FEATURE_KEYS, FEATURE_KEY, Kind::Table),

@@ -210,6 +210,25 @@ views = {}
 #       agent-prompt = walkthrough @~/prompts/walkthrough.md
 agent_prompts = {}
 
+# Coding agents, by name, that delta tui starts to answer a message (`@`, or `@@`
+# in the comment box) when no agent is listening for it, or when the message
+# mentions the agent, as `@claude`. The command is a shell command, run in the
+# repository's root, that speaks the Agent Client Protocol (ACP) on its stdin and
+# stdout. delta tui asks for the id of a session of the agent's to start from,
+# which it copies, leaving the session as it is; with none given, the agent starts
+# a new one. Later messages in the thread continue the copy. The agent runs for
+# one answer at a time, and `ctrl+c` stops it. What it may do is up to its own
+# settings: what it asks permission for is refused. Not used if
+# `send_message_command` is set. In git config:
+#   [delta]
+#       agent = claude claude-agent-acp
+#       agent = agy agy acp
+#       agent = codex codex-acp
+#       agent = copilot copilot --acp
+#       agent = cloud ssh my-server claude-agent-acp
+# An agent on another machine works in a checkout there at the same path as here.
+agents = {}
+
 # Shell commands, by a fenced code block's language, that turn the block into an
 # image drawn in its place in a markdown file's view or a comment, when
 # `inline_images` is on and `toggle_image` is pressed on the block, or on the
