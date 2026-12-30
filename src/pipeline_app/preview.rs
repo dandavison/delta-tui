@@ -227,17 +227,17 @@ impl Preview {
 
     /// Show `wanted`: as it is if it is still current, from the cache if that is, or else
     /// rendered on another thread, unless it is being rendered already. With nothing wanted, show
-    /// nothing. A preview being rendered for another item is no longer waited for.
+    /// nothing. A preview being rendered for another item is no longer waited for. Returns whether
+    /// what is shown changed.
     pub(crate) fn show(
         &mut self,
         wanted: Option<Wanted>,
         repo: Option<&Rc<git2::Repository>>,
         params: &RenderParams,
-    ) {
+    ) -> bool {
         let Some(wanted) = wanted else {
-            self.shown = None;
             self.pending = None;
-            return;
+            return self.shown.take().is_some();
         };
         let now = match &wanted {
             Wanted::File { path, .. } => stamp(&self.root.join(path)),
@@ -255,21 +255,22 @@ impl Preview {
             .is_some_and(|shown| shown.wanted == wanted && shown.stamp == now && !shown.stale)
         {
             self.pending = None;
-            return;
+            return false;
         }
         if let Some(made) = self.cache.get(&wanted).filter(|made| made.stamp == now) {
             self.shown = Some(shown(view(made.content.clone(), &wanted, repo, params)));
             self.pending = None;
-            return;
+            return true;
         }
         if self
             .pending
             .as_ref()
             .is_some_and(|pending| pending.wanted == wanted && pending.stamp == now)
         {
-            return;
+            return false;
         }
         self.render(wanted, now, repo, params);
+        false
     }
 
     /// Render `wanted`, of a file as it was at `now`, on another thread, in place of any being

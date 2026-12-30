@@ -571,7 +571,11 @@ pub(crate) fn update(app: &mut App, term: &Term, settled: bool) -> Res<()> {
     let params = preview_params(app, size);
     let repo: Option<Rc<git2::Repository>> = app.state.repo.clone();
     let pipeline_app = pipeline_app_mut(app).unwrap();
-    let busy = pipeline_app.list.is_busy();
+    // Whether something shown may change without an event: what is waited for before this update,
+    // so that what its end changes is drawn, or after it. A list not yet matched is one.
+    let changing =
+        |pipeline_app: &PipelineApp| pipeline_app.is_waiting() || !pipeline_app.list.is_settled();
+    let was_changing = changing(pipeline_app);
     if settled {
         pipeline_app.run_if_due(false);
     }
@@ -584,10 +588,8 @@ pub(crate) fn update(app: &mut App, term: &Term, settled: bool) -> Res<()> {
     let arrived = pipeline_app
         .preview
         .take_arrived(wanted.as_ref(), repo.as_ref(), &params);
-    if settled {
-        pipeline_app.preview.show(wanted, repo.as_ref(), &params);
-    }
-    if arrived || settled || busy {
+    let shown = settled && pipeline_app.preview.show(wanted, repo.as_ref(), &params);
+    if arrived || shown || was_changing || changing(pipeline_app) {
         app.stage_redraw();
     }
     Ok(())
