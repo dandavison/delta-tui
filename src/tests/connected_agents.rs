@@ -169,13 +169,13 @@ fn a_comment_box_stays_when_its_message_could_be_for_several_agents() {
     wait_for_listeners(&ctx.dir, 2);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("RR/new<enter>ilook@@"));
+    ctx.update(&mut app, keys("RR/new<enter>ilook @@"));
 
     let screen = screen_text(&ctx);
     assert!(screen.contains("@claude or @codex"), "{screen}");
     assert!(app.screen().threads().unwrap().editor.borrow().is_some());
     assert!(review_cli(&ctx.dir, &["show"]).find("look").is_none());
-    ctx.update(&mut app, keys(" @claude @codex@@"));
+    ctx.update(&mut app, keys("@claude @codex@@"));
     assert!(app.screen().threads().unwrap().editor.borrow().is_none());
     listened(claude);
     listened(codex);
@@ -233,6 +233,7 @@ fn a_threads_top_shows_its_agent() {
     review_cli_with_input(&ctx.dir, &["reply", &thread, "--agent", "claude"], "ok").unwrap();
     let listen = listen_args_in_background(&ctx.dir, &["--agent", "claude"]);
     wait_for_listeners(&ctx.dir, 1);
+    app.screen().threads().unwrap().now.set(None);
     ctx.update(&mut app, keys("gr"));
     assert!(top(&ctx).contains("claude: listening"), "{}", top(&ctx));
 
@@ -307,4 +308,24 @@ fn the_status_screen_and_summary_show_an_agent_while_it_works() {
     ctx.update(&mut app, keys("gr"));
     let screen = screen_text(&ctx);
     assert!(!screen.contains("Connected agents"), "{screen}");
+}
+
+/// A message about the whole review is not about a thread started after an agent took it, which
+/// the agent was not given.
+#[test]
+fn a_thread_started_after_an_agent_took_a_message_doesnt_show_the_agent() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>gg@look<enter>"));
+    review_cli(&ctx.dir, &["listen", "--agent", "claude"]);
+    ctx.update(&mut app, keys("gr"));
+    let top = row(&ctx, "CI [");
+    assert!(top.contains("claude: working"), "{top}");
+
+    ctx.update(&mut app, keys("gg/@@ -0,0<enter>jilater<ctrl+s>"));
+
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("later"), "{screen}");
+    assert_eq!(screen.matches("claude: working").count(), 1, "{screen}");
 }

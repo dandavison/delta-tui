@@ -1,6 +1,7 @@
 //! Line-anchored comment threads on workspace files and PRs: threads under the lines they are on,
 //! an inline comment editor, `@` messaging to agents, and optional PR state layered on top.
 
+pub(crate) mod agents;
 pub(crate) mod db;
 pub(crate) mod messages;
 pub(crate) mod store;
@@ -265,38 +266,17 @@ pub(crate) enum AgentWork {
 
 /// What agents are doing about `thread`, from the messages in `working`. A message about the whole
 /// PR or workspace is about each unresolved thread whose last comment, other than an agent's
-/// unfinished one, is the person's. A message stops counting once an agent it could be for (the
-/// one it is addressed to, or any agent if it is addressed to none) comments in the thread after
-/// it, other than with its progress: an agent's reply marks the messages it was given done, but a
-/// message can also be answered without having been given, or before replies marked messages
-/// done. Working on a message counts for more than one waiting: a message sent while an agent
-/// works waits for it to listen again.
+/// unfinished one, is the person's, and was there when an agent took the message. A message stops
+/// counting once an agent it could be for (the one it is addressed to, or any agent if it is
+/// addressed to none) comments in the thread after it, other than with its progress: an agent's
+/// reply marks the messages it was given done, but a message can also be answered without having
+/// been given, or before replies marked messages done. Working on a message counts for more than
+/// one waiting: a message sent while an agent works waits for it to listen again.
 pub(crate) fn agent_work(thread: &Thread, working: &[Working]) -> Option<AgentWork> {
-    let open = working.iter().filter(|m| {
-        let about = match &m.thread {
-            Some(id) => *id == thread.id,
-            None => {
-                !thread.resolved
-                    && thread
-                        .comments
-                        .iter()
-                        .rfind(|c| !c.unfinished)
-                        .is_some_and(|c| c.editable && c.agent.is_none())
-            }
-        };
-        let answered = thread
-            .comments
-            .iter()
-            .any(|c| for_message(c, m) && !c.unfinished && c.created_at > m.since);
-        about && !answered
-    });
+    let open = open_messages(thread, working);
     let (given, waiting): (Vec<&Working>, Vec<&Working>) = open.partition(|m| m.delivered);
     if let Some(latest) = given.into_iter().max_by_key(|m| m.since) {
-        let progress = thread
-            .comments
-            .iter()
-            .filter(|c| for_message(c, latest) && c.unfinished && c.created_at >= latest.since)
-            .max_by_key(|c| c.created_at);
+        let progress = progress_on(thread, latest);
         return Some(AgentWork::Working {
             since: latest.since,
             active: progress.map_or(latest.since, |c| c.created_at),
@@ -307,6 +287,96 @@ pub(crate) fn agent_work(thread: &Thread, working: &[Working]) -> Option<AgentWo
         .into_iter()
         .min_by_key(|m| m.since)
         .map(|m| AgentWork::Waiting { since: m.since })
+}
+
+/// The messages in `working` that are about `thread` and not answered in it, as [`agent_work`]
+/// says.
+fn open_messages<'a>(
+    thread: &'a Thread,
+    working: &'a [Working],
+) -> impl Iterator<Item = &'a Working> {
+    working.iter().filter(|m| {
+        let about = match &m.thread {
+            Some(id) => *id == thread.id,
+            None => {
+                !thread.resolved
+                    && thread
+                        .comments
+                        .iter()
+                        .rfind(|c| !c.unfinished)
+                        .is_some_and(|c| {
+                            // An agent is given the comments there are when it takes the message.
+                            c.editable
+                                && c.agent.is_none()
+                                && (!m.delivered || c.created_at <= m.since)
+                        })
+            }
+        };
+        let answered = thread
+            .comments
+            .iter()
+            .any(|c| for_message(c, m) && !c.unfinished && c.created_at > m.since);
+        about && !answered
+    })
+}
+
+/// The latest progress in `thread` on `message`, which an agent has taken.
+fn progress_on<'a>(thread: &'a Thread, message: &Working) -> Option<&'a Comment> {
+    thread
+        .comments
+        .iter()
+        .filter(|c| for_message(c, message) && c.unfinished && c.created_at >= message.since)
+        .max_by_key(|c| c.created_at)
+}
+
+/// What the top of `thread` says at `now` of each agent with a message about it, from the messages
+/// in `working`: that the agent has not taken it, is working, or when it was last seen. With no
+/// message open, the agent that last wrote in it, if that is listening.
+pub(crate) fn agent_notes(
+    thread: &Thread,
+    working: &[Working],
+    connected: &[agents::Connected],
+    now: chrono::DateTime<chrono::FixedOffset>,
+) -> Vec<String> {
+    let mut open: Vec<&Working> = open_messages(thread, working).collect();
+    // Each agent once: with the message it took last, or else one it has not taken.
+    open.sort_by_key(|m| (std::cmp::Reverse(m.delivered), std::cmp::Reverse(m.since)));
+    let mut seen: Vec<&Option<String>> = vec![];
+    let mut notes = vec![];
+    for message in open {
+        if seen.contains(&&message.to) {
+            continue;
+        }
+        seen.push(&message.to);
+        let name = message.to.as_deref();
+        notes.push(if message.delivered {
+            let name = name.unwrap_or(agents::UNNAMED);
+            let active =
+                progress_on(thread, message).map_or(message.since, |comment| comment.created_at);
+            if now - active < agents::SEEN_FOR {
+                format!("{name}: working")
+            } else {
+                let ago = chrono_humanize::HumanTime::from(active - now);
+                format!("{name}: last seen {ago}")
+            }
+        } else if let Some(name) = name {
+            format!("{name}: waiting")
+        } else if connected.iter().any(|agent| agent.listening) {
+            "waiting".to_owned()
+        } else {
+            "nobody listening".to_owned()
+        });
+    }
+    if notes.is_empty()
+        && !thread.resolved
+        && let Some(name) = thread.comments.iter().rev().find_map(|c| c.agent.as_ref())
+        && connected
+            .iter()
+            .any(|agent| agent.listening && agent.name.as_ref() == Some(name))
+    {
+        notes.push(format!("{name}: listening"));
+    }
+    notes
 }
 
 /// Whether `comment` is by an agent the message could be for.
@@ -323,7 +393,8 @@ fn for_message(comment: &Comment, message: &Working) -> bool {
 pub(crate) struct Working {
     /// The thread the message is about, or none for the whole workspace/PR.
     pub thread: Option<String>,
-    /// The agent the message is addressed to, or none if it is for any agent.
+    /// The agent the message is addressed to, or that has taken it: none if any agent may take it,
+    /// or one that gave no name has.
     pub to: Option<String>,
     /// When the agent started (`delivered_at`), or when it was queued (`created_at`) if not yet
     /// delivered.
@@ -422,6 +493,8 @@ pub(crate) struct OpenThreads {
     pub threads: RefCell<Vec<Thread>>,
     /// The messages agents are working on.
     pub working: RefCell<Vec<Working>>,
+    /// The agents connected.
+    pub connected: RefCell<Vec<agents::Connected>>,
     /// Agents' answers to messages about the whole workspace/PR.
     pub answers: RefCell<Vec<Answered>>,
     /// The messages whose answers have been shown and dismissed with a key.
@@ -452,6 +525,7 @@ impl OpenThreads {
         Ok(Self {
             threads: RefCell::new(threads),
             working: RefCell::new(of.messages().working()?),
+            connected: RefCell::new(of.messages().connected()?),
             answers: RefCell::new(of.messages().answers()?),
             dismissed_answers: RefCell::new(std::collections::HashSet::new()),
             options: RefCell::new(None),
@@ -582,6 +656,7 @@ impl OpenThreads {
     pub fn reread_threads(&self) -> Res<()> {
         *self.threads.borrow_mut() = self.of.threads()?;
         *self.working.borrow_mut() = self.of.messages().working()?;
+        *self.connected.borrow_mut() = self.of.messages().connected()?;
         *self.answers.borrow_mut() = self.of.messages().answers()?;
         *self.commit_resolution.borrow_mut() = None;
         if let Some(pr) = self.pr() {

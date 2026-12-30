@@ -41,7 +41,7 @@ pub(crate) fn layout_item<'a>(
         ItemData::PrSummary
         | ItemData::PrBodyHeader
         | ItemData::PrBodyLine { .. }
-        | ItemData::AgentListener { .. }
+        | ItemData::ConnectedAgent { .. }
         | ItemData::MarkdownBody => {}
         ItemData::AllUnstaged(count) => {
             layout_span(
@@ -205,7 +205,7 @@ pub(crate) fn layout_item<'a>(
                 SectionHeader::Stashes => "Stashes".into(),
                 SectionHeader::RecentCommits => "Recent commits".into(),
                 SectionHeader::Pr(summary) => summary.clone().into(),
-                SectionHeader::ListeningAgents => "Listening agents".into(),
+                SectionHeader::ConnectedAgents => "Connected agents".into(),
                 SectionHeader::Walkthrough { label, .. } => label.clone().into(),
                 SectionHeader::StashRef(stash_ref) => stash_ref.as_str().into(),
                 SectionHeader::StagedChanges(count) => format!("Staged changes ({count})").into(),

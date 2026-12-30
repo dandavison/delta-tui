@@ -370,7 +370,10 @@ answer shows in the bottom bar, so keep it short.
 
 Then run `delta tui threads listen` again. A message sent while you work
 is kept, and the next listen prints it at once. Each message is printed only once, so run one
-listen at a time for each branch.
+listen at a time for each branch. If the name is in use, `listen` fails: unless it is your own
+earlier listen, listen again with another name, such as `<your-name>-2`, and use that name in
+every command. The person sees that you are working from when `listen` prints a message until you
+reply, and after ten minutes without a reply or progress from you, when you were last seen.
 
 Run these commands, and make and commit the changes messages ask for, in the worktree where the
 branch is checked out, which may not be the one you were started in: `git worktree list` shows

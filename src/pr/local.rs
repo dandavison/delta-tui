@@ -16,12 +16,14 @@ use super::{
 };
 use crate::threads::db::{self, Db, Target};
 use crate::threads::{
-    messages::{About, Messages, finish_pr_messages},
+    agents::{Connected, UNNAMED, connected},
+    messages::{About, Messages, Stored, finish_pr_messages},
     store::{
         ADDED_LOCAL, Anchor, HAS_REPLIES, ImportPayload, QUOTE_CONTEXT, Quote, StoredComment,
         StoredMessage, StoredThread, build_anchor, locate, markdown_of, merge_imported, new_id,
         prepare_import, replace_unfinished,
     },
+    workspace::WorkspaceThreads,
 };
 use crate::{Res, error::Error};
 use git2::{Oid, Repository};
@@ -188,6 +190,7 @@ impl LocalBackend {
                 head: head.clone(),
                 base: base.clone(),
                 workdir: repo.workdir().map(Path::to_path_buf),
+                common_dir: repo.commondir().to_owned(),
             },
         );
         let base_ref = resolve_base(&repo, &base)?;
@@ -2541,8 +2544,8 @@ pub(crate) struct PrSummary {
     /// commits.
     pub range: Option<Version>,
     pub pending: Option<PendingReview>,
-    /// Active `delta tui review listen` processes watching this PR.
-    pub listeners: Vec<Listener>,
+    /// The agents connected to this review.
+    pub agents: Vec<Connected>,
 }
 
 /// The repository's name: its main worktree's directory's, which a linked worktree's directory
@@ -2562,6 +2565,28 @@ fn repo_name(repo: &Repository) -> Res<String> {
                 common.display()
             ))
         })
+}
+
+/// The agents connected to the branch `head`, checked out in `repo`: to its workspace or any of its
+/// reviews.
+pub(crate) fn branch_agents(repo: &Repository, head: &str) -> Res<Vec<Connected>> {
+    let mut stored = vec![WorkspaceThreads::for_repo(repo)?.messages().read()?];
+    for base in Store::bases(repo.commondir(), head)? {
+        let file = Store::new(repo.commondir(), head, &base, &reviewer(repo)?).read()?;
+        stored.push(Stored {
+            threads: file.threads,
+            messages: file.messages,
+        });
+    }
+    let targets: Vec<_> = stored
+        .iter()
+        .map(|s| (s.threads.as_slice(), s.messages.as_slice()))
+        .collect();
+    Ok(connected(
+        active_listeners(repo.commondir(), head, None)?,
+        &targets,
+        chrono::Local::now().fixed_offset(),
+    ))
 }
 
 /// The branch `head`'s local PR, as recorded in this repository, without asking GitHub; `None`
@@ -2611,7 +2636,11 @@ fn summarize(repo: &Repository, file: &PrFile, base_ref: &str, head: &str) -> Re
         link: file.github_pr.clone(),
         commits,
         range: None,
-        listeners: active_listeners(repo.commondir(), head, Some(&file.base))?,
+        agents: connected(
+            active_listeners(repo.commondir(), head, Some(&file.base))?,
+            &[(&file.threads, &file.messages)],
+            chrono::Local::now().fixed_offset(),
+        ),
     })
 }
 
@@ -2706,19 +2735,19 @@ impl PrSummary {
                 with_fg(Color::Yellow),
             ));
         }
-        if !self.listeners.is_empty() {
-            let label = if self.listeners.iter().all(|l| l.agent.is_none()) {
-                match self.listeners.len() {
-                    1 => "listening".to_owned(),
-                    n => format!("{n} listening"),
+        for doing in ["listening", "working"] {
+            let agents: Vec<&Connected> =
+                self.agents.iter().filter(|a| a.doing() == doing).collect();
+            let label = match agents.as_slice() {
+                [] => continue,
+                [agent] if agent.name.is_none() => doing.to_owned(),
+                agents if agents.iter().all(|a| a.name.is_none()) => {
+                    format!("{} {doing}", agents.len())
                 }
-            } else {
-                let names: Vec<&str> = self
-                    .listeners
-                    .iter()
-                    .map(|l| l.agent.as_deref().unwrap_or("agent"))
-                    .collect();
-                format!("listening: {}", names.join(", "))
+                agents => {
+                    let names: Vec<&str> = agents.iter().map(|a| a.name()).collect();
+                    format!("{doing}: {}", names.join(", "))
+                }
             };
             parts.push((label, with_fg(Color::Cyan)));
         }
@@ -3180,6 +3209,17 @@ impl ListenerGuard {
         agent: Option<String>,
         session: Option<String>,
     ) -> Res<Self> {
+        // Two that start at the same moment can both pass this.
+        let name = agent.as_deref().unwrap_or(UNNAMED);
+        if active_listeners(common_dir, head, base.as_deref())?
+            .iter()
+            .any(|l| l.agent.as_deref().unwrap_or(UNNAMED) == name)
+        {
+            return Err(Error::Threads(format!(
+                "Couldn't listen: an agent called {name} is already listening to {head}. If that \
+                 is another agent, listen with a different --agent name"
+            )));
+        }
         let dir = listeners_dir(common_dir);
         fs::create_dir_all(&dir).map_err(|e| {
             Error::LocalPr(format!(

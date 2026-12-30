@@ -5,10 +5,11 @@
 
 use super::{
     Answered, Working,
+    agents::{Connected, UNNAMED, connected},
     db::{self, Db, Target},
     store::{StoredAnswer, StoredComment, StoredMessage, StoredThread, new_id, replace_unfinished},
 };
-use crate::pr::local::Version;
+use crate::pr::local::{Listener, Version, active_listeners};
 use crate::{Res, error::Error};
 use std::{
     io,
@@ -29,7 +30,8 @@ pub(crate) enum About {
     /// directory's outside git.
     Workspace {
         root: PathBuf,
-        in_git_repo: bool,
+        /// The repository's shared git directory, for a git worktree.
+        common_dir: Option<PathBuf>,
         branch: Option<String>,
     },
     /// The review of the branch `head` into `base`, in a repository whose worktree is `workdir`,
@@ -38,6 +40,8 @@ pub(crate) enum About {
         head: String,
         base: String,
         workdir: Option<PathBuf>,
+        /// The repository's shared git directory.
+        common_dir: PathBuf,
     },
 }
 
@@ -46,7 +50,8 @@ impl About {
     fn flags(&self) -> String {
         match self {
             About::Workspace {
-                in_git_repo: true, ..
+                common_dir: Some(_),
+                ..
             } => "--workspace".to_owned(),
             About::Workspace { root, .. } => {
                 format!("--root {}", shell_words::quote(&root.to_string_lossy()))
@@ -116,8 +121,10 @@ pub(crate) struct Message {
     pub body: String,
     /// The thread the message is about, if it is about one rather than the whole target.
     pub thread: Option<String>,
-    /// The agent the message is for, if it is for one.
+    /// The agent the message is for, if it is for one: once taken, the agent that took it.
     pub to: Option<String>,
+    /// The agent the message was sent to, if it was sent to one.
+    sent_to: Option<String>,
     /// For a review, the commits its diff was of when the message was sent.
     pub version: Option<Version>,
 }
@@ -208,10 +215,10 @@ impl Messages {
             }
             None => None,
         };
-        let recipients = message_recipients(body)?;
-        let run = match command {
-            Some(command) => Some((command, threads_markdown()?)),
-            None => None,
+        // `send-message-command` finds the agent itself, unless one is mentioned.
+        let (recipients, run) = match command {
+            Some(command) => (mentioned(body)?, Some((command, threads_markdown()?))),
+            None => (self.recipients(body, thread)?, None),
         };
         let commit = version.map(|v| v.head.to_string()).or(thread_commit);
         let flags = self.about.flags();
@@ -228,6 +235,7 @@ impl Messages {
                         body: body.to_owned(),
                         thread: thread.map(str::to_owned),
                         to: to.clone(),
+                        sent_to: to.clone(),
                         version,
                     };
                     let (dir, branch) = match &self.about {
@@ -281,6 +289,13 @@ impl Messages {
         }
         self.update(|stored| stored.messages.extend(to_store))?;
         Ok(started)
+    }
+
+    /// Refuse, before `comment` is written in `thread`, or in a new thread, if asking an agent to
+    /// respond to it would be refused (see [`Messages::recipients`]).
+    pub fn check_can_ask(&self, comment: &str, thread: Option<&str>) -> Res<()> {
+        self.recipients(&respond_to_thread_message(comment), thread)?;
+        Ok(())
     }
 
     /// Send an agent a message asking it to respond to `thread_id`, whose latest comment is
@@ -370,7 +385,88 @@ impl Messages {
         out
     }
 
-    /// The messages for `agent` that no `listen` has printed, marked printed.
+    /// The agents connected: listening for messages about the target, or working on one.
+    pub fn connected(&self) -> Res<Vec<Connected>> {
+        self.connected_to(&self.read()?)
+    }
+
+    fn connected_to(&self, stored: &Stored) -> Res<Vec<Connected>> {
+        Ok(connected(
+            self.listeners()?,
+            &[(&stored.threads, &stored.messages)],
+            chrono::Local::now().fixed_offset(),
+        ))
+    }
+
+    /// The agents listening for messages about the target. None are known of outside git, or in a
+    /// worktree that is not on a branch, where listeners are not recorded.
+    fn listeners(&self) -> Res<Vec<Listener>> {
+        match &self.about {
+            About::Workspace {
+                common_dir: Some(common_dir),
+                branch: Some(branch),
+                ..
+            } => active_listeners(common_dir, branch, Some(branch)),
+            About::Workspace { .. } => Ok(vec![]),
+            About::Review {
+                common_dir,
+                head,
+                base,
+                ..
+            } => active_listeners(common_dir, head, Some(base)),
+        }
+    }
+
+    /// Whom a message `body`, about `thread` if given, is for: the agents it mentions, or else the
+    /// only agent connected, or else, of several, the one that last wrote in the thread or was
+    /// last sent a message about it. None is whichever agent listens first, when none is connected
+    /// or the only one gave no name. A message that could be for several is refused.
+    fn recipients(&self, body: &str, thread: Option<&str>) -> Res<Vec<Option<String>>> {
+        let mentioned = mentioned(body)?;
+        if mentioned.iter().any(Option::is_some) {
+            return Ok(mentioned);
+        }
+        let stored = self.read()?;
+        let mut names: Vec<Option<String>> = vec![];
+        for agent in self.connected_to(&stored)? {
+            if !names.contains(&agent.name) {
+                names.push(agent.name);
+            }
+        }
+        if names.len() < 2 {
+            return Ok(vec![names.pop().flatten()]);
+        }
+        let wrote = stored
+            .threads
+            .iter()
+            .filter(|t| Some(t.id.as_str()) == thread)
+            .flat_map(|t| t.comments.iter().rev())
+            .find_map(|c| c.agent.clone());
+        let sent = stored
+            .messages
+            .iter()
+            .rev()
+            .filter(|m| thread.is_some() && m.thread.as_deref() == thread)
+            .find_map(|m| m.to.clone());
+        if let Some(name) = [wrote, sent]
+            .into_iter()
+            .find(|name| name.is_some() && names.contains(name))
+        {
+            return Ok(vec![name]);
+        }
+        let mentions: Vec<String> = names
+            .iter()
+            .map(|name| format!("@{}", name.as_deref().unwrap_or(UNNAMED)))
+            .collect();
+        let (last, rest) = mentions.split_last().expect("there are several");
+        Err(Error::Threads(format!(
+            "Couldn't send the message: several agents are connected. Start it with {} or {last}",
+            rest.join(", ")
+        )))
+    }
+
+    /// The messages for `agent` that no `listen` has printed, marked printed, and as being for
+    /// `agent`.
     pub fn take(&self, agent: Option<&str>) -> Res<Vec<Message>> {
         let waiting = |m: &StoredMessage| {
             message_matches_listener(m.to.as_deref(), agent) && m.delivered_at.is_none()
@@ -392,12 +488,14 @@ impl Messages {
                     }
                 };
                 message.delivered_at = Some(now);
+                let sent_to = std::mem::replace(&mut message.to, agent.map(str::to_owned));
                 taken.push(Message {
                     id: message.id.clone(),
                     from: self.reviewer.clone(),
                     body: message.body.clone(),
                     thread: message.thread.clone(),
                     to: message.to.clone(),
+                    sent_to,
                     version,
                 });
             }
@@ -411,8 +509,7 @@ impl Messages {
 
     /// Make `messages`, which `listen` took but couldn't print, waiting again.
     pub fn undeliver(&self, messages: &[Message]) -> Res<()> {
-        let ids: Vec<&str> = messages.iter().map(|m| m.id.as_str()).collect();
-        self.update(|stored| undeliver_messages(&mut stored.messages, &ids))
+        self.update(|stored| undeliver_messages(&mut stored.messages, messages))
     }
 
     /// Write `body` as `agent`'s unfinished comment in the thread `thread_id`, local-only, in
@@ -817,11 +914,12 @@ pub(crate) fn finish_pr_messages(messages: &mut [StoredMessage]) {
     }
 }
 
-/// Mark `message_ids` as undelivered again (used if printing failed).
-fn undeliver_messages(messages: &mut [StoredMessage], message_ids: &[&str]) {
+/// Mark `taken` as undelivered again, and for whom they were sent to (used if printing failed).
+fn undeliver_messages(messages: &mut [StoredMessage], taken: &[Message]) {
     for message in messages {
-        if message_ids.iter().any(|id| *id == message.id) {
+        if let Some(taken) = taken.iter().find(|taken| taken.id == message.id) {
             message.delivered_at = None;
+            message.to = taken.sent_to.clone();
         }
     }
 }
@@ -864,10 +962,10 @@ fn mention_spans(text: &str) -> Vec<(usize, usize, &str)> {
     spans
 }
 
-/// Recipients for a message `body`: `vec![None]` when untargeted, a single `Some(name)` when one
+/// The agents a message `body` mentions: `vec![None]` when it mentions none, a single `Some(name)` when one
 /// agent is mentioned anywhere, or one `Some(name)` per unique mention when multiple agents are
 /// mentioned — which is permitted only if every mention is at the beginning of `body`.
-fn message_recipients(body: &str) -> Res<Vec<Option<String>>> {
+fn mentioned(body: &str) -> Res<Vec<Option<String>>> {
     let spans = mention_spans(body);
     let mut unique = Vec::new();
     for (_, _, name) in &spans {
@@ -899,12 +997,11 @@ fn message_recipients(body: &str) -> Res<Vec<Option<String>>> {
     Ok(unique.into_iter().map(Some).collect())
 }
 
-/// Whether a stored message directed to `to` should be claimed/completed by a listener with
-/// `--agent` `agent`.
+/// Whether a message for `to` is for a listener with `--agent` `agent`.
 fn message_matches_listener(to: Option<&str>, agent: Option<&str>) -> bool {
     match to {
         None => true,
-        Some(target) => agent == Some(target),
+        Some(target) => agent.unwrap_or(UNNAMED) == target,
     }
 }
 

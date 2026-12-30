@@ -215,9 +215,9 @@ fn values_or_say_why(
     Ok(Some(values))
 }
 
-/// The session of the agent listener or review thread under the cursor.
+/// The session of the connected agent or review thread under the cursor.
 fn session_of(app: &App, target: &ItemData) -> Option<String> {
-    if let ItemData::AgentListener { session } = target {
+    if let ItemData::ConnectedAgent { session } = target {
         return session.clone();
     }
     let (thread_id, _) = crate::ops::pr::comment_of(target)?;

@@ -546,9 +546,10 @@ pub enum ThreadsCommand {
         base: Option<String>,
     },
     /// Wait for messages to agents, which the person sends in delta tui with `@`, print them, and
-    /// exit. Each message is printed once, by the first listen after it is sent.
+    /// exit. Each message is printed once, to the agent it is for.
     Listen {
-        /// The name of the agent listening, shown in the PR summary while it waits.
+        /// The name of the agent listening, which no other agent listening here can have. delta tui
+        /// shows it, and `@<name>` in a message sends it to this agent.
         #[clap(long)]
         agent: Option<String>,
         /// Where the agent runs, such as its tmux pane.

@@ -241,7 +241,7 @@ impl WorkspaceThreads {
         let (path, target) = location(&root);
         let about = About::Workspace {
             root: root.clone(),
-            in_git_repo: repo.is_some(),
+            common_dir: repo.map(|r| r.commondir().to_owned()),
             branch: repo.and_then(|r| crate::pr::local::current_branch(r).ok()),
         };
         Ok(Self {

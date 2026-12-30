@@ -5666,9 +5666,7 @@ fn pr_summary_shows_unnamed_and_multiple_listening_agents() {
     assert!(screen.contains("· listening: claude, codex"), "{screen}");
 
     // Wake both listeners so threads exit cleanly.
-    ctx.update(&mut app, keys("gg@one<enter>"));
-    wait_for_listeners(&ctx.dir, 1);
-    ctx.update(&mut app, keys("gg@two<enter>"));
+    ctx.update(&mut app, keys("gg@@claude @codex bye<enter>"));
     listened(codex);
     listened(claude);
     wait_for_listeners(&ctx.dir, 0);
@@ -5742,11 +5740,11 @@ fn listener_on_another_branch_or_base_is_not_shown_on_this_pr() {
     wait_for_listeners(&ctx.dir, 0);
 }
 
-/// The status view has a "Listening agents" section showing each active listener's details
-/// (name, scope, session, pid) even before a local PR file exists, and `{agent-session}` commands
+/// The status view has a "Connected agents" section showing each active listener's details
+/// (name, scope, session) even before a local PR file exists, and `{agent-session}` commands
 /// can target a listener row directly.
 #[test]
-fn status_view_shows_listening_agents_section_with_details_and_session() {
+fn status_view_shows_connected_agents_section_with_details_and_session() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_session_command(&mut ctx);
@@ -5758,7 +5756,7 @@ fn status_view_shows_listening_agents_section_with_details_and_session() {
 
     let mut app = init_app(&mut ctx);
     let screen = super::pr::screen_text(&ctx);
-    assert!(screen.contains("Listening agents"), "{screen}");
+    assert!(screen.contains("Connected agents"), "{screen}");
     assert!(screen.contains("claude"), "{screen}");
     assert!(!screen.contains("PR + files"), "{screen}");
     assert!(screen.contains("session %7"), "{screen}");
@@ -5772,17 +5770,16 @@ fn status_view_shows_listening_agents_section_with_details_and_session() {
         .unwrap_or_else(|e| panic!("{e}: {}", ctx.redact_buffer()));
     assert_eq!(session, "%7\n");
 
-    // Wake both listeners and verify the section disappears.
-    ctx.update(&mut app, keys(".lines<enter>@wake-one<enter>"));
-    wait_for_listeners(&ctx.dir, 1);
-    ctx.update(&mut app, keys("@wake-two<enter>"));
+    // Wake both listeners, answer, and verify the section disappears.
+    ctx.update(&mut app, keys(".lines<enter>@@claude @codex wake<enter>"));
     listened(branch_listener);
     listened(files_listener);
     wait_for_listeners(&ctx.dir, 0);
+    review_cli(&ctx.dir, &["progress", "--workspace", "--done"]);
 
     ctx.update(&mut app, keys("qgr"));
     let screen = super::pr::screen_text(&ctx);
-    assert!(!screen.contains("Listening agents"), "{screen}");
+    assert!(!screen.contains("Connected agents"), "{screen}");
 }
 
 /// Pressing `i` on a file header in a PR creates a file-scoped thread.
@@ -6028,8 +6025,7 @@ fn an_agents_answer_to_a_message_about_the_whole_review_shows_at_the_bottom() {
     ctx.update(&mut app, keys("RRgg@say hello<enter>j"));
     let printed = review_cli(&ctx.dir, &["listen", "--agent", "claude"]);
     assert!(
-        printed
-            .contains("delta tui threads reply --head feature --base main --agent <your-name> <<"),
+        printed.contains("delta tui threads reply --head feature --base main --agent claude <<"),
         "{printed}"
     );
 

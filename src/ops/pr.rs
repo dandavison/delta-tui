@@ -1382,26 +1382,15 @@ fn pick_and_send_prompt(app: &mut App, term: &mut Term) -> Res<()> {
     )
 }
 
-/// Unique sorted names of agents currently listening for this repository/target.
-fn listening_agent_names(app: &App, threads: &OpenThreads) -> Vec<String> {
-    let Some(repo) = app.state.repo.as_ref() else {
-        return vec![];
-    };
-    let Some(head) = threads
-        .local()
-        .map(|local| local.head().to_owned())
-        .or_else(|| pr::local::current_branch(repo).ok())
-    else {
-        return vec![];
-    };
-    let base = match threads.local() {
-        Some(local) => local.base(),
-        None => head.as_str(),
-    };
-    let mut names: Vec<String> = pr::local::active_listeners(repo.commondir(), &head, Some(base))
+/// The names of the agents connected.
+fn connected_agent_names(threads: &OpenThreads) -> Vec<String> {
+    let mut names: Vec<String> = threads
+        .of
+        .messages()
+        .connected()
         .unwrap_or_default()
         .into_iter()
-        .filter_map(|l| l.agent)
+        .filter_map(|agent| agent.name)
         .collect();
     names.sort();
     names.dedup();
@@ -1478,7 +1467,7 @@ struct CompletionCycle {
 /// Send an agent a message about the thread under the cursor, or else the whole PR/workspace:
 /// with `send-message-command`, or else by leaving it for `delta tui threads listen`. Typing `/`
 /// on an empty prompt (`@/`) opens the canned prompt picker; typing `@<prefix>` completes active
-/// listening agent names on `Tab`.
+/// connected agent names on `Tab`.
 pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
     let thread = comment_of(target).map(|(thread_id, _)| thread_id);
     let on_walkthrough_header = matches!(
@@ -1509,7 +1498,7 @@ pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
             Some(_) => "Please respond to this thread",
             None => "Please respond to the comments",
         };
-        let agents = Rc::new(listening_agent_names(app, &threads));
+        let agents = Rc::new(connected_agent_names(&threads));
         let agents_for_key = Rc::clone(&agents);
         let agents_for_edit = Rc::clone(&agents);
         let cycle: Rc<std::cell::RefCell<Option<CompletionCycle>>> =
@@ -2260,14 +2249,25 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
         }
         _ => Consent::Private,
     };
+    let and_message = and_message
+        && match &pr.of {
+            ThreadsOf::Workspace(_) => true,
+            ThreadsOf::Review(state) => state.version.get().is_some(),
+        };
+    // Before saving, so that a mention can be added in the box if one is needed.
+    if and_message && app.state.config.general.send_message_command.is_none() {
+        let thread = match &target {
+            EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } => {
+                Some(thread_id.as_str())
+            }
+            _ => None,
+        };
+        pr.of.messages().check_can_ask(&body, thread)?;
+    }
     let written = save(app, &pr, &target, &body, consent)?;
     *pr.editor.borrow_mut() = None;
     pr.reread_threads()?;
-    let can_message = match &pr.of {
-        ThreadsOf::Workspace(_) => true,
-        ThreadsOf::Review(state) => state.version.get().is_some(),
-    };
-    if and_message && can_message {
+    if and_message {
         // A new comment written to an agent is local-only: `p` moves it to the draft review.
         let status = if let Some(local) = pr.local()
             && !matches!(target, EditorTarget::Edit { .. })
