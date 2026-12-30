@@ -355,8 +355,15 @@ fn a_killed_listener_stops_showing() {
     assert!(top.contains("claude: listening"), "{top}");
 
     drop(lock);
-    app.update(&mut ctx.term, None).unwrap();
-
-    let top = row(&ctx, "CI [");
-    assert!(!top.contains("listening"), "{top}");
+    // A process another test is starting can hold the lock for a moment, as it is forked.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while row(&ctx, "CI [").contains("listening") {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{}",
+            screen_text(&ctx)
+        );
+        app.update(&mut ctx.term, None).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
