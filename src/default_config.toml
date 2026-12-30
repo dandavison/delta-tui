@@ -237,11 +237,9 @@ agents = {}
 # which agent to start; then `live` to send the message to the session itself, with
 # `live_session_command`, rather than to a copy. If nothing is chosen, nothing is
 # sent. Without this setting, and with several agents, the message has to mention
-# one. In git config, with a script of your own that lists sessions as
-# `<id> <agent> <title>`:
-#   [delta]
-#       command = pick-session my-sessions | fzf | cut -d' ' -f1,2
-#       choose-session = pick-session
+# one. e.g., with `command = pick-session my-sessions | fzf` in git config, where
+# `my-sessions` is a script of your own that prints `<id> <agent>` for each session:
+#   choose_session = "pick-session"
 
 # A shell command that sends a message to a session chosen as `live`: one that is
 # open elsewhere, as in a terminal, rather than a copy of it. It is run as
@@ -351,8 +349,9 @@ confirm_discard = "line"
 #              `open <path> [<line>]` opens the file view, `edit <path> [<line>]` the editor,
 #              `alt-edit <path> [<line>]` the alt editor, `review <number or URL>` checks a
 #              GitHub PR out and opens its review, `run <command>` runs a shell command, and
-#              `choose <value>`, in a pipeline app opened alone (`delta tui --app <name>`),
-#              quits, and delta tui prints the value; a value without a field needs no item;
+#              `choose <value>` closes the pipeline app and gives the value to what opened it,
+#              which is `choose_session`, or a shell, where `delta tui --app <name>` prints it;
+#              a value without a field needs no item;
 #              and `op replace` replaces the matches of an rg command in the files of the rows
 #              listed with what is typed. enter does its action once the list is the line's
 #              output, and otherwise runs the line. left and right move the text cursor, so a

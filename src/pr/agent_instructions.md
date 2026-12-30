@@ -101,7 +101,8 @@ and features in `[delta "<name>"]` sections.
   when none is listening, or when the message mentions it, as `@claude`. The command speaks the
   Agent Client Protocol: `claude-agent-acp`, `agy acp`, `codex-acp` or `copilot --acp`, which the
   person installs. It starts from a copy of a session the person gives, or chooses in
-  `session-command`, a shell command that prints the session's id and its agent's name.
+  `choose-session`, the name of a pipeline app or a command that gives the session's id and its
+  agent's name.
 - `features = <name> ...` turns features on; in the TUI, `H` lists them, and `T` steps through
   delta's themes.
 
