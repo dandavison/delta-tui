@@ -2386,7 +2386,11 @@ pub(crate) fn handle_editor_key(app: &mut App, term: &mut Term, key: KeyEvent) -
             }
         }
         Outcome::Submit => post_comment(app, term, false)?,
-        Outcome::SubmitAndMessage => post_comment(app, term, true)?,
+        Outcome::SubmitAndMessage => {
+            // Without the first `@`, which was drawn, in case the box stays.
+            show_editor(app);
+            post_comment(app, term, true)?;
+        }
         Outcome::Ignored => {}
     }
     Ok(())

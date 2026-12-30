@@ -24,8 +24,7 @@ use unicode_width::UnicodeWidthStr;
 pub type Term = TermBackend;
 
 /// Make this process's stdout the terminal its stdin or stderr is, for delta tui to draw on, and
-/// give what it was, such as a pipe another program reads. `/dev/tty` won't do: macOS can't poll
-/// it, so the terminal would seem to have hung up (see [`hung_up`]).
+/// give what it was, such as a pipe another program reads.
 #[cfg(unix)]
 pub(crate) fn draw_on_terminal() -> crate::Res<std::fs::File> {
     use std::os::fd::{AsFd, AsRawFd};
@@ -39,11 +38,15 @@ pub(crate) fn draw_on_terminal() -> crate::Res<std::fs::File> {
     Ok(was.into())
 }
 
-/// The one of `fds` to draw on: the first that is a terminal.
+/// The one of `fds` to draw on: the first that is a terminal, and doesn't seem to have hung up, as
+/// `/dev/tty` does on macOS, which can't poll it (see [`hung_up`]). A program run by delta tui as
+/// git's pager has `/dev/tty` as its stdin.
 #[cfg(unix)]
 fn terminal_among<'a>(fds: &[std::os::fd::BorrowedFd<'a>]) -> Option<std::os::fd::BorrowedFd<'a>> {
     use std::io::IsTerminal;
-    fds.iter().copied().find(|fd| fd.is_terminal())
+    fds.iter()
+        .copied()
+        .find(|fd| fd.is_terminal() && !hung_up(*fd))
 }
 
 /// Not done on Windows, where delta tui draws only on its stdout.
