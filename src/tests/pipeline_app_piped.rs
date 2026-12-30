@@ -166,6 +166,28 @@ fn paths_piped_in_in_a_directory_go_to_files_there() {
     );
 }
 
+/// `git ls-files` in a subdirectory, with delta tui as its pager, lists paths relative to there,
+/// though git runs its pager in the root: each opens its file, not one of the same name in the
+/// root.
+#[test]
+fn paths_git_lists_in_a_subdirectory_go_to_files_there() {
+    let mut ctx = setup_clone!();
+    files(&ctx);
+    fs::write(ctx.dir.join("zz-b.txt"), "root contents\n").unwrap();
+    let mut app = ctx.init_app_with_paths_git_listed_in("sub/", "zz-b.txt\n".to_owned());
+    let pipeline_app =
+        ctx.wait_for_pipeline_app(&mut app, |pipeline_app| pipeline_app.matched() == 1);
+    assert_eq!(pipeline_app.state().name, "files", "{pipeline_app:#?}");
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    assert!(
+        ctx.redact_buffer().contains("b contents"),
+        "{}",
+        ctx.redact_buffer()
+    );
+}
+
 /// An absolute path listed by a command given in a subdirectory opens its file.
 #[test]
 fn an_absolute_path_listed_in_a_subdirectory_opens_its_file() {

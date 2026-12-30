@@ -566,17 +566,8 @@ pub(crate) fn paging_for() -> Option<Vec<String>> {
     let mut system = System::new();
     let me = Pid::from_u32(std::process::id());
 
-    let mut descendant = me;
-    refresh(&mut system, &[me]);
-    for _ in 0..ANCESTORS {
-        let Some(ancestor) = system.process(descendant).and_then(Process::parent) else {
-            break;
-        };
-        refresh(&mut system, &[ancestor]);
-        if let Some(argv) = git_argv(&system, ancestor) {
-            return Some(argv);
-        }
-        descendant = ancestor;
+    if let Some(argv) = of_an_ancestor(&mut system, me, pageable_git) {
+        return Some(argv);
     }
 
     // `git diff | gitu`: the shell created both, so git is the sibling
@@ -605,6 +596,49 @@ pub(crate) fn paging_for() -> Option<Vec<String>> {
     siblings.next().filter(|_| siblings.next().is_none())
 }
 
+/// What `read` makes of the argv of the nearest ancestor of `me` it makes something of.
+fn of_an_ancestor<T>(
+    system: &mut System,
+    me: Pid,
+    read: impl Fn(Vec<String>) -> Option<T>,
+) -> Option<T> {
+    let mut descendant = me;
+    refresh(system, &[me]);
+    for _ in 0..ANCESTORS {
+        let ancestor = system.process(descendant)?.parent()?;
+        refresh(system, &[ancestor]);
+        if let Some(found) = argv_of(system, ancestor).and_then(&read) {
+            return Some(found);
+        }
+        descendant = ancestor;
+    }
+    None
+}
+
+/// Whether gitu is the pager of a git command that lists paths relative to where it was run
+/// (see [`lists_paths_from_where_run`]). git runs its pager in the repository's root, so those
+/// paths are not relative to gitu's directory. One piped to gitu by a shell is not looked for:
+/// the shell runs both in the same directory.
+pub(crate) fn pages_paths_from_where_git_ran() -> bool {
+    let me = Pid::from_u32(std::process::id());
+    of_an_ancestor(&mut System::new(), me, |argv| {
+        lists_paths_from_where_run(&expanded(argv)).then_some(())
+    })
+    .is_some()
+}
+
+/// Whether `argv` is a git command that lists paths relative to where it was run: `git ls-files`
+/// or `git ls-tree`, unless told to print them from the root, with `--full-name` or `--full-tree`.
+fn lists_paths_from_where_run(argv: &[String]) -> bool {
+    subcommand_at(argv).is_some_and(|at| {
+        ["ls-files", "ls-tree"].contains(&argv[at].as_str())
+            && !argv[at + 1..]
+                .iter()
+                .take_while(|arg| *arg != "--")
+                .any(|arg| arg == "--full-name" || arg == "--full-tree")
+    })
+}
+
 fn refresh(system: &mut System, pids: &[Pid]) {
     system.refresh_processes_specifics(ProcessesToUpdate::Some(pids), true, command_lines());
 }
@@ -615,13 +649,12 @@ fn command_lines() -> ProcessRefreshKind {
 
 /// The argv of `pid`, if it is a command [`pageable_git`] accepts.
 fn git_argv(system: &System, pid: Pid) -> Option<Vec<String>> {
-    let argv: Vec<String> = system
-        .process(pid)?
-        .cmd()
-        .iter()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    pageable_git(argv)
+    pageable_git(argv_of(system, pid)?)
+}
+
+fn argv_of(system: &System, pid: Pid) -> Option<Vec<String>> {
+    let argv = system.process(pid)?.cmd().iter();
+    Some(argv.map(|arg| arg.to_string_lossy().into_owned()).collect())
 }
 
 /// `argv`, if it is a git command gitu can run again, `git grep` (which opens search), or a
@@ -753,6 +786,30 @@ mod tests {
             .chain(command.get_args())
             .map(|arg| arg.to_string_lossy().into_owned())
             .collect()
+    }
+
+    #[test]
+    fn git_lists_paths_from_where_it_ran_unless_told_otherwise() {
+        let lists = |command: &str| {
+            let argv: Vec<String> = command.split(' ').map(str::to_owned).collect();
+            lists_paths_from_where_run(&argv)
+        };
+        for command in [
+            "git ls-files",
+            "git -C sub ls-files --others",
+            "git ls-files -- --full-name",
+            "git ls-tree -r --name-only HEAD",
+        ] {
+            assert!(lists(command), "{command}");
+        }
+        for command in [
+            "git ls-files --full-name",
+            "git ls-tree --name-only --full-tree HEAD",
+            "git diff --name-only",
+            "ls-files",
+        ] {
+            assert!(!lists(command), "{command}");
+        }
     }
 
     /// A `git grep` delta tui pages is a git command it can run again, so that it opens search

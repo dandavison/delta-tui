@@ -30,7 +30,8 @@ pub struct Paged {
     pub text: String,
     pub git_argv: Option<Vec<String>>,
     /// Where git ran the command, relative to the repository's root (see
-    /// [`GitCommand::prefix`]).
+    /// [`GitCommand::prefix`]). With no `git_argv`, set only if `text` is paths git listed
+    /// relative to there.
     pub prefix: String,
     /// Whether reading the input stopped at the byte limit rather than at its
     /// end (see [`crate::capped_input::Capped`]).

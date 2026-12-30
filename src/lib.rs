@@ -390,12 +390,21 @@ fn paged(
         });
     }
 
+    // Looked for only where it makes a difference: git ran somewhere other than the root.
+    let prefix = env::var("GIT_PREFIX")
+        .ok()
+        .filter(|prefix| {
+            git_argv.is_none()
+                && !prefix.is_empty()
+                && calling_process::pages_paths_from_where_git_ran()
+        })
+        .unwrap_or_default();
     let input = Capped::read(input, limit).map_err(Error::ReadPipedInput)?;
     Ok(Paged {
         text: input.text,
         truncated: input.truncated,
         git_argv,
-        prefix: String::new(),
+        prefix,
     })
 }
 

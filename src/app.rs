@@ -263,6 +263,11 @@ impl App {
             }
             _ => String::new(),
         };
+        // Where paths piped in are relative to: git runs its pager in the root, wherever it ran.
+        let piped_dir = match &piped {
+            Some(paged) if !paged.prefix.is_empty() => paged.prefix.clone(),
+            _ => dir.clone(),
+        };
         // The app to open, and what it lists in place of its source, if anything.
         let given = match &piped {
             // `git grep` with gitu as its pager, which knows where git ran.
@@ -281,13 +286,13 @@ impl App {
             Some(paged)
                 if let Some(root) = &workspace_root
                     && let Some(name) =
-                        crate::pipeline_app::list::app_for_piped(&paged.text, root, &dir) =>
+                        crate::pipeline_app::list::app_for_piped(&paged.text, root, &piped_dir) =>
             {
                 Some((
                     name,
                     crate::pipeline_app::Given::Rows {
                         text: paged.text.clone(),
-                        dir: dir.clone(),
+                        dir: piped_dir,
                     },
                 ))
             }

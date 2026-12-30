@@ -174,6 +174,16 @@ impl TestContext {
         self.init_app_paged(paged)
     }
 
+    /// Start gitu, as git's pager, on paths git listed where it ran: `prefix`, relative to the
+    /// repository's root, where git runs its pager.
+    pub fn init_app_with_paths_git_listed_in(&mut self, prefix: &str, paths: String) -> App {
+        let paged = Paged {
+            prefix: prefix.to_owned(),
+            ..self.piped(paths, None)
+        };
+        self.init_app_paged(paged)
+    }
+
     /// `text` as gitu reads it from a pipe: up to the byte limit in config.
     fn piped(&self, text: String, git_argv: Option<Vec<String>>) -> Paged {
         let input = Capped::read(text.as_bytes(), self.config.general.max_input_bytes).unwrap();
