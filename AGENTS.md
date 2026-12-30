@@ -257,7 +257,7 @@ Taking part in a Slack thread from delta tui, or sending comments on a Notion pa
 | prs | a feature key | `gh pr list` | the PR's description | enter: check it out here and open its review; ctrl+o: on GitHub |
 | issues | a feature key | `gh issue list --search {query}` | the issue and its comments | enter: a markdown copy in `<git common dir>/delta/issues/` in the file view; ctrl+o: on GitHub |
 | config | a feature key | delta tui's settings (`provider config`), matched by name and the first sentence of their help | help, default and value | |
-| command palette | alt+/ (the `command_palette` binding), on screens and in pipeline apps | the keys of where it was opened, with what each does | | enter: press it there |
+| command palette | alt+/ or alt+? (the `command_palette` binding), on screens and in pipeline apps | the keys of where it was opened, with what each does | | enter: press it there |
 
 Menus that ask for a branch or revision (checkout, delete and rename a branch, merge, rebase onto, cherry-pick), `@/` agent prompts and reattaching a commit thread open a pipeline app over their screen (`pipeline_app::choose`); enter closes it and does the menu's action with the item, or with what is typed where the menu took typed input. themes (`T`), features (`H`) and the view's file list (`&`) are still the modal picker.
 
@@ -299,7 +299,7 @@ A key means the same thing in every pipeline app: left and right move the text c
 | ctrl+a, ctrl+e, ctrl+k, … | readline editing, as in every text input |
 | tab, shift+tab | in live mode, the text cursor between the end of the command and the end of the filter's terms; in the tree, complete the path typed from disk, going round the entries it starts |
 | ctrl+l | list or tree, dropping a path typed in the tree |
-| alt+/ | the command palette, with this pipeline app's keys |
+| alt+/, alt+? | the command palette, with this pipeline app's keys |
 
 In prompts too, up and down do nothing and alt+up/alt+down step through history. Shared keys are `picker.*` in git config; a pipeline app's own keys are parts of the pipeline app.
 
@@ -328,7 +328,7 @@ Decisions for the owner:
 
 themes stays the modal picker, with its preview on the main thread: not worth moving.
 
-Keys pressed with shift and alt: delta tui asks kitty-protocol terminals to report alternate keys (`term.rs`), so that alt+? arrives as alt+? and not alt+/. rex says it does but sends `ESC[47;4u` without the `?`; such keys are unreliable across terminals, so no default binding needs one.
+Keys pressed with shift and alt: delta tui asks kitty-protocol terminals to report alternate keys (`term.rs`), so that alt+? arrives as alt+? and not alt+/. rex says it does but sends `ESC[47;4u` without the `?`; such keys are unreliable across terminals, so no default binding needs one: alt+? is a second key for the command palette, which alt+/ opens, as alt+? does where it arrives as alt+/.
 
 From fzf and rgi, proposed and not done: the preview's file header kept at its top (rgi's `~3`); no empty list drawn on opening before the first results (fzf waits up to 20ms); the matched line 10 rows from the preview's top rather than in its middle (rgi's `+{2}-10`).
 

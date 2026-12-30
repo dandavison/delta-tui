@@ -13,7 +13,7 @@ expression: ctx.redact_buffer()
  /                Search                  q/esc          Quit/Close         l Log               shift+enter/ctrl+j Insert newline                     |
  :                Edit git command        shift+down     Select down        m Merge             @@                 Save comment and message agent     |
  ?                Key bindings            shift+tab      Fold all           M Remote            esc                Close / discard                    |
- alt+/            Keys                    shift+up       Select up          P Push                                                                    |
+ alt+//alt+?      Keys                    shift+up       Select up          P Push                                                                    |
  alt+h/alt+left   Parent section          T              Themes             r Rebase                                                                  |
  alt+j/alt+down   Next section            U              Diff context       R Review                                                                  |
  alt+k/alt+up     Prev section            Y              Show Refs          V Revert                                                                  |
@@ -32,4 +32,4 @@ expression: ctx.redact_buffer()
  j/down           Down line                                                                                                                           |
  k                Describe a key                                                                                                                      |
  k/up             Up line                                                                                                                             |
-styles_hash: 5402f71dc8b9fa9e
+styles_hash: 42210ad4d9fae492
