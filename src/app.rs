@@ -557,6 +557,12 @@ impl App {
             ),
             None => (false, false),
         };
+        let threads_changed = threads_changed
+            || is_tick
+                && self
+                    .screen()
+                    .threads()
+                    .is_some_and(|t| t.a_listener_has_gone());
         if repo_changed {
             let busy = term.busy(
                 &Op::Refresh.doing(),

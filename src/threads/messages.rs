@@ -400,7 +400,7 @@ impl Messages {
 
     /// The agents listening for messages about the target. None are known of outside git, or in a
     /// worktree that is not on a branch, where listeners are not recorded.
-    fn listeners(&self) -> Res<Vec<Listener>> {
+    pub fn listeners(&self) -> Res<Vec<Listener>> {
         match &self.about {
             About::Workspace {
                 common_dir: Some(common_dir),

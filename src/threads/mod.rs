@@ -621,6 +621,24 @@ impl OpenThreads {
         }
     }
 
+    /// Whether an agent shown as listening no longer is, or this can't be told, which reading the
+    /// threads again reports. An agent that is killed as it listens leaves its record, so no
+    /// change to a file says so.
+    pub fn a_listener_has_gone(&self) -> bool {
+        let shown = self
+            .connected
+            .borrow()
+            .iter()
+            .filter(|a| a.listening)
+            .count();
+        shown > 0
+            && self
+                .of
+                .messages()
+                .listeners()
+                .map_or(true, |listeners| listeners.len() < shown)
+    }
+
     /// The review's state, if these are a review's threads.
     pub(crate) fn pr(&self) -> Option<&PrState> {
         match &self.of {

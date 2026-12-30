@@ -9,6 +9,7 @@ use super::{
     },
     pr::screen_text,
 };
+use std::fs;
 
 /// The threads' only thread's id.
 fn thread_id(ctx: &TestContext) -> String {
@@ -328,4 +329,34 @@ fn a_thread_started_after_an_agent_took_a_message_doesnt_show_the_agent() {
     let screen = screen_text(&ctx);
     assert!(screen.contains("later"), "{screen}");
     assert_eq!(screen.matches("claude: working").count(), 1, "{screen}");
+}
+
+/// An agent whose `listen` is killed, which leaves its record, stops showing as listening without
+/// a key pressed.
+#[test]
+fn a_killed_listener_stops_showing() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
+    let thread = thread_id(&ctx);
+    review_cli_with_input(&ctx.dir, &["reply", &thread, "--agent", "claude"], "ok").unwrap();
+    let dir = ctx.dir.join(".git/delta/review/listeners");
+    fs::create_dir_all(&dir).unwrap();
+    let lock = fs::File::create(dir.join("1-a.json.lock")).unwrap();
+    lock.try_lock().unwrap();
+    fs::write(
+        dir.join("1-a.json"),
+        r#"{"pid":1,"head":"feature","agent":"claude","started_at":"2026-01-01T00:00:00Z"}"#,
+    )
+    .unwrap();
+    ctx.update(&mut app, keys("gr"));
+    let top = row(&ctx, "CI [");
+    assert!(top.contains("claude: listening"), "{top}");
+
+    drop(lock);
+    app.update(&mut ctx.term, None).unwrap();
+
+    let top = row(&ctx, "CI [");
+    assert!(!top.contains("listening"), "{top}");
 }
