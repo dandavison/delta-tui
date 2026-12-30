@@ -1248,21 +1248,31 @@ fn message_route(
             continue;
         };
         // Another delta tui's agents are not known here.
-        let working = app.state.running_messages.iter().any(|running| {
-            let message = &running.message;
-            let same_thread = thread.is_some()
-                && message.thread_id.as_deref() == thread
-                && message.agent.as_ref() == Some(name);
-            let same_session = matches!(
-                session, Some(Session::Continued(id)) if message.session.as_ref() == Some(id)
-            );
-            same_thread || same_session
-        });
-        if working {
-            return Err(Error::Threads(format!(
-                "Couldn't send the message: {name} is still working on the last one. Wait for its \
-                 answer, or stop it with ctrl+c"
-            )));
+        while let Some(message) = app
+            .state
+            .running_messages
+            .iter()
+            .map(|running| &running.message)
+            .find(|message| {
+                let same_thread = thread.is_some()
+                    && message.thread_id.as_deref() == thread
+                    && message.agent.as_ref() == Some(name);
+                let same_session = matches!(
+                    session,
+                    Some(Session::Continued(id)) if message.session.as_ref() == Some(id)
+                );
+                same_thread || same_session
+            })
+        {
+            if !message.replied {
+                return Err(Error::Threads(format!(
+                    "Couldn't send the message: {name} is still working on the last one. Wait for \
+                     its answer, or stop it with ctrl+c"
+                )));
+            }
+            // It is exiting, which it is given a few seconds to do.
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            poll_running_messages(app, false)?;
         }
         if session.is_none() {
             let answer = app.prompt(

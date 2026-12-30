@@ -51,6 +51,7 @@ while IFS= read -r line; do
     *'"id":900'*) id=$prompt; text 'Then I stop.'; answer '{"stopReason":"end_turn"}' ;;
     esac
 done
+if [ "$DO" = linger ]; then sleep 1; echo exited >> .git/exited; fi
 "#;
 
 /// Have delta tui start the agent under each of `names`, with `vars` set.
@@ -449,6 +450,28 @@ fn a_cancelled_agent_can_be_continued() {
         screen_text(ctx).contains("It is fine.")
     });
     assert_eq!(methods(&ctx)[4], "session/resume");
+}
+
+/// A message sent once an agent has answered, but before it has exited, waits for that, as its
+/// session is not free until then.
+#[test]
+fn a_message_sent_as_an_agent_exits_is_sent_once_it_has() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "DO=linger");
+    let mut app = async_app(&mut ctx);
+    ctx.update(&mut app, keys("/new<enter>ihello@@<enter>"));
+    wait_until(&mut ctx, &mut app, |ctx, _| {
+        screen_text(ctx).contains("It is fine.")
+    });
+    assert!(!ctx.dir.join(".git/exited").exists());
+
+    ctx.update(&mut app, keys("/hello<enter>@and now?<enter>"));
+
+    let screen = screen_text(&ctx);
+    assert!(!screen.contains("still working"), "{screen}");
+    assert!(ctx.dir.join(".git/exited").exists());
+    wait_until(&mut ctx, &mut app, |ctx, _| comments(ctx).len() == 3);
 }
 
 /// Quitting stops the agents delta tui started, keeping what they had said and their sessions.

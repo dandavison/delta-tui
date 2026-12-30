@@ -732,7 +732,11 @@ impl Messages {
                     let agent = agent.as_deref().unwrap_or(default_agent);
                     self.record_reply(thread, &body, agent, session, id)
                 }
-                None if started.by_delta => self.record_answer(id, &body, default_agent),
+                None if started.by_delta => {
+                    started.wrote = true;
+                    started.replied = true;
+                    self.record_answer(id, &body, default_agent)
+                }
                 None => Ok(()),
             },
             MessageStreamEvent::Exited {
@@ -1264,7 +1268,7 @@ pub(crate) struct StartedMessage {
     /// Whether the command has written progress or a reply.
     wrote: bool,
     /// Whether it has written a reply.
-    replied: bool,
+    pub replied: bool,
 }
 
 /// What [`Messages::record`] made of an event from a running `send-message-command`.
