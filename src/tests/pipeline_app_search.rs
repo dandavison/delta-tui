@@ -1385,3 +1385,56 @@ fn a_git_grep_listing_files_lists_paths() {
         "git grep --untracked -l zzneedle | delta filter "
     );
 }
+
+/// A pipeline app whose list and preview are complete draws nothing until something changes, so
+/// that the terminal is not kept busy drawing the same frame.
+#[test]
+fn nothing_is_drawn_while_nothing_changes() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview_text().contains("the zzneedle line")
+    });
+    ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
+    let drawn = ctx.frames().len();
+    for _ in 0..5 {
+        ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
+    }
+    assert_eq!(ctx.frames().len(), drawn);
+}
+
+/// A result far down a long file is previewed at its line, and opened there, without holding up
+/// the UI: finding the line takes time proportional to the file's length, not to its square.
+#[test]
+fn a_result_far_down_a_long_file_does_not_hold_up_the_ui() {
+    const LINES: usize = 20_000;
+    let mut ctx = setup_clone!();
+    let mut text = "a line\n".repeat(LINES - 1);
+    text.push_str("the zzneedle line\n");
+    fs::write(ctx.dir.join("zz-long.txt"), text).unwrap();
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 1);
+    let mut longest = std::time::Duration::ZERO;
+    let started = std::time::Instant::now();
+    while !ctx
+        .pipeline_app()
+        .preview_text()
+        .contains("the zzneedle line")
+    {
+        assert!(started.elapsed().as_secs() < 60, "no preview of the line");
+        let update = std::time::Instant::now();
+        ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
+        longest = longest.max(update.elapsed());
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let enter = std::time::Instant::now();
+    ctx.update(&mut app, keys("<enter>"));
+    let entered = enter.elapsed();
+    assert!(
+        longest.as_secs() < 5 && entered.as_secs() < 5,
+        "previewing held up the UI for {longest:?}, opening for {entered:?}"
+    );
+    assert!(cursor_row(&ctx).contains("the zzneedle line"));
+}
