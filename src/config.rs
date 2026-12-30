@@ -194,9 +194,10 @@ pub struct GeneralConfig {
     /// Protocol on its stdin and stdout (see [`crate::threads::acp`]).
     #[serde(default)]
     pub agents: BTreeMap<String, String>,
-    /// The app a session is chosen in when delta tui starts an agent, in place of typing its id.
+    /// A shell command in which the person chooses the session an agent starts from, in place of
+    /// typing its id: it prints the session's id and its agent's name.
     #[serde(default)]
-    pub session_app: Option<String>,
+    pub session_command: Option<String>,
     /// A shell command that sends its stdin to an agent's session that is open elsewhere, as in a
     /// terminal, and writes its progress and reply as `send_message_command` does.
     #[serde(default)]

@@ -495,198 +495,156 @@ fn quitting_stops_the_agents_started() {
     fs::write(ctx.dir.join(".git/release"), "").unwrap();
 }
 
-/// A script listing sessions, as `session-app`'s pipeline: it logs its arguments, and lists two
-/// sessions of each agent with no query, and one with a query.
-const SESSIONS: &str = r#"
-printf '%s|%s\n' "$1" "$2" >> .git/sessions-log
-for agent in $1; do
-    printf '{"display":"%s: first session","id":"one-%s","agent":"%s"}\n' "$agent" "$agent" "$agent"
-    [ -n "$2" ] || printf '{"display":"%s: second session","id":"two-%s","agent":"%s"}\n' "$agent" "$agent" "$agent"
-done
-"#;
-
-/// Have the pipeline app `sessions` list sessions to start from.
-fn with_sessions_app(ctx: &mut TestContext) {
-    fs::write(ctx.dir.join(".git/sessions.sh"), SESSIONS).unwrap();
-    let general = &mut ctx.config().general;
-    general.session_app = Some("sessions".to_owned());
-    general.apps.insert(
-        "sessions".to_owned(),
-        [
-            ("pipeline", "sh .git/sessions.sh {agents} {query}"),
-            ("items", "json"),
-            ("empty-query", "run"),
-            ("enter", "choose {id} {agent}"),
-            ("alt+n", "choose new {agent}"),
-        ]
-        .map(|(part, value)| (part.to_owned(), value.to_owned()))
-        .into(),
-    );
+/// Have `session-command` print `prints`, then exit with `status`.
+fn with_session_command(ctx: &mut TestContext, prints: &str, status: i32) {
+    ctx.config().general.session_command = Some(format!(
+        "echo run >> .git/session-command-log; printf '{prints}'; exit {status}"
+    ));
 }
 
-fn sessions_log(ctx: &TestContext) -> String {
-    fs::read_to_string(ctx.dir.join(".git/sessions-log")).unwrap_or_default()
+/// How many times `session-command` has run.
+fn times_asked(ctx: &TestContext) -> usize {
+    read(ctx, "session-command-log").lines().count()
 }
 
-/// With `session-app`, the pipeline app it names is where the session is chosen: it lists the
-/// agent's sessions before anything is typed, and enter starts the agent from a copy of one.
+/// The text of the comment box, if it is open.
+fn box_text(app: &crate::app::App) -> Option<String> {
+    let threads = app.screen().threads().unwrap();
+    let editor = threads.editor.borrow();
+    editor.as_ref().map(|editor| editor.text.value().to_owned())
+}
+
+/// `session-command` prints a session's id and its agent's name: that agent starts from a copy of
+/// it, though there are others, with none mentioned. Later messages in the thread don't ask again.
 #[test]
-fn a_session_is_chosen_in_the_session_app() {
+fn session_command_says_which_session_and_agent_to_start() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
-    with_agents(&mut ctx, &["claude"], "");
-    with_sessions_app(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    with_session_command(&mut ctx, "abc-123 claude\\n", 0);
     let mut app = init_app(&mut ctx);
 
     ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
-    ctx.wait_for(&mut app, |screen| screen.contains("second session"));
-    assert_eq!(sessions_log(&ctx), "claude|\n");
-    ctx.update(&mut app, keys("<down><enter>"));
 
     assert_eq!(sent(&ctx)[1]["method"], "session/fork");
-    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "two-claude");
-    assert_eq!(comments(&ctx)[1]["body"], "It is fine.");
+    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "abc-123");
+    assert_eq!(comments(&ctx)[1]["agent"], "claude");
     let screen = screen_text(&ctx);
     assert!(screen.contains("It is fine."), "{screen}");
+
+    ctx.update(&mut app, keys("/hello<enter>@and now?<enter>"));
+    assert_eq!(methods(&ctx)[4], "session/resume");
+    assert_eq!(comments(&ctx)[2]["agent"], "claude");
+    assert_eq!(times_asked(&ctx), 1);
 }
 
-/// What is typed in the session app is one word, however many are typed.
 #[test]
-fn the_session_app_searches_for_what_is_typed() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_agents(&mut ctx, &["claude"], "");
-    with_sessions_app(&mut ctx);
-    let mut app = init_app(&mut ctx);
-
-    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
-    ctx.wait_for(&mut app, |screen| screen.contains("second session"));
-    ctx.update(&mut app, keys("two words"));
-    ctx.wait_for(&mut app, |screen| !screen.contains("second session"));
-    assert!(sessions_log(&ctx).ends_with("claude|two words\n"));
-    ctx.update(&mut app, keys("<enter>"));
-
-    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "one-claude");
-}
-
-/// A key that chooses `new` starts a new session, and closing the app sends nothing, leaving the
-/// comment in its box.
-#[test]
-fn the_session_app_can_choose_a_new_session_or_none() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_agents(&mut ctx, &["claude"], "");
-    with_sessions_app(&mut ctx);
-    let mut app = init_app(&mut ctx);
-
-    ctx.update(&mut app, keys("RR/new<enter>ihello@@<esc>"));
-    let text = {
-        let threads = app.screen().threads().unwrap();
-        let editor = threads.editor.borrow();
-        editor.as_ref().map(|e| e.text.value().to_owned())
-    };
-    assert_eq!(text.as_deref(), Some("hello"));
-    assert!(sent(&ctx).is_empty());
-
-    ctx.update(&mut app, keys("@@<alt+n>"));
-    assert_eq!(methods(&ctx)[1], "session/new");
-}
-
-/// `@` chooses a session for its message in the app too.
-#[test]
-fn a_message_chooses_its_session_in_the_session_app() {
+fn session_command_can_ask_for_a_new_session() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["agy", "claude"], "");
-    with_sessions_app(&mut ctx);
+    with_session_command(&mut ctx, "new agy\\n", 0);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
 
-    ctx.update(&mut app, keys("/hello<enter>@@agy look<enter><enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
 
-    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "one-agy");
-    assert!(prompts(&ctx)[0].contains("@agy look"));
+    assert_eq!(methods(&ctx)[1], "session/new");
+    assert_eq!(comments(&ctx)[1]["agent"], "agy");
 }
 
-/// The session app opened with nothing to choose for says so.
+/// The agent's name isn't needed if only one can be started.
 #[test]
-fn the_session_app_opened_alone_says_what_it_is_for() {
+fn session_command_need_not_name_the_only_agent() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
-    with_sessions_app(&mut ctx);
-    ctx.config().general.diff_renderer.feature_keys.insert(
-        "sessions".to_owned(),
-        crate::feature_key::FeatureKey {
-            modifiers: crossterm::event::KeyModifiers::CONTROL,
-            code: crossterm::event::KeyCode::Char('g'),
-        },
-    );
+    with_agents(&mut ctx, &["claude"], "");
+    with_session_command(&mut ctx, "abc-123", 0);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("<ctrl+g>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
+
+    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "abc-123");
+}
+
+/// A command that prints nothing, or that the person leaves as fzf is left, with status 130, sends
+/// nothing, says nothing is wrong, and leaves the comment in its box.
+#[test]
+fn choosing_no_session_leaves_the_comment_in_its_box() {
+    for status in [0, 130] {
+        let mut ctx = setup_clone!();
+        setup(&mut ctx);
+        with_agents(&mut ctx, &["agy", "claude"], "");
+        with_session_command(&mut ctx, "", status);
+        let mut app = init_app(&mut ctx);
+
+        ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
+
+        assert_eq!(times_asked(&ctx), 1);
+        assert_eq!(box_text(&app).as_deref(), Some("hello"), "{status}");
+        assert!(sent(&ctx).is_empty());
+        let screen = screen_text(&ctx);
+        assert!(!screen.contains("Couldn't"), "{status}: {screen}");
+    }
+}
+
+/// What is wrong with the command, or with what it prints, is said, and the comment stays in its
+/// box.
+#[test]
+fn a_session_command_that_goes_wrong_says_so() {
+    for (prints, status, why) in [
+        ("", 3, "session-command failed"),
+        ("abc-123", 0, "agent's name after the session's id"),
+        ("abc-123 codex", 0, "codex isn't one of"),
+        ("a b c d", 0, "is not a session"),
+    ] {
+        let mut ctx = setup_clone!();
+        setup(&mut ctx);
+        with_agents(&mut ctx, &["agy", "claude"], "");
+        with_session_command(&mut ctx, prints, status);
+        let mut app = init_app(&mut ctx);
+
+        ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
+
+        let screen = screen_text(&ctx);
+        assert!(screen.contains(why), "{prints:?} {status}: {screen}");
+        assert_eq!(box_text(&app).as_deref(), Some("hello"));
+        assert!(sent(&ctx).is_empty());
+    }
+}
+
+/// An agent that is mentioned is the one the message is for: another's session is refused.
+#[test]
+fn a_session_of_another_agent_than_the_one_mentioned_is_refused() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    with_session_command(&mut ctx, "abc-123 agy", 0);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>i@claude hello@@"));
 
     let screen = screen_text(&ctx);
-    assert!(screen.contains("when it starts an agent"), "{screen}");
+    assert!(screen.contains("the message is for claude"), "{screen}");
+    assert!(sent(&ctx).is_empty());
 }
 
-/// With several agents to start, and none mentioned, the session app lists the sessions of all of
-/// them, and the one chosen says which to start. The thread is then that agent's.
-#[test]
-fn the_session_chosen_says_which_agent_to_start() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_agents(&mut ctx, &["agy", "claude"], "");
-    with_sessions_app(&mut ctx);
-    let mut app = init_app(&mut ctx);
-
-    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
-    ctx.wait_for(&mut app, |screen| screen.contains("claude: second session"));
-    assert_eq!(sessions_log(&ctx), "agy claude|\n");
-    ctx.update(&mut app, keys("<down><down><enter>"));
-
-    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "one-claude");
-    assert_eq!(comments(&ctx)[1]["agent"], "claude");
-    ctx.update(&mut app, keys("/hello<enter>@and now?<enter>"));
-    assert_eq!(comments(&ctx)[2]["agent"], "claude");
-    assert_eq!(methods(&ctx)[4], "session/resume");
-}
-
-/// A new session is of the agent of the row under the cursor.
-#[test]
-fn a_new_session_is_the_selected_rows_agents() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_agents(&mut ctx, &["agy", "claude"], "");
-    with_sessions_app(&mut ctx);
-    let mut app = init_app(&mut ctx);
-
-    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
-    ctx.wait_for(&mut app, |screen| screen.contains("claude: second session"));
-    ctx.update(&mut app, keys("<down><down><alt+n>"));
-
-    assert_eq!(methods(&ctx)[1], "session/new");
-    assert_eq!(comments(&ctx)[1]["agent"], "claude");
-}
-
-/// While an agent delta tui started works in one thread, a comment on another still chooses from
-/// the sessions of all of them.
+/// While an agent delta tui started works in one thread, a comment on another still asks for a
+/// session.
 #[test]
 fn a_started_agent_at_work_doesnt_take_another_threads_message() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["agy", "claude"], "DO=slow");
-    with_sessions_app(&mut ctx);
+    with_session_command(&mut ctx, "new claude", 0);
     let mut app = async_app(&mut ctx);
-    ctx.update(&mut app, keys("/new<enter>ihello@@<enter>"));
+    ctx.update(&mut app, keys("/new<enter>ihello@@"));
     wait_until(&mut ctx, &mut app, |ctx, _| {
         screen_text(ctx).contains("Thinking it over")
     });
 
     ctx.update(&mut app, keys("gg/added<enter>iover here@@"));
 
-    wait_until(&mut ctx, &mut app, |ctx, _| {
-        sessions_log(ctx) == "agy claude|\nagy claude|\n"
-    });
+    assert_eq!(times_asked(&ctx), 2);
     fs::write(ctx.dir.join(".git/release"), "").unwrap();
 }
 
@@ -699,15 +657,12 @@ if [ -f .git/live-fails ]; then echo "$1 isn't open" >&2; exit 1; fi
 printf '%s\n' '{"type":"progress","body":"Looking."}' '{"type":"reply","body":"It is live."}'
 "#;
 
-/// Have enter in the session app choose the live session, and alt+c a copy of it.
-fn with_live_sessions(ctx: &mut TestContext) {
-    with_sessions_app(ctx);
+/// Have `session-command` print the open session of `agent`'s, and set the command that sends to it.
+fn with_live_session(ctx: &mut TestContext, agent: &str) {
+    with_session_command(ctx, &format!("one {agent} live"), 0);
     fs::write(ctx.dir.join(".git/live.sh"), LIVE).unwrap();
-    let general = &mut ctx.config().general;
-    general.live_session_command = Some("sh .git/live.sh {agent}:{session}".to_owned());
-    let app = general.apps.get_mut("sessions").unwrap();
-    app.insert("enter".to_owned(), "choose {id} {agent} live".to_owned());
-    app.insert("alt+c".to_owned(), "choose {id} {agent}".to_owned());
+    ctx.config().general.live_session_command =
+        Some("sh .git/live.sh {agent}:{session}".to_owned());
 }
 
 fn read(ctx: &TestContext, file: &str) -> String {
@@ -722,12 +677,12 @@ fn a_message_goes_to_a_live_session() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["agy", "claude"], "");
-    with_live_sessions(&mut ctx);
+    with_live_session(&mut ctx, "agy");
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("RR/new<enter>iis this right?@@<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>iis this right?@@"));
 
-    assert_eq!(read(&ctx, "live-args"), "agy:one-agy\n");
+    assert_eq!(read(&ctx, "live-args"), "agy:one\n");
     assert_eq!(
         read(&ctx, "live-sent"),
         "Comment on lines.txt:2\n\n> new\n\nis this right?\n"
@@ -739,7 +694,7 @@ fn a_message_goes_to_a_live_session() {
     fs::remove_file(ctx.dir.join(".git/live-sent")).unwrap();
     ctx.update(&mut app, keys("/right<enter>@and now?<enter>"));
 
-    assert_eq!(read(&ctx, "live-args"), "agy:one-agy\nagy:one-agy\n");
+    assert_eq!(read(&ctx, "live-args"), "agy:one\nagy:one\n");
     let sent = read(&ctx, "live-sent");
     assert_eq!(sent, "Comment on lines.txt:2\n\n> new\n\nand now?\n");
     assert_eq!(comments(&ctx).len(), 3);
@@ -751,9 +706,9 @@ fn a_reply_in_the_thread_is_sent_to_its_live_session() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["claude"], "");
-    with_live_sessions(&mut ctx);
+    with_live_session(&mut ctx, "claude");
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RR/new<enter>iis this right?@@<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>iis this right?@@"));
     fs::remove_file(ctx.dir.join(".git/live-sent")).unwrap();
 
     ctx.update(&mut app, keys("/right<enter>iare you sure?@@"));
@@ -763,34 +718,19 @@ fn a_reply_in_the_thread_is_sent_to_its_live_session() {
     assert!(!sent.contains("is this right?"), "{sent}");
 }
 
-/// Another key chooses a copy of the same session.
-#[test]
-fn a_copy_of_a_live_session_can_be_chosen() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_agents(&mut ctx, &["claude"], "");
-    with_live_sessions(&mut ctx);
-    let mut app = init_app(&mut ctx);
-
-    ctx.update(&mut app, keys("RR/new<enter>ihello@@<alt+c>"));
-
-    assert_eq!(methods(&ctx)[1], "session/fork");
-    assert_eq!(read(&ctx, "live-args"), "");
-}
-
 #[test]
 fn a_live_session_that_cant_be_reached_says_why() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["claude"], "");
-    with_live_sessions(&mut ctx);
+    with_live_session(&mut ctx, "claude");
     fs::write(ctx.dir.join(".git/live-fails"), "").unwrap();
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("RR/new<enter>ihello@@<enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
 
     let screen = screen_text(&ctx);
-    assert!(screen.contains("claude:one-claude isn't open"), "{screen}");
+    assert!(screen.contains("claude:one isn't open"), "{screen}");
     assert!(!screen.contains("claude: working"), "{screen}");
     assert_eq!(comments(&ctx).len(), 1);
 }
@@ -801,11 +741,11 @@ fn a_live_session_answers_a_message_about_the_review() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["claude"], "");
-    with_live_sessions(&mut ctx);
+    with_live_session(&mut ctx, "claude");
     let mut app = init_app(&mut ctx);
     ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
 
-    ctx.update(&mut app, keys("gg@look at it<enter><enter>"));
+    ctx.update(&mut app, keys("gg@look at it<enter>"));
 
     let sent = read(&ctx, "live-sent");
     assert!(

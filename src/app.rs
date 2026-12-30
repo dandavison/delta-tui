@@ -114,6 +114,8 @@ pub(crate) struct State {
     pub github: Arc<dyn crate::pr::github::GitHub>,
     /// GitHub being asked for a PR on screen (see [`App::ask_github`]).
     asking_github: Option<crate::ops::pr::AskingGitHub>,
+    /// What was chosen in a pipeline app opened alone, for delta tui to print as it quits.
+    pub(crate) chosen: Option<String>,
     /// Running `send-message-command` processes, and agents delta tui started, streaming progress/replies.
     pub(crate) running_messages: Vec<crate::ops::pr::RunningMessage>,
     /// Whether the next key is to be described rather than run (see `describe-key`).
@@ -443,6 +445,7 @@ impl App {
                 inhibit_close_menu: false,
                 github,
                 asking_github: None,
+                chosen: None,
                 running_messages: Vec::new(),
                 describing_key: false,
             },

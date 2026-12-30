@@ -1311,7 +1311,7 @@ fn ask_sessions(
         return routed(app, term, Route::Agents(recipients));
     };
     let names: Vec<&str> = agents.keys().map(String::as_str).collect();
-    if let Some(session_app) = app.state.config.general.session_app.clone() {
+    if let Some(session_app) = app.state.config.general.session_command.clone() {
         let names = names.join(" ");
         let chosen = Rc::new(move |app: &mut App, term: &mut Term, answer: String| {
             let mut recipients = recipients.clone();

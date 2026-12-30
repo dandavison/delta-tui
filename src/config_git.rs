@@ -88,7 +88,7 @@ pub(crate) const UNSET_BY_DEFAULT: [&str; 7] = [
     "general.editor",
     "general.live_session_command",
     "general.send_message_command",
-    "general.session_app",
+    "general.session_command",
     "general.visit_command",
 ];
 
