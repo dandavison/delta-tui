@@ -4,7 +4,7 @@
 //! says, and in how their threads are printed in a message, which callers give.
 
 use super::{
-    Answered, Working,
+    Answered, Subject, Working,
     acp::{self, Session},
     agents::{Connected, UNNAMED, connected},
     db::{self, Db, Target},
@@ -372,9 +372,27 @@ impl Messages {
                             };
                             let answer = Answer::InBand { session: None };
                             let text = self.about.message_markdown(&message, &threads, answer);
-                            let spawned =
-                                spawn_send_message_command_in(dir, &ctx, &command, &text)?;
+                            let spawned = spawn_message_command(
+                                "send-message-command",
+                                dir,
+                                &ctx,
+                                &command,
+                                &text,
+                            )?;
                             (spawned, None)
+                        }
+                        Run::Agent(command, session @ Session::Live(_)) => {
+                            let ctx = SendMessageContext {
+                                branch,
+                                agent: to.as_deref(),
+                                commit: commit.as_deref(),
+                                thread,
+                                target: &flags,
+                            };
+                            let text = self.conversation_text(&message, &threads)?;
+                            let spawned =
+                                spawn_message_command(LIVE_SETTING, dir, &ctx, &command, &text)?;
+                            (spawned, Some(session))
                         }
                         Run::Agent(command, session) => {
                             let (about, threads) = (self.about.clone(), threads.clone());
@@ -398,10 +416,7 @@ impl Messages {
                         thread_id: thread.map(str::to_owned),
                         agent: to.clone(),
                         spawned,
-                        session: match &session {
-                            Some(Session::Continued(id)) => Some(id.clone()),
-                            _ => None,
-                        },
+                        session: session.as_ref().and_then(Session::recorded),
                         by_delta: session.is_some(),
                         wrote: false,
                         replied: false,
@@ -429,6 +444,59 @@ impl Messages {
         }
         self.update(|stored| stored.messages.extend(to_store))?;
         Ok(started)
+    }
+
+    /// `message` as the person would write it to a session of its agent's open elsewhere, which
+    /// shows it as theirs: what the thread is on, then what has been said in it since the agent
+    /// last wrote, and `message`'s own words. `threads` are every thread, for a message about the
+    /// whole target.
+    fn conversation_text(&self, message: &Message, threads: &str) -> Res<String> {
+        let words = without_mentions(&message.body);
+        let Some(id) = &message.thread else {
+            return Ok(format!("{words}\n{threads}"));
+        };
+        let stored = self.read()?;
+        let thread =
+            stored.threads.iter().find(|t| t.id == *id).ok_or_else(|| {
+                Error::Threads(format!("Couldn't send the message: no thread {id}"))
+            })?;
+        let anchor = &thread.anchor;
+        let commit = commit_of(thread).map(|oid| oid[..oid.len().min(7)].to_owned());
+        let on = match (thread.subject, commit) {
+            (Subject::Line, _) => format!("{}:{}", anchor.path, anchor.line),
+            (Subject::File, _) => anchor.path.clone(),
+            (Subject::Commit, Some(commit)) => format!("commit {commit}"),
+            (Subject::PrBody, _) => "the PR's description".to_owned(),
+            (Subject::Walkthrough, _) => "the walkthrough".to_owned(),
+            (Subject::Review | Subject::Commit, _) => self.about.name().to_owned(),
+        };
+        let mut out = format!("Comment on {on}\n");
+        if !anchor.text.is_empty() {
+            out += "\n";
+            for line in &anchor.text {
+                out += format!("> {line}").trim_end();
+                out += "\n";
+            }
+        }
+        let last = thread
+            .comments
+            .iter()
+            .rposition(|c| c.agent.is_some() && c.agent == message.to && !c.unfinished);
+        for comment in &thread.comments[last.map_or(0, |last| last + 1)..] {
+            if comment.unfinished {
+                continue;
+            }
+            let who = comment.agent.as_ref().unwrap_or(&comment.author);
+            let says = match *who == self.reviewer {
+                true => String::new(),
+                false => format!("{who}: "),
+            };
+            out += &format!("\n{says}{}\n", without_mentions(&comment.body));
+        }
+        if words != RESPOND {
+            out += &format!("\n{words}\n");
+        }
+        Ok(out)
     }
 
     /// Refuse, before `comment` is written in `thread`, or in a new thread, if asking an agent to
@@ -520,7 +588,7 @@ impl Messages {
         // The session in the thread that delta tui started for the agent `name`.
         let session = |name: &str| {
             let last = comments.iter().find(|c| c.agent.as_deref() == Some(name))?;
-            acp::started_session(last.session.as_deref()?)
+            Session::of_comment(last.session.as_deref()?)
         };
         let listeners = self.listeners()?;
         let recipient = |name: Option<String>| {
@@ -532,7 +600,7 @@ impl Messages {
             match agents.get(&name) {
                 Some(command) if session.is_some() || !listening => Recipient::Started {
                     command: command.clone(),
-                    session: session.map(|id| Session::Continued(id.to_owned())),
+                    session,
                     name,
                 },
                 _ => Recipient::Listener(Some(name)),
@@ -714,7 +782,7 @@ impl Messages {
     /// succeeds without writing a reply is its reply. One that fails without writing anything
     /// leaves no message.
     pub fn record(&self, started: &mut StartedMessage, event: MessageStreamEvent) -> Recorded {
-        let session = started.session.as_deref().map(acp::recorded);
+        let session = started.session.clone();
         let session = session.as_deref();
         let id = started.message_id.as_str();
         let thread = started.thread_id.as_deref();
@@ -722,7 +790,7 @@ impl Messages {
         let mut recorded = Recorded::default();
         let stored = match event {
             MessageStreamEvent::Session(id) => {
-                started.session = Some(id);
+                started.session = Some(acp::recorded(&id));
                 Ok(())
             }
             MessageStreamEvent::Progress { body, agent } => {
@@ -952,14 +1020,29 @@ pub(crate) fn wait(targets: &[&Messages], agent: Option<&str>) -> Res<Vec<(usize
 pub(crate) fn respond_to_thread_message(comment: &str) -> String {
     let mentions = parse_mentions(comment);
     if mentions.is_empty() {
-        return "Please respond to this thread".to_owned();
+        return RESPOND.to_owned();
     }
     let prefix = mentions
         .iter()
         .map(|m| format!("@{m}"))
         .collect::<Vec<_>>()
         .join(" ");
-    format!("{prefix} Please respond to this thread")
+    format!("{prefix} {RESPOND}")
+}
+
+/// What a message asks when it says nothing more than the comments in its thread do.
+pub(crate) const RESPOND: &str = "Please respond to this thread";
+
+/// `text` without the mentions it starts with, which say whom it is for.
+fn without_mentions(text: &str) -> &str {
+    let mut end = 0;
+    for (start, after, _) in mention_spans(text) {
+        if !text[end..start].trim().is_empty() {
+            break;
+        }
+        end = after;
+    }
+    text[end..].trim()
 }
 
 /// Active messages agents are working on or queued waiting for an agent.
@@ -1278,9 +1361,10 @@ pub(crate) struct StartedMessage {
     pub thread_id: Option<String>,
     pub agent: Option<String>,
     pub spawned: SpawnedMessageCommand,
-    /// The session of an agent delta tui started, once known.
+    /// The session of an agent delta tui started, once known, as comments record it.
     pub session: Option<String>,
-    /// Whether delta tui started an agent, rather than `send-message-command`.
+    /// Whether the message is to a session delta tui knows, rather than sent with
+    /// `send-message-command`.
     by_delta: bool,
     /// Whether the command has written progress or a reply.
     wrote: bool,
@@ -1321,19 +1405,27 @@ fn parse_stream_line(line: &str) -> Option<MessageStreamEvent> {
     }
 }
 
-/// Format an error from a failed `send-message-command`.
-fn send_message_command_error(status: std::process::ExitStatus, stderr: &str) -> String {
+/// The setting whose command sends to a session open elsewhere.
+const LIVE_SETTING: &str = "live-session-command";
+
+/// Format an error from a failed command, the setting `setting`'s.
+fn message_command_error(setting: &str, status: std::process::ExitStatus, stderr: &str) -> String {
     let why = match stderr.trim() {
         "" => format!("failed ({status})"),
+        // It speaks for the session, which is all the person knows of.
+        stderr if setting == LIVE_SETTING => {
+            return format!("Couldn't send the message: {stderr}");
+        }
         stderr => format!("failed: {stderr}"),
     };
-    format!("Couldn't send the message: send-message-command {why}")
+    format!("Couldn't send the message: {setting} {why}")
 }
 
-/// Spawn `command`, `send-message-command`, in `dir`, with `DELTA_BRANCH`, `DELTA_AGENT`,
+/// Spawn `command`, the setting `setting`'s, in `dir`, with `DELTA_BRANCH`, `DELTA_AGENT`,
 /// `DELTA_COMMIT`, `DELTA_THREAD`, and `DELTA_TARGET` set in the environment and `message` written
 /// to stdin. Returns a handle streaming stdout events and completion on a background thread.
-fn spawn_send_message_command_in(
+fn spawn_message_command(
+    setting: &'static str,
     dir: &Path,
     ctx: &SendMessageContext<'_>,
     command: &str,
@@ -1341,11 +1433,8 @@ fn spawn_send_message_command_in(
 ) -> Res<SpawnedMessageCommand> {
     use std::io::{BufRead, BufReader, Read, Write};
     use std::process::{Command, Stdio};
-    let failed = |why: String| {
-        Error::Threads(format!(
-            "Couldn't send the message: send-message-command {why}"
-        ))
-    };
+    let failed =
+        |why: String| Error::Threads(format!("Couldn't send the message: {setting} {why}"));
     let mut cmd = Command::new("sh");
     cmd.arg("-c")
         .arg(command)
@@ -1402,7 +1491,7 @@ fn spawn_send_message_command_in(
         if let Ok(status) = child.wait() {
             let _ = tx.send(MessageStreamEvent::Exited {
                 failed: (!status.success())
-                    .then(|| send_message_command_error(status, &stderr_text)),
+                    .then(|| message_command_error(setting, status, &stderr_text)),
                 plain_stdout,
             });
         }

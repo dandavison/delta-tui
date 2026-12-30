@@ -19,14 +19,13 @@ use std::{
 /// keeps two processes from using a session at once, and what one of them is told is then lost.
 const PREFIX: &str = "acp:";
 
+/// What a comment's session starts with if the session is open elsewhere, and was sent the
+/// message with `live-session-command`.
+const LIVE_PREFIX: &str = "live:";
+
 /// A session delta tui started, as a comment records it.
 pub(crate) fn recorded(session: &str) -> String {
     format!("{PREFIX}{session}")
-}
-
-/// The id of the session a comment records, if delta tui started it.
-pub(crate) fn started_session(recorded: &str) -> Option<&str> {
-    recorded.strip_prefix(PREFIX)
 }
 
 /// The session an agent answers in.
@@ -37,6 +36,29 @@ pub(crate) enum Session {
     CopyOf(String),
     /// A session delta tui started.
     Continued(String),
+    /// A session open elsewhere, which `live-session-command` sends the message to.
+    Live(String),
+}
+
+impl Session {
+    /// The session the next message in a thread goes on with, as the last comment in it by the
+    /// agent records it: none if delta tui knows no way to.
+    pub fn of_comment(recorded: &str) -> Option<Self> {
+        let started = recorded.strip_prefix(PREFIX);
+        started
+            .map(|id| Self::Continued(id.to_owned()))
+            .or_else(|| Some(Self::Live(recorded.strip_prefix(LIVE_PREFIX)?.to_owned())))
+    }
+
+    /// The session as comments record it, once it is known: not that of a session or copy that is
+    /// yet to be made.
+    pub fn recorded(&self) -> Option<String> {
+        match self {
+            Self::New | Self::CopyOf(_) => None,
+            Self::Continued(id) => Some(recorded(id)),
+            Self::Live(id) => Some(format!("{LIVE_PREFIX}{id}")),
+        }
+    }
 }
 
 /// One turn of an agent.
@@ -182,6 +204,7 @@ impl Client {
             params
         };
         let session = match &turn.session {
+            Session::Live(_) => unreachable!("live-session-command sends to it"),
             Session::New => id_of(&self.request("session/new", place(None), ignore)?)?,
             Session::CopyOf(id) => {
                 if !can("fork") {

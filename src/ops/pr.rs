@@ -1262,10 +1262,8 @@ fn route_message(
                 let same_thread = thread.is_some()
                     && message.thread_id.as_deref() == thread
                     && message.agent.as_ref() == Some(name);
-                let same_session = matches!(
-                    session,
-                    Some(Session::Continued(id)) if message.session.as_ref() == Some(id)
-                );
+                let recorded = session.as_ref().and_then(Session::recorded);
+                let same_session = recorded.is_some() && message.session == recorded;
                 same_thread || same_session
             })
         {
@@ -1305,6 +1303,11 @@ fn ask_sessions(
         });
     let Some((i, agents)): Option<(usize, std::collections::BTreeMap<String, String>)> = asked
     else {
+        let live = app.state.config.general.live_session_command.as_deref();
+        let recipients = recipients
+            .into_iter()
+            .map(|recipient| with_live_command(recipient, live))
+            .collect::<Res<_>>()?;
         return routed(app, term, Route::Agents(recipients));
     };
     let names: Vec<&str> = agents.keys().map(String::as_str).collect();
@@ -1333,16 +1336,54 @@ fn ask_sessions(
     ask_sessions(app, term, recipients, routed)
 }
 
+/// `recipient`, to be sent the message with `live-session-command`, `command`, if its session is
+/// open elsewhere.
+fn with_live_command(recipient: Recipient, command: Option<&str>) -> Res<Recipient> {
+    let Recipient::Started {
+        name,
+        session: Some(Session::Live(id)),
+        ..
+    } = recipient
+    else {
+        return Ok(recipient);
+    };
+    let error = |why: &str| Error::Threads(format!("Couldn't send the message: {why}"));
+    let command = command.ok_or_else(|| {
+        error("its session is open elsewhere: set live-session-command to send to it")
+    })?;
+    let fields = [("agent", &name), ("session", &id)]
+        .map(|(field, value)| (field.to_owned(), value.clone()))
+        .into();
+    crate::template::placeholders_outside_quotes(command, |_| true).map_err(|field| {
+        error(&format!(
+            "live-session-command has {{{field}}} inside quotes: put it outside them"
+        ))
+    })?;
+    let command = crate::pipeline_app::fill(command, &fields).map_err(|field| {
+        error(&format!(
+            "live-session-command has {{{field}}}, which is not {{agent}} or {{session}}"
+        ))
+    })?;
+    Ok(Recipient::Started {
+        name,
+        command,
+        session: Some(Session::Live(id)),
+    })
+}
+
 /// The agent to start, of `agents`, as `answer` says: a session's id or `new`, then the agent's
-/// name, which is needed only if there are several.
+/// name, which is needed only if there are several, then `live` to send to the session itself.
 fn session_chosen(
     answer: &str,
     agents: &std::collections::BTreeMap<String, String>,
 ) -> Res<Recipient> {
     let error = |why: String| Err(Error::Threads(format!("Couldn't start an agent: {why}")));
     let mut words = answer.split_whitespace();
-    let (session, name) = match (words.next(), words.next(), words.next()) {
-        (Some(session), name, None) => (session, name),
+    let (session, name, live) = match (words.next(), words.next(), words.next(), words.next()) {
+        (Some(session), name, None, None) => (session, name, false),
+        (Some(session), name, Some("live"), None) if session != NEW_SESSION => {
+            (session, name, true)
+        }
         _ => return error(format!("'{answer}' is not a session")),
     };
     let name = match name {
@@ -1365,6 +1406,7 @@ fn session_chosen(
         command: command.clone(),
         session: Some(match session {
             NEW_SESSION => Session::New,
+            id if live => Session::Live(id.to_owned()),
             id => Session::CopyOf(id.to_owned()),
         }),
     })
