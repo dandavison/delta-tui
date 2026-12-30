@@ -495,12 +495,14 @@ fn quitting_stops_the_agents_started() {
     fs::write(ctx.dir.join(".git/release"), "").unwrap();
 }
 
-/// A script listing sessions, as `sessions-app`'s pipeline: it logs its arguments, and lists two
-/// sessions of the agent with no query, and one with a query.
+/// A script listing sessions, as `session-app`'s pipeline: it logs its arguments, and lists two
+/// sessions of each agent with no query, and one with a query.
 const SESSIONS: &str = r#"
 printf '%s|%s\n' "$1" "$2" >> .git/sessions-log
-printf '{"display":"%s: first session","id":"one-%s"}\n' "$1" "$1"
-[ -n "$2" ] || printf '{"display":"%s: second session","id":"two-%s"}\n' "$1" "$1"
+for agent in $1; do
+    printf '{"display":"%s: first session","id":"one-%s","agent":"%s"}\n' "$agent" "$agent" "$agent"
+    [ -n "$2" ] || printf '{"display":"%s: second session","id":"two-%s","agent":"%s"}\n' "$agent" "$agent" "$agent"
+done
 "#;
 
 /// Have the pipeline app `sessions` list sessions to start from.
@@ -511,11 +513,11 @@ fn with_sessions_app(ctx: &mut TestContext) {
     general.apps.insert(
         "sessions".to_owned(),
         [
-            ("pipeline", "sh .git/sessions.sh {agent} {query}"),
+            ("pipeline", "sh .git/sessions.sh {agents} {query}"),
             ("items", "json"),
             ("empty-query", "run"),
-            ("enter", "choose {id}"),
-            ("alt+n", "choose new"),
+            ("enter", "choose {id} {agent}"),
+            ("alt+n", "choose new {agent}"),
         ]
         .map(|(part, value)| (part.to_owned(), value.to_owned()))
         .into(),
@@ -625,4 +627,65 @@ fn the_session_app_opened_alone_says_what_it_is_for() {
 
     let screen = screen_text(&ctx);
     assert!(screen.contains("when it starts an agent"), "{screen}");
+}
+
+/// With several agents to start, and none mentioned, the session app lists the sessions of all of
+/// them, and the one chosen says which to start. The thread is then that agent's.
+#[test]
+fn the_session_chosen_says_which_agent_to_start() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    with_sessions_app(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
+    ctx.wait_for(&mut app, |screen| screen.contains("claude: second session"));
+    assert_eq!(sessions_log(&ctx), "agy claude|\n");
+    ctx.update(&mut app, keys("<down><down><enter>"));
+
+    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "one-claude");
+    assert_eq!(comments(&ctx)[1]["agent"], "claude");
+    ctx.update(&mut app, keys("/hello<enter>@and now?<enter>"));
+    assert_eq!(comments(&ctx)[2]["agent"], "claude");
+    assert_eq!(methods(&ctx)[4], "session/resume");
+}
+
+/// A new session is of the agent of the row under the cursor.
+#[test]
+fn a_new_session_is_the_selected_rows_agents() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    with_sessions_app(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
+    ctx.wait_for(&mut app, |screen| screen.contains("claude: second session"));
+    ctx.update(&mut app, keys("<down><down><alt+n>"));
+
+    assert_eq!(methods(&ctx)[1], "session/new");
+    assert_eq!(comments(&ctx)[1]["agent"], "claude");
+}
+
+/// While an agent delta tui started works in one thread, a comment on another still chooses from
+/// the sessions of all of them.
+#[test]
+fn a_started_agent_at_work_doesnt_take_another_threads_message() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "DO=slow");
+    with_sessions_app(&mut ctx);
+    let mut app = async_app(&mut ctx);
+    ctx.update(&mut app, keys("/new<enter>ihello@@<enter>"));
+    wait_until(&mut ctx, &mut app, |ctx, _| {
+        screen_text(ctx).contains("Thinking it over")
+    });
+
+    ctx.update(&mut app, keys("gg/added<enter>iover here@@"));
+
+    wait_until(&mut ctx, &mut app, |ctx, _| {
+        sessions_log(ctx) == "agy claude|\nagy claude|\n"
+    });
+    fs::write(ctx.dir.join(".git/release"), "").unwrap();
 }
