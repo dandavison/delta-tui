@@ -12,7 +12,7 @@ use super::{
 use std::fs;
 
 /// An ACP agent. It logs each line it is sent to `.git/agent-log`, and does what `$DO` says when
-/// prompted. `$CAN` is its session capabilities.
+/// prompted. `$CAN` is its capabilities, if not to resume and fork sessions.
 const AGENT: &str = r#"
 say() { printf '%s\n' "$1"; }
 update() { say "{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":{\"sessionId\":\"s\",\"update\":$1}}"; }
@@ -24,7 +24,8 @@ while IFS= read -r line; do
     id=$(printf '%s\n' "$line" | sed 's/^{"id":\([0-9]*\),.*/\1/')
     case $line in
     *'"method":"initialize"'*)
-        answer "{\"protocolVersion\":${VERSION:-1},\"agentCapabilities\":{${CAN-\"sessionCapabilities\":{\"resume\":{},\"fork\":{}\}}}}" ;;
+        [ -n "$CAN" ] || CAN='"sessionCapabilities":{"resume":{},"fork":{}}'
+        answer "{\"protocolVersion\":${VERSION:-1},\"agentCapabilities\":{$CAN}}" ;;
     *'"method":"session/new"'*)
         if [ "$DO" = login ]; then fail 'Log in first'; else answer '{"sessionId":"new-1"}'; fi ;;
     *'"method":"session/fork"'*) answer '{"sessionId":"fork-1"}' ;;
@@ -448,4 +449,25 @@ fn a_cancelled_agent_can_be_continued() {
         screen_text(ctx).contains("It is fine.")
     });
     assert_eq!(methods(&ctx)[4], "session/resume");
+}
+
+/// Quitting stops the agents delta tui started, keeping what they had said and their sessions.
+#[test]
+fn quitting_stops_the_agents_started() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "DO=slow");
+    let mut app = async_app(&mut ctx);
+    ctx.update(&mut app, keys("/new<enter>ihello@@<enter>"));
+    wait_until(&mut ctx, &mut app, |ctx, _| {
+        screen_text(ctx).contains("Thinking it over")
+    });
+
+    app.stop_agents().unwrap();
+
+    let file = review_file(&ctx);
+    assert!(file["messages"][0]["done_at"].is_string(), "{file}");
+    assert_eq!(comments(&ctx)[1]["session"], "acp:new-1");
+    // On Windows, it ends when its stdin closes.
+    fs::write(ctx.dir.join(".git/release"), "").unwrap();
 }

@@ -336,7 +336,10 @@ fn run_app(app: &mut app::App, args: &cli::Args, term: &mut Term) -> Res<i32> {
         return Ok(app.state.exit_code);
     }
 
-    app.run(term, Duration::from_millis(100))?;
+    let ran = app.run(term, Duration::from_millis(100));
+    let stopped = app.stop_agents();
+    ran?;
+    stopped?;
 
     Ok(app.state.exit_code)
 }

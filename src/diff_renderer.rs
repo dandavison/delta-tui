@@ -504,7 +504,7 @@ pub(crate) fn in_own_group(command: &mut Command) -> &mut Command {
 /// [`in_own_group`]); then wait for it. Its group is killed before it is waited for, so that its
 /// id is not yet another process's. A process that joined another's group leads none, and its
 /// id is then no group's.
-fn kill(mut child: std::process::Child) {
+pub(crate) fn kill(mut child: std::process::Child) {
     #[cfg(unix)]
     // SAFETY: kill(2) with a negative pid signals a process group and touches no memory.
     unsafe {

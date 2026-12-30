@@ -766,16 +766,24 @@ impl WorkspaceThreads {
         command: Option<&str>,
         label: Option<&str>,
     ) -> Res<()> {
-        use super::messages::{MessageStreamEvent, send_message_command_error};
-        let started = self.messages.send(body, thread, None, command, label, || {
+        use super::messages::{MessageStreamEvent, Route};
+        let route = match command {
+            Some(command) => Route::Command(command.to_owned()),
+            None => Route::Agents(
+                self.messages
+                    .recipients(body, thread, &Default::default())?,
+            ),
+        };
+        let started = self.messages.send(body, thread, None, route, label, || {
             self.threads_markdown(thread)
         })?;
         for s in started {
             for ev in s.spawned.events {
-                if let MessageStreamEvent::Exited { status, stderr, .. } = ev
-                    && !status.success()
+                if let MessageStreamEvent::Exited {
+                    failed: Some(why), ..
+                } = ev
                 {
-                    return Err(send_message_command_error(status, &stderr));
+                    return Err(Error::Threads(why));
                 }
             }
         }

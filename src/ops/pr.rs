@@ -22,6 +22,10 @@ use crate::{
     screen,
     term::Term,
     text_area::{Outcome, TextArea},
+    threads::{
+        acp::Session,
+        messages::{Recipient, Route},
+    },
 };
 use crossterm::event::KeyEvent;
 use std::{
@@ -1154,14 +1158,14 @@ fn resolve_prompt_template(template: &str, workdir: &std::path::Path) -> Res<Str
     })
 }
 
-/// An in-flight `send-message-command` process tracked by [`App`], with the threads it was sent
-/// from.
+/// A running `send-message-command`, or agent delta tui started, tracked by [`App`], with the
+/// threads its message was sent from.
 pub(crate) struct RunningMessage {
     pub(crate) threads: Rc<OpenThreads>,
     pub(crate) message: crate::threads::messages::StartedMessage,
 }
 
-/// Record what running `send-message-command` processes have written, in their threads, and show
+/// Record what those running have written, in their threads, and show
 /// what went wrong. When `wait` is true (synchronous tests), blocks until every running command
 /// exits, and returns the first error.
 pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
@@ -1225,24 +1229,71 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
     }
 }
 
-/// Send `body` to an agent for `threads` (whether workspace files or a local PR).
-fn send_message_for(
+/// How to send `body`, about `thread` if given: with `send-message-command`, if it is set, or else
+/// to agents. Asks what session to start an agent from if the thread has none.
+fn message_route(
     app: &mut App,
-    threads: &Rc<OpenThreads>,
+    term: &mut Term,
+    threads: &OpenThreads,
     body: &str,
     thread: Option<&str>,
-) -> Res<()> {
-    send_message_with_label(app, threads, body, thread, None)
+) -> Res<Route> {
+    if let Some(command) = app.state.config.general.send_message_command.clone() {
+        return Ok(Route::Command(command));
+    }
+    let agents = &app.state.config.general.agents;
+    let mut recipients = threads.of.messages().recipients(body, thread, agents)?;
+    for recipient in &mut recipients {
+        let Recipient::Started { name, session, .. } = recipient else {
+            continue;
+        };
+        // Another delta tui's agents are not known here.
+        let working = app.state.running_messages.iter().any(|running| {
+            let message = &running.message;
+            let same_thread = thread.is_some()
+                && message.thread_id.as_deref() == thread
+                && message.agent.as_ref() == Some(name);
+            let same_session = matches!(
+                session, Some(Session::Continued(id)) if message.session.as_ref() == Some(id)
+            );
+            same_thread || same_session
+        });
+        if working {
+            return Err(Error::Threads(format!(
+                "Couldn't send the message: {name} is still working on the last one. Wait for its \
+                 answer, or stop it with ctrl+c"
+            )));
+        }
+        if session.is_none() {
+            let answer = app.prompt(
+                term,
+                &PromptParams {
+                    prompt: format!("Start {name} from session").into(),
+                    create_default_value: Box::new(|_| Some(NEW_SESSION.to_owned())),
+                    ..Default::default()
+                },
+            )?;
+            *session = Some(match answer.trim() {
+                NEW_SESSION => Session::New,
+                id => Session::CopyOf(id.to_owned()),
+            });
+        }
+    }
+    Ok(Route::Agents(recipients))
 }
 
-fn send_message_with_label(
+/// What an agent is started from if no session is given.
+const NEW_SESSION: &str = "new";
+
+/// Send `body` to an agent for `threads` (whether workspace files or a local PR), by `route`.
+fn send_message(
     app: &mut App,
     threads: &Rc<OpenThreads>,
     body: &str,
     thread: Option<&str>,
+    route: Route,
     label: Option<&str>,
 ) -> Res<()> {
-    let command = app.state.config.general.send_message_command.clone();
     let version = match threads.pr() {
         Some(pr) => Some(
             pr.version
@@ -1251,13 +1302,12 @@ fn send_message_with_label(
         ),
         None => None,
     };
-    let started =
-        threads
-            .of
-            .messages()
-            .send(body, thread, version, command.as_deref(), label, || {
-                threads.of.threads_markdown(version, thread)
-            })?;
+    let started = threads
+        .of
+        .messages()
+        .send(body, thread, version, route, label, || {
+            threads.of.threads_markdown(version, thread)
+        })?;
     if let Ok(working) = threads.of.messages().working() {
         *threads.working.borrow_mut() = working;
     }
@@ -1358,7 +1408,8 @@ pub(crate) fn send_named_prompt(app: &mut App, term: &mut Term, name: &str) -> R
     else {
         return Ok(());
     };
-    send_message_with_label(app, &threads, &body, thread.as_deref(), Some(name))?;
+    let route = message_route(app, term, &threads, &body, thread.as_deref())?;
+    send_message(app, &threads, &body, thread.as_deref(), route, Some(name))?;
     app.screen_mut().redecorate();
     app.display_info("Message sent");
     Ok(())
@@ -1382,8 +1433,8 @@ fn pick_and_send_prompt(app: &mut App, term: &mut Term) -> Res<()> {
     )
 }
 
-/// The names of the agents connected.
-fn connected_agent_names(threads: &OpenThreads) -> Vec<String> {
+/// The names of the agents a message can mention: those connected, and those delta tui can start.
+fn agent_names(app: &App, threads: &OpenThreads) -> Vec<String> {
     let mut names: Vec<String> = threads
         .of
         .messages()
@@ -1391,6 +1442,7 @@ fn connected_agent_names(threads: &OpenThreads) -> Vec<String> {
         .unwrap_or_default()
         .into_iter()
         .filter_map(|agent| agent.name)
+        .chain(app.state.config.general.agents.keys().cloned())
         .collect();
     names.sort();
     names.dedup();
@@ -1465,9 +1517,9 @@ struct CompletionCycle {
 }
 
 /// Send an agent a message about the thread under the cursor, or else the whole PR/workspace:
-/// with `send-message-command`, or else by leaving it for `delta tui threads listen`. Typing `/`
+/// by leaving it for `delta tui threads listen` or starting an agent (see [`message_route`]). Typing `/`
 /// on an empty prompt (`@/`) opens the canned prompt picker; typing `@<prefix>` completes active
-/// connected agent names on `Tab`.
+/// agent names on `Tab`.
 pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
     let thread = comment_of(target).map(|(thread_id, _)| thread_id);
     let on_walkthrough_header = matches!(
@@ -1498,7 +1550,7 @@ pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
             Some(_) => "Please respond to this thread",
             None => "Please respond to the comments",
         };
-        let agents = Rc::new(connected_agent_names(&threads));
+        let agents = Rc::new(agent_names(app, &threads));
         let agents_for_key = Rc::clone(&agents);
         let agents_for_edit = Rc::clone(&agents);
         let cycle: Rc<std::cell::RefCell<Option<CompletionCycle>>> =
@@ -1634,14 +1686,15 @@ pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
             Err(Error::PromptAborted) => return Ok(()),
             Err(e) => return Err(e),
         };
-        send_message_for(app, &threads, &body, thread.as_deref())?;
+        let route = message_route(app, term, &threads, &body, thread.as_deref())?;
+        send_message(app, &threads, &body, thread.as_deref(), route, None)?;
         app.screen_mut().redecorate();
         app.display_info(sent_confirmation(&body));
         Ok(())
     }))
 }
 
-/// Cancel a running `send-message-command` for the thread under the cursor (or the current view).
+/// Cancel a running `send-message-command`, or agent delta tui started, for the thread under the cursor (or the current view).
 pub(crate) fn cancel_agent(target: &ItemData) -> Option<Action> {
     let thread = comment_of(target).map(|(thread_id, _)| thread_id);
     Some(Rc::new(move |app, _term| {
@@ -2255,19 +2308,22 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
             ThreadsOf::Review(state) => state.version.get().is_some(),
         };
     // Before saving, so that a mention can be added in the box if one is needed.
-    if and_message && app.state.config.general.send_message_command.is_none() {
+    let msg_body = crate::threads::messages::respond_to_thread_message(&body);
+    let route = if and_message {
         let thread = match &target {
             EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } => {
                 Some(thread_id.as_str())
             }
             _ => None,
         };
-        pr.of.messages().check_can_ask(&body, thread)?;
-    }
+        Some(message_route(app, term, &pr, &msg_body, thread)?)
+    } else {
+        None
+    };
     let written = save(app, &pr, &target, &body, consent)?;
     *pr.editor.borrow_mut() = None;
     pr.reread_threads()?;
-    if and_message {
+    if let Some(route) = route {
         // A new comment written to an agent is local-only: `p` moves it to the draft review.
         let status = if let Some(local) = pr.local()
             && !matches!(target, EditorTarget::Edit { .. })
@@ -2281,8 +2337,7 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
         } else {
             written.status.as_str()
         };
-        let msg_body = crate::threads::messages::respond_to_thread_message(&body);
-        send_message_for(app, &pr, &msg_body, Some(&written.thread))?;
+        send_message(app, &pr, &msg_body, Some(&written.thread), route, None)?;
         select_saved_comment(app, &written);
         app.display_info(format!("{status}; message sent"));
         return Ok(());

@@ -97,6 +97,10 @@ and features in `[delta "<name>"]` sections.
 - `command = <name> <shell command>` runs a shell command of the person's own from a key, with
   `{commit}`, `{file}`, `{branch}`, `{line}` and `{command}` filled in from the row under the
   cursor, quoted for the shell. `view = <name> <git command>` opens a git command as a view.
+- `agent = <name> <shell command>` is a coding agent delta tui starts itself to answer a message
+  when none is listening, or when the message mentions it, as `@claude`. The command speaks the
+  Agent Client Protocol: `claude-agent-acp`, `agy acp`, `codex-acp` or `copilot --acp`, which the
+  person installs. The person can give it a session of the agent's to start from a copy of.
 - `features = <name> ...` turns features on; in the TUI, `H` lists them, and `T` steps through
   delta's themes.
 

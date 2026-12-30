@@ -282,7 +282,7 @@ pub(crate) mod cli {
                 CliTarget::Workspace(ws) => ws.threads_markdown(only)?,
                 CliTarget::Pr(pr) => pr.threads_markdown(message.version, only)?,
             };
-            Ok(self.messages().message_markdown(message, &threads, false))
+            Ok(self.messages().message_markdown(message, &threads))
         }
     }
 

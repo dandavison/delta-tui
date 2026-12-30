@@ -114,7 +114,7 @@ pub(crate) struct State {
     pub github: Arc<dyn crate::pr::github::GitHub>,
     /// GitHub being asked for a PR on screen (see [`App::ask_github`]).
     asking_github: Option<crate::ops::pr::AskingGitHub>,
-    /// Asynchronous `send-message-command` processes currently streaming progress/replies.
+    /// Running `send-message-command` processes, and agents delta tui started, streaming progress/replies.
     pub(crate) running_messages: Vec<crate::ops::pr::RunningMessage>,
     /// Whether the next key is to be described rather than run (see `describe-key`).
     pub(crate) describing_key: bool,
@@ -1169,7 +1169,15 @@ impl App {
         crate::ops::pr::apply_answer(self, asked, answer)
     }
 
-    /// Track newly spawned `send-message-command` processes, draining them synchronously when
+    /// Stop the agents delta tui started, as it quits.
+    pub(crate) fn stop_agents(&mut self) -> Res<()> {
+        for running in std::mem::take(&mut self.state.running_messages) {
+            running.threads.of.messages().stop(&running.message)?;
+        }
+        Ok(())
+    }
+
+    /// Track newly started `send-message-command` processes and agents, draining them synchronously when
     /// async commands are disabled (unit tests).
     pub(crate) fn start_running_messages(
         &mut self,
