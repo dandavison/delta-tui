@@ -229,13 +229,17 @@ agent_prompts = {}
 # An agent on another machine works in a checkout there at the same path as here.
 agents = {}
 
-# The pipeline app that a session is chosen in when delta tui starts an agent,
-# in place of being asked for the session's id. With several agents, and none
-# mentioned, it lists the sessions of all of them, and the one chosen says which
-# agent to start; without it, the message has to mention one:
-#   session_app = "sessions"
+# A shell command that you choose a session in when delta tui starts an agent, in
+# place of being asked for the session's id. It is given the terminal, and prints
+# the session's id, or `new`, then its agent's name, as `agent` gives it, which
+# says which agent to start; then `live` to send the message to the session itself,
+# with `live_session_command`, rather than to a copy. If it prints nothing, nothing
+# is sent. Any program that lets you choose will do, such as fzf, or a pipeline app,
+# which prints what is chosen in it. Without this setting, and with several agents,
+# the message has to mention one. e.g.:
+#   session_command = "delta tui --app sessions"
 
-# A shell command that sends a message to a session chosen in `session_app` that is
+# A shell command that sends a message to a session chosen in `session_command` that is
 # open elsewhere, as in a terminal, rather than to a copy of it. It is run as
 # `send_message_command` is, with the message on stdin, and its output is read as
 # that command's is. `{agent}` and `{session}` are filled in, quoted for the shell,
@@ -343,20 +347,15 @@ confirm_discard = "line"
 #              `open <path> [<line>]` opens the file view, `edit <path> [<line>]` the editor,
 #              `alt-edit <path> [<line>]` the alt editor, `review <number or URL>` checks a
 #              GitHub PR out and opens its review, `run <command>` runs a shell command, and
-#              `choose <value>` closes the pipeline app and gives the value to what opened it to
-#              choose something: `session_app`, for which it is `<session> <agent>`, the id of a
-#              session, or `new`, and the name of the agent to start from it, then `live` to
-#              send the message to the session itself, with `live_session_command`. A value without a
-#              field needs no item. And
-#              `op replace` replaces the matches of an rg command in the files of the rows
+#              `choose <value>`, in a pipeline app opened alone (`delta tui --app <name>`),
+#              quits, and delta tui prints the value; a value without a field needs no item;
+#              and `op replace` replaces the matches of an rg command in the files of the rows
 #              listed with what is typed. enter does its action once the list is the line's
 #              output, and otherwise runs the line. left and right move the text cursor, so a
 #              pipeline app cannot bind them.
 # `{name}` is filled in with the selected item's field of that name, quoted for the shell, so in
 # a command it must be outside quotes. An argument written `$(<command>)` is what the command
 # prints.
-# `{agents}` in the pipeline of a `session_app` is one word: the names of the agents whose
-# sessions it is to list, with spaces between them.
 # files and search are one kind of line started differently: files listing every file, to
 # filter; search searching with a query, starting as `.`, every line.
 

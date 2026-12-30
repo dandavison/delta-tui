@@ -100,7 +100,8 @@ and features in `[delta "<name>"]` sections.
 - `agent = <name> <shell command>` is a coding agent delta tui starts itself to answer a message
   when none is listening, or when the message mentions it, as `@claude`. The command speaks the
   Agent Client Protocol: `claude-agent-acp`, `agy acp`, `codex-acp` or `copilot --acp`, which the
-  person installs. The person can give it a session of the agent's to start from a copy of.
+  person installs. It starts from a copy of a session the person gives, or chooses in
+  `session-command`, a shell command that prints the session's id and its agent's name.
 - `features = <name> ...` turns features on; in the TUI, `H` lists them, and `T` steps through
   delta's themes.
 

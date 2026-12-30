@@ -25,10 +25,6 @@ pub(crate) const PARTS: [&str; 6] = [
     "preview",
 ];
 
-/// What the pipeline of an app that chooses a session contains where the names of the agents that
-/// may be started go: one word, with spaces between them.
-const AGENTS: &str = "{agents}";
-
 #[derive(Clone, Debug)]
 pub(crate) struct PipelineAppConfig {
     pub(crate) name: String,
@@ -96,7 +92,7 @@ pub(crate) enum Target {
     Run,
     /// A GitHub PR's review, by its number or URL, checking it out first.
     Review,
-    /// Nothing but closing the app and giving a value to what opened it to choose one.
+    /// Quitting with a value, for delta tui to print, in an app opened alone.
     Choose,
     /// One of delta tui's own operations: `replace`, which replaces every match of an rg
     /// command.
@@ -208,21 +204,6 @@ impl PipelineAppConfig {
             preview,
             keys,
         })
-    }
-
-    /// The app with its pipeline for `agents`, or what is wrong if it is for some and none are
-    /// given.
-    pub(crate) fn for_agents(mut self, agents: Option<&str>) -> Result<Self, String> {
-        if self.pipeline.contains(AGENTS) {
-            let Some(agents) = agents else {
-                return Err(format!(
-                    "{} lists agents' sessions: delta tui opens it when it starts an agent",
-                    self.name
-                ));
-            };
-            self.pipeline = self.pipeline.replace(AGENTS, &shell_words::quote(agents));
-        }
-        Ok(self)
     }
 
     /// What `key` does, if anything.

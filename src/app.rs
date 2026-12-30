@@ -452,7 +452,7 @@ impl App {
         };
 
         if let Some((name, given)) = pipeline_app {
-            let screen = crate::pipeline_app::pipeline_app_screen(&app, size, name, None, given)
+            let screen = crate::pipeline_app::pipeline_app_screen(&app, size, name, given)
                 .map_err(Error::PipelineApp)?;
             app.state.screens.push(screen);
         }
@@ -1521,6 +1521,46 @@ impl App {
         }
 
         Ok(())
+    }
+
+    /// Give the terminal to the shell command `command`, the setting `name`, for the person to
+    /// choose something in, and give what it prints: none if it prints nothing, or exits with the
+    /// status 130, as fzf does when it is left. Its stderr is the terminal, as fzf draws there.
+    pub(crate) fn run_to_choose(
+        &mut self,
+        term: &mut Term,
+        name: &str,
+        command: &str,
+    ) -> Res<Option<String>> {
+        self.asking(term, |app, term| {
+            if app.state.pending_cmd.is_some() {
+                return Err(Error::CmdAlreadyRunning);
+            }
+            let mut cmd = Command::new("sh");
+            cmd.arg("-c")
+                .arg(command)
+                .current_dir(app.state.workspace_root()?)
+                .stdin(term.foreground_input().map_err(Error::Term)?)
+                .stdout(Stdio::piped());
+            term.reset_term_stay_on_alt_screeen().map_err(Error::Term)?;
+            let output = cmd
+                .spawn()
+                .map_err(Error::SpawnCmd)
+                .and_then(|child| child.wait_with_output().map_err(Error::CouldntAwaitCmd));
+            term.setup_term().map_err(Error::Term)?;
+            term.clear().map_err(Error::Term)?;
+            app.stage_redraw();
+            let output = output?;
+            let printed = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            if !output.status.success() && output.status.code() != Some(130) {
+                // Its stderr went to the terminal, which has been drawn over.
+                return Err(Error::Threads(format!(
+                    "{name} failed ({}). Run it in your shell to see why",
+                    output.status
+                )));
+            }
+            Ok((output.status.success() && !printed.is_empty()).then_some(printed))
+        })
     }
 
     pub fn hide_menu(&mut self) {

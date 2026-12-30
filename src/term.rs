@@ -23,6 +23,30 @@ use unicode_width::UnicodeWidthStr;
 
 pub type Term = TermBackend;
 
+/// Make this process's stdout the terminal, for delta tui to draw on, and give what it was, such as
+/// a pipe another program reads.
+#[cfg(unix)]
+pub(crate) fn draw_on_terminal() -> crate::Res<std::fs::File> {
+    use std::os::fd::{AsFd, AsRawFd};
+    let terminal = std::fs::File::options()
+        .read(true)
+        .write(true)
+        .open("/dev/tty")
+        .map_err(|_| Error::NotATerminal)?;
+    let was = stdout().as_fd().try_clone_to_owned().map_err(Error::Term)?;
+    // SAFETY: both are open file descriptors, and dup2(2) touches no memory.
+    if unsafe { libc::dup2(terminal.as_raw_fd(), libc::STDOUT_FILENO) } == -1 {
+        return Err(Error::Term(io::Error::last_os_error()));
+    }
+    Ok(was.into())
+}
+
+/// Not done on Windows, where delta tui draws only on its stdout.
+#[cfg(not(unix))]
+pub(crate) fn draw_on_terminal() -> crate::Res<std::fs::File> {
+    Err(Error::NotATerminal)
+}
+
 /// How many times gitu has drawn a frame on the terminal or given it to another program, such as
 /// an editor. The busy spinner, which draws from a thread of its own, stops once this changes,
 /// and it is held while gitu draws, so that the spinner never draws in the middle of a frame. A

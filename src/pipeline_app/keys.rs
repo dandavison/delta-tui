@@ -423,7 +423,7 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
         && let Argument::Template(value) = &action.argument
         && !value.contains('{')
     {
-        return give_chosen(app, term, value.clone());
+        return give_chosen(app, value.clone());
     }
     if !wait_listed(app, term) {
         return Ok(());
@@ -496,22 +496,25 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
                     shell_words::split(&argument).unwrap_or_default().join(" ")
                 }
             };
-            give_chosen(app, term, value)
+            give_chosen(app, value)
         }
         Target::Op => unreachable!("done before an item is chosen"),
     }
 }
 
-/// Close the pipeline app, and give `value` to what opened it to choose one.
-fn give_chosen(app: &mut App, term: &mut Term, value: String) -> Res<()> {
-    let pipeline_app = pipeline_app_mut(app).unwrap();
-    let Some(chosen) = pipeline_app.chosen.clone() else {
-        let error = format!("Nothing opened {} to choose from it", pipeline_app.name());
-        app.display_error(error);
+/// Quit with `value` chosen, for delta tui to print, if the pipeline app was opened alone: one
+/// opened over a screen has nothing to give it to.
+fn give_chosen(app: &mut App, value: String) -> Res<()> {
+    if app.state.screens.len() > 1 {
+        let name = pipeline_app_mut(app).unwrap().name().to_owned();
+        app.display_error(format!(
+            "{name} is for choosing from another program: `delta tui --app {name}` prints what is \
+             chosen"
+        ));
         return Ok(());
-    };
-    close(app)?;
-    chosen(app, term, value)
+    }
+    app.state.chosen = Some(value);
+    close(app)
 }
 
 /// What `action`'s argument is for the item of the app `app` with `fields`: its template filled
