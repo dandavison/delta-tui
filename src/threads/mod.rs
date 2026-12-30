@@ -364,7 +364,7 @@ pub(crate) fn agent_notes(
         } else if connected.iter().any(|agent| agent.listening) {
             "waiting".to_owned()
         } else {
-            "nobody listening".to_owned()
+            "no agent connected".to_owned()
         });
     }
     if notes.is_empty()

@@ -219,7 +219,7 @@ fn a_threads_top_shows_its_agent() {
     assert!(!top(&ctx).contains("listening"), "{}", top(&ctx));
 
     ctx.update(&mut app, keys("/hello<enter>@look<enter>"));
-    assert!(top(&ctx).contains("nobody listening"), "{}", top(&ctx));
+    assert!(top(&ctx).contains("no agent connected"), "{}", top(&ctx));
 
     review_cli(&ctx.dir, &["listen", "--agent", "claude"]);
     ctx.update(&mut app, keys("gr"));
