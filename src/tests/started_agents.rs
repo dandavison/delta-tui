@@ -881,7 +881,9 @@ fn a_session_is_chosen_in_a_pipeline_app() {
     ctx.update(&mut app, keys("RR/new<enter>ihello@@parser<enter>"));
 
     assert!(
-        ctx.frames().iter().any(|f| f.contains("fixing the parser")),
+        ctx.frames()
+            .iter()
+            .any(|f| f.contains("| delta filter parser")),
         "the pipeline app was not drawn"
     );
     assert_eq!(sent(&ctx)[1]["method"], "session/fork");
@@ -901,7 +903,7 @@ fn a_new_session_is_a_row_of_the_pipeline_app() {
     with_session_app(&mut ctx);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("RR/new<enter>ihello@@<down><enter>"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@newagy<enter>"));
 
     assert_eq!(methods(&ctx)[1], "session/new");
     assert_eq!(comments(&ctx)[1]["agent"], "agy");

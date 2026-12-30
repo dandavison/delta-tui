@@ -55,7 +55,6 @@ use std::{
     path::Path,
     rc::Rc,
     sync::Arc,
-    time::Duration,
 };
 use term::Term;
 
@@ -349,7 +348,7 @@ fn run_app(app: &mut app::App, args: &cli::Args, term: &mut Term) -> Res<i32> {
         return Ok(app.state.exit_code);
     }
 
-    let ran = app.run(term, Duration::from_millis(100));
+    let ran = app.run(term, app::TICK);
     let stopped = app.stop_agents();
     ran?;
     stopped?;

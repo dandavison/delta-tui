@@ -1003,6 +1003,12 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
     );
     let picker_bindings = PickerBindings::from_config(bindings_config.picker, &mut binding_errors);
     binding_errors.extend(crate::pipeline_app::config::apps(&general.apps).1);
+    if let Some(name) = &general.choose_session
+        && !general.apps.contains_key(name)
+        && !general.commands.contains_key(name)
+    {
+        binding_errors.push(not_a_chooser(name));
+    }
     // Command models are delta tui's own: none is read from the user's config.
     general.command_models = defaults
         .extract_inner(crate::config_git::COMMAND_MODELS)
@@ -1018,6 +1024,11 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
         binding_errors,
         file,
     })
+}
+
+/// What is wrong with `choose-session` being `name`, which is no pipeline app or command.
+pub(crate) fn not_a_chooser(name: &str) -> String {
+    format!("choose-session is '{name}', which is not one of your pipeline apps or commands")
 }
 
 /// The feature keys set in one layer of the user's config, `none` included.

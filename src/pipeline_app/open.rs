@@ -33,6 +33,20 @@ pub(crate) fn open_app(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
     Ok(())
 }
 
+/// A screen in a terminal of `size` of the app `name`, for `choose` in it to give what is chosen to
+/// what opens it, or what is wrong.
+pub(crate) fn screen_to_choose_in(
+    app: &App,
+    size: (u16, u16),
+    name: &str,
+) -> Result<Screen, String> {
+    let mut screen = pipeline_app_screen(app, size, name, None)?;
+    if let Some(pipeline_app) = &mut screen.pipeline_app {
+        pipeline_app.awaited = true;
+    }
+    Ok(screen)
+}
+
 /// What a pipeline app lists in place of its app's source.
 pub(crate) enum Given {
     /// A command, as typed on the command line, run in `dir`, a directory within the project's

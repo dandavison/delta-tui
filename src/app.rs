@@ -114,7 +114,8 @@ pub(crate) struct State {
     pub github: Arc<dyn crate::pr::github::GitHub>,
     /// GitHub being asked for a PR on screen (see [`App::ask_github`]).
     asking_github: Option<crate::ops::pr::AskingGitHub>,
-    /// What was chosen in a pipeline app opened alone, for delta tui to print as it quits.
+    /// What was chosen in a pipeline app, until what waits for it takes it: what opened the app,
+    /// or if it was opened alone, delta tui, which prints it as it quits.
     pub(crate) chosen: Option<String>,
     /// Running `send-message-command` processes, and agents delta tui started, streaming progress/replies.
     pub(crate) running_messages: Vec<crate::ops::pr::RunningMessage>,
@@ -512,7 +513,17 @@ impl App {
     }
 
     pub fn run(&mut self, term: &mut Term, max_tick_delay: Duration) -> Res<()> {
-        while !self.state.quit {
+        self.run_while(term, max_tick_delay, |_| true)
+    }
+
+    /// Handle events until the TUI quits, its terminal goes, or `goes_on` no longer holds.
+    fn run_while(
+        &mut self,
+        term: &mut Term,
+        max_tick_delay: Duration,
+        goes_on: impl Fn(&Self) -> bool,
+    ) -> Res<()> {
+        while !self.state.quit && goes_on(self) {
             let event = if term.poll_event(self.poll_timeout(max_tick_delay, Instant::now()))? {
                 Some(term.read_event()?)
             } else if term.hung_up() {
@@ -1534,15 +1545,39 @@ impl App {
         Ok(())
     }
 
-    /// Give the terminal to the shell command `command`, the setting `name`, for the person to
-    /// choose something in, and give what it prints: none if it prints nothing, or exits with the
-    /// status 130, as fzf does when it is left. Its stderr is the terminal, as fzf draws there.
-    pub(crate) fn run_to_choose(
-        &mut self,
-        term: &mut Term,
-        name: &str,
-        command: &str,
-    ) -> Res<Option<String>> {
+    /// What the person chooses in `name`, one of their commands or pipeline apps, if anything.
+    pub(crate) fn choose_in(&mut self, term: &mut Term, name: &str) -> Res<Option<String>> {
+        match Named::of(&self.state.config, name) {
+            Named::Command => match crate::ops::command::filled(self, term, name)? {
+                Some(command) => self.run_to_choose(term, name, &command),
+                None => Ok(None),
+            },
+            Named::App => self.asking(term, |app, term| app.choose_in_app(term, name)),
+            _ => Err(Error::PipelineApp(crate::config::not_a_chooser(name))),
+        }
+    }
+
+    /// Open the pipeline app `name` over the screen in view, and wait until something is chosen in
+    /// it or it is closed. What is opened from it is used meanwhile as it always is.
+    fn choose_in_app(&mut self, term: &mut Term, name: &str) -> Res<Option<String>> {
+        let under = self.state.screens.len();
+        let size = term.size().map_err(Error::Term)?;
+        let screen = crate::pipeline_app::screen_to_choose_in(self, size, name)
+            .map_err(Error::PipelineApp)?;
+        self.state.screens.push(screen);
+        let result = self.run_while(term, TICK, |app| app.state.screens.len() > under);
+        // An error leaves it open, with nothing waiting for what is chosen.
+        self.state.screens.truncate(under);
+        self.stage_redraw();
+        // Taken first: nothing else is to be given it.
+        let chosen = self.state.chosen.take();
+        result.map(|()| chosen)
+    }
+
+    /// Give the terminal to the shell command `command`, called `name`, for the person to choose
+    /// something in, and give what it prints: none if it prints nothing, or exits with the status
+    /// 130, as fzf does when it is left. Its stderr is the terminal, as fzf draws there.
+    fn run_to_choose(&mut self, term: &mut Term, name: &str, command: &str) -> Res<Option<String>> {
         self.asking(term, |app, term| {
             if app.state.pending_cmd.is_some() {
                 return Err(Error::CmdAlreadyRunning);
@@ -2147,6 +2182,9 @@ const RESIZE_RENDER_DELAY: Duration = Duration::from_millis(50);
 
 /// How long a transient flash message (such as a feature toggle) stays visible before clearing.
 const FLASH_DURATION: Duration = Duration::from_millis(500);
+
+/// The longest the event loop waits for an event before it updates anyway.
+pub(crate) const TICK: Duration = Duration::from_millis(100);
 
 /// How often the event loop looks for a pipeline app's preview while one is being rendered.
 const PIPELINE_APP_POLL: Duration = Duration::from_millis(10);

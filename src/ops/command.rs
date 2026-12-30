@@ -19,9 +19,22 @@ use crate::{
 /// `--debug`; one that fails says so. A command asking for what is not under
 /// the cursor is not run, nor one whose prompt is cancelled or left empty.
 pub(crate) fn run(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
+    let Some(command) = filled(app, term, name)? else {
+        return Ok(());
+    };
+    // A delta it runs draws as gitu draws the screen.
+    let params = app.render_params(term.size().map_err(Error::Term)?);
+    let env = crate::diff_renderer::drawing_env(&params);
+    // By its name: what it runs is in the user's config.
+    app.run_shell_async(term, &command, name.to_owned(), env)
+}
+
+/// The command `name` with what it asks for filled in, as [`run`] says. `None`, having said why,
+/// if it is not to be run.
+pub(crate) fn filled(app: &mut App, term: &mut Term, name: &str) -> Res<Option<String>> {
     let Some(template) = app.state.config.general.commands.get(name) else {
         app.display_error(format!("{name}: there is no command of that name"));
-        return Ok(());
+        return Ok(None);
     };
     let template = template.clone();
     // A value is quoted for the shell where it is filled in, so inside the template's own quotes
@@ -32,20 +45,20 @@ pub(crate) fn run(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
         app.display_error(format!(
             "{name}: {{{placeholder}}} is inside quotes: put it outside them"
         ));
-        return Ok(());
+        return Ok(None);
     }
     let shown = match template::uses(&template, COMMAND) {
         true => match shown_command(app) {
             Some((line, _)) => Some(line),
             None => {
                 app.display_error(no_command(name));
-                return Ok(());
+                return Ok(None);
             }
         },
         false => None,
     };
     let Some(values) = values_or_say_why(app, term, name, &template)? else {
-        return Ok(());
+        return Ok(None);
     };
     let mut values: Vec<(&str, String)> = values
         .into_iter()
@@ -53,13 +66,7 @@ pub(crate) fn run(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
         .collect();
     // Already as a shell takes it.
     values.extend(shown.map(|line| (COMMAND, line)));
-    let command = template::fill_known(&template, &values);
-
-    // A delta it runs draws as gitu draws the screen.
-    let params = app.render_params(term.size().map_err(Error::Term)?);
-    let env = crate::diff_renderer::drawing_env(&params);
-    // By its name: what it runs is in the user's config.
-    app.run_shell_async(term, &command, name.to_owned(), env)
+    Ok(Some(template::fill_known(&template, &values)))
 }
 
 /// Open the view `name` on top of the screen in view, with what it asks for

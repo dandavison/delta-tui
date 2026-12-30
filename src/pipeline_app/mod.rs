@@ -46,7 +46,9 @@ pub(crate) fn fill(
     config::fill(command, fields, true)
 }
 
-pub(crate) use open::{Choice, Chosen, Given, choose, open_app, pipeline_app_screen};
+pub(crate) use open::{
+    Choice, Chosen, Given, choose, open_app, pipeline_app_screen, screen_to_choose_in,
+};
 pub(crate) use preview::View;
 use preview::{Preview, Wanted};
 use run::Job;
@@ -70,6 +72,8 @@ pub(crate) struct PipelineApp {
     /// What the config says this pipeline app is.
     pub(crate) config: config::PipelineAppConfig,
     source: Source,
+    /// Whether what opened this pipeline app waits for what is chosen in it (`choose`).
+    awaited: bool,
     /// The background of the selected row, if any: that of the line `cat-command` highlights.
     selected_background: Option<crate::style::Color>,
     pub(crate) line: Line,
@@ -140,6 +144,7 @@ impl PipelineApp {
     pub(crate) fn new(config: config::PipelineAppConfig, start: Start) -> Self {
         let mut pipeline_app = Self {
             source: start.source,
+            awaited: false,
             selected_background: None,
             first_line: start.line.text().to_owned(),
             parsed: Err(run::Refusal::Line(String::new())),

@@ -1298,8 +1298,8 @@ fn with_session(app: &mut App, term: &mut Term, recipient: Recipient) -> Res<Opt
         Recipient::OneOf(agents) => agents.clone(),
         _ => return Ok(Some(recipient)),
     };
-    if let Some(command) = app.state.config.general.choose_session.clone() {
-        return match app.run_to_choose(term, "choose-session", &command)? {
+    if let Some(name) = app.state.config.general.choose_session.clone() {
+        return match app.choose_in(term, &name)? {
             Some(answer) => session_chosen(&answer, &agents).map(Some),
             None => Ok(None),
         };
