@@ -233,7 +233,7 @@ impl Preview {
         &mut self,
         wanted: Option<Wanted>,
         repo: Option<&Rc<git2::Repository>>,
-        params: &RenderParams,
+        params: &impl std::ops::Deref<Target = RenderParams>,
     ) -> bool {
         let Some(wanted) = wanted else {
             self.pending = None;
@@ -341,7 +341,7 @@ impl Preview {
         &mut self,
         wanted: Option<&Wanted>,
         repo: Option<&Rc<git2::Repository>>,
-        params: &RenderParams,
+        params: &impl std::ops::Deref<Target = RenderParams>,
     ) -> bool {
         let mut shown = false;
         while let Ok(arrived) = self.receiver.try_recv() {

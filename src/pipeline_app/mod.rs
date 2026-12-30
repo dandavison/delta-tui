@@ -568,9 +568,13 @@ pub(crate) fn update(app: &mut App, term: &Term, settled: bool) -> Res<()> {
         return Ok(());
     }
     let size = term.size().map_err(crate::error::Error::Term)?;
-    let params = preview_params(app, size);
     let repo: Option<Rc<git2::Repository>> = app.state.repo.clone();
-    let pipeline_app = pipeline_app_mut(app).unwrap();
+    // Taken from its screen until it is updated, so that the params can be made from the app
+    // meanwhile.
+    let mut taken = app.screen_mut().pipeline_app.take().unwrap();
+    let pipeline_app = &mut *taken;
+    // Made only if a preview is rendered or shown, as making them reads the user's config.
+    let params = std::cell::LazyCell::new(|| preview_params(app, size));
     // Whether something shown may change without an event: what is waited for before this update,
     // so that what its end changes is drawn, or after it. A list not yet matched is one.
     let changing =
@@ -589,7 +593,10 @@ pub(crate) fn update(app: &mut App, term: &Term, settled: bool) -> Res<()> {
         .preview
         .take_arrived(wanted.as_ref(), repo.as_ref(), &params);
     let shown = settled && pipeline_app.preview.show(wanted, repo.as_ref(), &params);
-    if arrived || shown || was_changing || changing(pipeline_app) {
+    let redraw = arrived || shown || was_changing || changing(pipeline_app);
+    drop(params);
+    app.screen_mut().pipeline_app = Some(taken);
+    if redraw {
         app.stage_redraw();
     }
     Ok(())

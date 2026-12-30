@@ -310,6 +310,8 @@ Tests check the structure that makes the UI fast, not timings:
 - **The UI never waits.** A test holds the list command or the preview with `Held`, types, and checks the input row and list have changed.
 - **Stale work never shows.** A test holds one run, starts another, releases the first, and checks its output never appears.
 - **Wasted work is not done.** A test counts runs: one for keys that arrive together, superseded runs killed, none for moving the text cursor.
+- **Idle is idle.** Tests check that a pipeline app with nothing arriving draws no frames and doesn't read the user's config (`pipeline_app::update`, which runs at least ten times a second, makes the preview's `RenderParams` only when they are used).
+- **Long files.** A test previews and opens a result at the end of a 20,000-line file. To find a line among a screen's rows use `ops::pr::is_new_line`, not `new_line_of` on each row, which reads the hunk from its start each time.
 
 Speed on large inputs is measured with criterion benches in `benches/` (`pipeline_app/filter-100k`, a key typed into `.` over 100k paths, drawing included: about 3.7ms). `--log` records each key's handling time.
 
