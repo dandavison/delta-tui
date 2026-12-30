@@ -599,7 +599,7 @@ pub(crate) fn file_screen(
     let mut screen = screen::pager::whole(repo, params, disk_path, display_path.clone(), threads)?;
     screen.file = Some(display_path);
     if let Some(line) = line {
-        screen.select_matching(|data| new_line_of(data) == Some(line));
+        screen.select_matching(is_new_line(line));
     }
     Ok(screen)
 }
@@ -681,6 +681,43 @@ pub(crate) fn new_line_of(data: &ItemData) -> Option<u32> {
     match line_of(data)? {
         (Side::New, line) => Some(line),
         (Side::Old, _) => None,
+    }
+}
+
+/// Whether an item is `line` of its file's new side, to find the item among a screen's. Each hunk
+/// is read once, for the first of its items asked about, rather than for each item as
+/// [`new_line_of`] does, which takes seconds over a file of tens of thousands of lines.
+pub(crate) fn is_new_line(line: u32) -> impl Fn(&ItemData) -> bool {
+    // The hunk last read, and where the line is in it.
+    type Read = (Rc<Diff>, usize, usize, Option<usize>);
+    let read = std::cell::RefCell::new(None::<Read>);
+    move |data| {
+        let ItemData::HunkLine {
+            diff,
+            file_i,
+            hunk_i,
+            line_i,
+            line_indices,
+            ..
+        } = data
+        else {
+            return new_line_of(data) == Some(line);
+        };
+        let mut read = read.borrow_mut();
+        let index = match &*read {
+            Some((of, file, hunk, index))
+                if Rc::ptr_eq(of, diff) && (file, hunk) == (file_i, hunk_i) =>
+            {
+                *index
+            }
+            _ => {
+                let index = diff.hunk_index_of_new_line(*file_i, *hunk_i, line);
+                *read = Some((Rc::clone(diff), *file_i, *hunk_i, index));
+                index
+            }
+        };
+        // A side-by-side row of a removed line and an added line has both.
+        index.is_some_and(|index| *line_i == index || line_indices.contains(&index))
     }
 }
 

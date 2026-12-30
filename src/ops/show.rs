@@ -168,25 +168,11 @@ fn goto_show_screen(r: String, target: Option<(String, u32)>) -> Option<Action> 
 /// Put the cursor on `line_num` of `file` as the commit left it, or on the file
 /// when the commit did not touch that line.
 fn select_line(screen: &mut Screen, file: &str, line_num: u32) {
+    let is_line = super::pr::is_new_line(line_num);
     let found = screen.select_matching(|data| {
-        if let ItemData::HunkLine {
-            diff,
-            file_i,
-            hunk_i,
-            line_i,
-            line_range,
-            ..
-        } = data
-        {
-            if diff.file_diffs[*file_i].header.new_file.fmt(&diff.text) != file {
-                return false;
-            }
-            let line = &diff.hunk_content(*file_i, *hunk_i)[line_range.clone()];
-            !line.starts_with('-')
-                && diff.hunk_line_new_file_num(*file_i, *hunk_i, *line_i) == line_num
-        } else {
-            false
-        }
+        matches!(data, ItemData::HunkLine { diff, file_i, .. }
+            if diff.file_diffs[*file_i].header.new_file.fmt(&diff.text) == file)
+            && is_line(data)
     });
     if !found {
         screen.select_matching(|data| {

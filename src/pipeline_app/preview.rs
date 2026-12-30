@@ -421,9 +421,7 @@ fn view(
                         line: Some(line), ..
                     } = wanted
                     {
-                        screen.select_matching(|data| {
-                            crate::ops::pr::new_line_of(data) == Some(*line)
-                        });
+                        screen.select_matching(crate::ops::pr::is_new_line(*line));
                     }
                     View::Screen(Box::new(screen))
                 }

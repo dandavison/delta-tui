@@ -192,6 +192,21 @@ impl Diff {
         hunk.header.new_line_start + non_minus_before
     }
 
+    /// The index in a hunk's content of the line that is `line` of the new file, if it has it.
+    pub(crate) fn hunk_index_of_new_line(
+        &self,
+        file_i: usize,
+        hunk_i: usize,
+        line: u32,
+    ) -> Option<usize> {
+        let nth = line.checked_sub(self.file_diffs[file_i].hunks[hunk_i].header.new_line_start)?;
+        self.content_lines(file_i, hunk_i)
+            .enumerate()
+            .filter(|(_, (_, content_line))| content_line.is_some_and(|c| c.in_new()))
+            .nth(nth as usize)
+            .map(|(i, _)| i)
+    }
+
     pub(crate) fn hunk_line_old_file_num(
         &self,
         file_i: usize,
