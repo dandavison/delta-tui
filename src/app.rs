@@ -449,7 +449,7 @@ impl App {
         };
 
         if let Some((name, given)) = pipeline_app {
-            let screen = crate::pipeline_app::pipeline_app_screen(&app, size, name, given)
+            let screen = crate::pipeline_app::pipeline_app_screen(&app, size, name, None, given)
                 .map_err(Error::PipelineApp)?;
             app.state.screens.push(screen);
         }

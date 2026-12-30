@@ -1229,17 +1229,22 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
     }
 }
 
-/// How to send `body`, about `thread` if given: with `send-message-command`, if it is set, or else
-/// to agents. Asks what session to start an agent from if the thread has none.
-fn message_route(
+/// What is done once it is known how to send a message.
+type Routed = Rc<dyn Fn(&mut App, &mut Term, Route) -> Res<()>>;
+
+/// Find how to send `body`, about `thread` if given: with `send-message-command`, if it is set, or
+/// else to agents, asking what session to start an agent from if the thread has none. Then do
+/// `routed`, which may be after this returns, once the person has chosen a session.
+fn route_message(
     app: &mut App,
     term: &mut Term,
     threads: &OpenThreads,
     body: &str,
     thread: Option<&str>,
-) -> Res<Route> {
+    routed: Routed,
+) -> Res<()> {
     if let Some(command) = app.state.config.general.send_message_command.clone() {
-        return Ok(Route::Command(command));
+        return routed(app, term, Route::Command(command));
     }
     let agents = &app.state.config.general.agents;
     let mut recipients = threads.of.messages().recipients(body, thread, agents)?;
@@ -1274,22 +1279,57 @@ fn message_route(
             std::thread::sleep(std::time::Duration::from_millis(20));
             poll_running_messages(app, false)?;
         }
-        if session.is_none() {
-            let answer = app.prompt(
-                term,
-                &PromptParams {
-                    prompt: format!("Start {name} from session").into(),
-                    create_default_value: Box::new(|_| Some(NEW_SESSION.to_owned())),
-                    ..Default::default()
-                },
-            )?;
-            *session = Some(match answer.trim() {
-                NEW_SESSION => Session::New,
-                id => Session::CopyOf(id.to_owned()),
-            });
-        }
     }
-    Ok(Route::Agents(recipients))
+    ask_sessions(app, term, recipients, routed)
+}
+
+/// Ask what session to start each agent of `recipients` from that has none, then do `routed`.
+fn ask_sessions(
+    app: &mut App,
+    term: &mut Term,
+    mut recipients: Vec<Recipient>,
+    routed: Routed,
+) -> Res<()> {
+    let asked = recipients.iter_mut().find_map(|recipient| match recipient {
+        Recipient::Started {
+            name,
+            session: session @ None,
+            ..
+        } => Some((name.clone(), session)),
+        _ => None,
+    });
+    let Some((name, session)) = asked else {
+        return routed(app, term, Route::Agents(recipients));
+    };
+    let start_from = |answer: &str| match answer.trim() {
+        NEW_SESSION => Session::New,
+        id => Session::CopyOf(id.to_owned()),
+    };
+    if let Some(session_app) = app.state.config.general.session_app.clone() {
+        let chosen = Rc::new(move |app: &mut App, term: &mut Term, answer: String| {
+            let mut recipients = recipients.clone();
+            let session = recipients.iter_mut().find_map(|recipient| match recipient {
+                Recipient::Started {
+                    session: session @ None,
+                    ..
+                } => Some(session),
+                _ => None,
+            });
+            *session.expect("one was asked for") = Some(start_from(&answer));
+            ask_sessions(app, term, recipients, Rc::clone(&routed))
+        });
+        return crate::pipeline_app::choose_session(app, term, &session_app, &name, chosen);
+    }
+    let answer = app.prompt(
+        term,
+        &PromptParams {
+            prompt: format!("Start {name} from session").into(),
+            create_default_value: Box::new(|_| Some(NEW_SESSION.to_owned())),
+            ..Default::default()
+        },
+    )?;
+    *session = Some(start_from(&answer));
+    ask_sessions(app, term, recipients, routed)
 }
 
 /// What an agent is started from if no session is given.
@@ -1418,11 +1458,23 @@ pub(crate) fn send_named_prompt(app: &mut App, term: &mut Term, name: &str) -> R
     else {
         return Ok(());
     };
-    let route = message_route(app, term, &threads, &body, thread.as_deref())?;
-    send_message(app, &threads, &body, thread.as_deref(), route, Some(name))?;
-    app.screen_mut().redecorate();
-    app.display_info("Message sent");
-    Ok(())
+    let label = name.to_owned();
+    let (to_send, about) = (body.clone(), thread.clone());
+    let sender = Rc::clone(&threads);
+    let routed: Routed = Rc::new(move |app, _term, route| {
+        send_message(
+            app,
+            &sender,
+            &to_send,
+            about.as_deref(),
+            route,
+            Some(&label),
+        )?;
+        app.screen_mut().redecorate();
+        app.display_info("Message sent");
+        Ok(())
+    });
+    route_message(app, term, &threads, &body, thread.as_deref(), routed)
 }
 
 /// Open the fuzzy picker listing built-in and user-configured agent prompts by name only, and
@@ -1527,7 +1579,7 @@ struct CompletionCycle {
 }
 
 /// Send an agent a message about the thread under the cursor, or else the whole PR/workspace:
-/// by leaving it for `delta tui threads listen` or starting an agent (see [`message_route`]). Typing `/`
+/// by leaving it for `delta tui threads listen` or starting an agent (see [`route_message`]). Typing `/`
 /// on an empty prompt (`@/`) opens the canned prompt picker; typing `@<prefix>` completes active
 /// agent names on `Tab`.
 pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
@@ -1696,11 +1748,14 @@ pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
             Err(Error::PromptAborted) => return Ok(()),
             Err(e) => return Err(e),
         };
-        let route = message_route(app, term, &threads, &body, thread.as_deref())?;
-        send_message(app, &threads, &body, thread.as_deref(), route, None)?;
-        app.screen_mut().redecorate();
-        app.display_info(sent_confirmation(&body));
-        Ok(())
+        let (to_send, about, sender) = (body.clone(), thread.clone(), Rc::clone(&threads));
+        let routed: Routed = Rc::new(move |app, _term, route| {
+            send_message(app, &sender, &to_send, about.as_deref(), route, None)?;
+            app.screen_mut().redecorate();
+            app.display_info(sent_confirmation(&to_send));
+            Ok(())
+        });
+        route_message(app, term, &threads, &body, thread.as_deref(), routed)
     }))
 }
 
@@ -2317,44 +2372,57 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
             ThreadsOf::Workspace(_) => true,
             ThreadsOf::Review(state) => state.version.get().is_some(),
         };
-    // Before saving, so that a mention can be added in the box if one is needed.
+    if !and_message {
+        let written = save_and_close_box(app, &pr, &target, &body, consent)?;
+        select_saved_comment(app, &written);
+        app.display_info(written.status);
+        return Ok(());
+    }
     let msg_body = crate::threads::messages::respond_to_thread_message(&body);
-    let route = if and_message {
-        let thread = match &target {
-            EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } => {
-                Some(thread_id.as_str())
-            }
-            _ => None,
-        };
-        Some(message_route(app, term, &pr, &msg_body, thread)?)
-    } else {
-        None
+    let thread = match &target {
+        EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } => {
+            Some(thread_id.clone())
+        }
+        _ => None,
     };
-    let written = save(app, &pr, &target, &body, consent)?;
-    *pr.editor.borrow_mut() = None;
-    pr.reread_threads()?;
-    if let Some(route) = route {
+    let (threads, message) = (Rc::clone(&pr), msg_body.clone());
+    // The comment is saved only then, so that the box stays if a mention has to be added, or no
+    // session is chosen.
+    let routed: Routed = Rc::new(move |app, _term, route| {
+        let written = save_and_close_box(app, &threads, &target, &body, consent)?;
         // A new comment written to an agent is local-only: `p` moves it to the draft review.
-        let status = if let Some(local) = pr.local()
+        let status = if let Some(local) = threads.local()
             && !matches!(target, EditorTarget::Edit { .. })
-            && pr
+            && threads
                 .comment(&written.thread, &written.comment)
                 .is_some_and(|c| !c.local_only)
         {
             local.move_comment(&written.comment, true)?;
-            pr.reread_threads()?;
+            threads.reread_threads()?;
             crate::threads::store::ADDED_LOCAL
         } else {
             written.status.as_str()
         };
-        send_message(app, &pr, &msg_body, Some(&written.thread), route, None)?;
+        send_message(app, &threads, &message, Some(&written.thread), route, None)?;
         select_saved_comment(app, &written);
         app.display_info(format!("{status}; message sent"));
-        return Ok(());
-    }
-    select_saved_comment(app, &written);
-    app.display_info(written.status);
-    Ok(())
+        Ok(())
+    });
+    route_message(app, term, &pr, &msg_body, thread.as_deref(), routed)
+}
+
+/// Save the comment written in the box, as [`save`] does, and close the box.
+fn save_and_close_box(
+    app: &App,
+    threads: &OpenThreads,
+    target: &EditorTarget,
+    body: &str,
+    consent: Consent,
+) -> Res<Written> {
+    let written = save(app, threads, target, body, consent)?;
+    *threads.editor.borrow_mut() = None;
+    threads.reread_threads()?;
+    Ok(written)
 }
 
 /// Save `body`, written in a box for `target`, in `threads`, with `consent` to change a comment

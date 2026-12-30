@@ -36,7 +36,9 @@ pub(crate) use keys::{handle_key, handle_mouse, paste};
 use line::{Line, Parsed};
 use list::{Kind, List};
 use open::Chooser;
-pub(crate) use open::{Choice, Chosen, Given, choose, open_app, pipeline_app_screen};
+pub(crate) use open::{
+    Choice, Chosen, Given, choose, choose_session, open_app, pipeline_app_screen,
+};
 pub(crate) use preview::View;
 use preview::{Preview, Wanted};
 use run::Job;
@@ -60,6 +62,8 @@ pub(crate) struct PipelineApp {
     /// What the config says this pipeline app is.
     pub(crate) config: config::PipelineAppConfig,
     source: Source,
+    /// What is done with the value a `choose` key gives, if the app was opened to choose one.
+    chosen: Option<open::Chosen>,
     /// The background of the selected row, if any: that of the line `cat-command` highlights.
     selected_background: Option<crate::style::Color>,
     pub(crate) line: Line,
@@ -130,6 +134,7 @@ impl PipelineApp {
     pub(crate) fn new(config: config::PipelineAppConfig, start: Start) -> Self {
         let mut pipeline_app = Self {
             source: start.source,
+            chosen: None,
             selected_background: None,
             first_line: start.line.text().to_owned(),
             parsed: Err(run::Refusal::Line(String::new())),
@@ -208,7 +213,12 @@ impl PipelineApp {
                 .is_some_and(|job| job.exec != run::Exec::Nothing);
             return;
         }
-        match run::live(parsed, &self.config.pipeline, &self.models) {
+        match run::live(
+            parsed,
+            &self.config.pipeline,
+            self.config.runs_empty,
+            &self.models,
+        ) {
             Ok(job) => {
                 // A line that runs nothing, as an empty one or an app's with nothing in place of
                 // its query, is not shown as running.
@@ -306,8 +316,13 @@ impl PipelineApp {
         if parsed.command == line::STDIN && self.listed.as_deref() == Some(line::STDIN) {
             return Ok(());
         }
-        let job = run::live(&parsed, &self.config.pipeline, &self.models)
-            .map_err(|refusal| refusal.message())?;
+        let job = run::live(
+            &parsed,
+            &self.config.pipeline,
+            self.config.runs_empty,
+            &self.models,
+        )
+        .map_err(|refusal| refusal.message())?;
         self.live = true;
         if let Some(job) = job {
             self.start(job);

@@ -277,7 +277,7 @@ impl Args {
         let lists_rows = crate::pipeline_app::line::parse(line)
             .ok()
             .and_then(|parsed| {
-                crate::pipeline_app::run::live(&parsed, "", models)
+                crate::pipeline_app::run::live(&parsed, "", false, models)
                     .ok()
                     .flatten()
             })

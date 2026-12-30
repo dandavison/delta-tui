@@ -16,7 +16,18 @@ pub(crate) type KeyCombo = Vec<(KeyModifiers, KeyCode)>;
 const OPS: [&str; 1] = ["replace"];
 
 /// The parts of an app that are not keys.
-pub(crate) const PARTS: [&str; 5] = ["pipeline", "items", "query", "debounce", "preview"];
+pub(crate) const PARTS: [&str; 6] = [
+    "pipeline",
+    "items",
+    "query",
+    "empty-query",
+    "debounce",
+    "preview",
+];
+
+/// What the pipeline of an app that chooses a session contains where the name of the agent being
+/// started goes.
+const AGENT: &str = "{agent}";
 
 #[derive(Clone, Debug)]
 pub(crate) struct PipelineAppConfig {
@@ -26,6 +37,8 @@ pub(crate) struct PipelineAppConfig {
     /// The word the pipeline app's line starts with in place of the pipeline's `{query}`, selected,
     /// so that what is typed first replaces it.
     pub(crate) query: String,
+    /// Whether the pipeline runs while its `{query}` is empty.
+    pub(crate) runs_empty: bool,
     pub(crate) debounce: Duration,
     pub(crate) preview: Option<Preview>,
     /// What each key does with the selected item.
@@ -61,12 +74,13 @@ pub(crate) struct Action {
 }
 
 /// Each target, as an app's key writes it.
-const TARGETS: [(&str, Target); 6] = [
+const TARGETS: [(&str, Target); 7] = [
     ("open", Target::Open),
     ("edit", Target::Edit),
     ("alt-edit", Target::AltEdit),
     ("run", Target::Run),
     ("review", Target::Review),
+    ("choose", Target::Choose),
     ("op", Target::Op),
 ];
 
@@ -82,6 +96,8 @@ pub(crate) enum Target {
     Run,
     /// A GitHub PR's review, by its number or URL, checking it out first.
     Review,
+    /// Nothing but closing the app and giving a value to what opened it to choose one.
+    Choose,
     /// One of delta tui's own operations: `replace`, which replaces every match of an rg
     /// command.
     Op,
@@ -128,6 +144,12 @@ impl PipelineAppConfig {
                 "app {name}: query is '{query}', but its source has no {{query}} to fill in: add one, or remove the query"
             ));
         }
+        let runs_empty = one_of(
+            name,
+            parts,
+            "empty-query",
+            &[("nothing", false), ("run", true)],
+        )?;
         let debounce = match part("debounce") {
             None => Duration::ZERO,
             Some(value) => parse_duration(value).ok_or_else(|| {
@@ -168,7 +190,7 @@ impl PipelineAppConfig {
             }
             let action = parse_action(key, value.trim()).ok_or_else(|| {
                 format!(
-                    "app {name}: {key} is '{value}', which is not open, edit, alt-edit, review or run and what to open, edit, review or run, or op replace"
+                    "app {name}: {key} is '{value}', which is not open, edit, alt-edit, review, run or choose and what to open, edit, review, run or choose, or op replace"
                 )
             })?;
             let (Argument::Template(command) | Argument::Command(command)) = &action.argument;
@@ -181,10 +203,25 @@ impl PipelineAppConfig {
             pipeline,
             items,
             query,
+            runs_empty,
             debounce,
             preview,
             keys,
         })
+    }
+
+    /// The app with its pipeline for `agent`, or what is wrong if it is for one and none is given.
+    pub(crate) fn for_agent(mut self, agent: Option<&str>) -> Result<Self, String> {
+        if self.pipeline.contains(AGENT) {
+            let Some(agent) = agent else {
+                return Err(format!(
+                    "{} lists an agent's sessions: delta tui opens it when it starts an agent",
+                    self.name
+                ));
+            };
+            self.pipeline = self.pipeline.replace(AGENT, &shell_words::quote(agent));
+        }
+        Ok(self)
     }
 
     /// What `key` does, if anything.

@@ -229,6 +229,10 @@ agent_prompts = {}
 # An agent on another machine works in a checkout there at the same path as here.
 agents = {}
 
+# The pipeline app that a session is chosen in when delta tui starts an agent,
+# in place of being asked for the session's id:
+#   session_app = "sessions"
+
 # Shell commands, by a fenced code block's language, that turn the block into an
 # image drawn in its place in a markdown file's view or a comment, when
 # `inline_images` is on and `toggle_image` is pressed on the block, or on the
@@ -319,6 +323,9 @@ confirm_discard = "line"
 #              list is made again), and any other fields.
 #   query    - the word the line starts with in place of `{query}`, selected, so that what is
 #              typed first replaces it; none by default.
+#   empty-query - `nothing` (the default), or `run`: while `{query}` is empty, the command is run
+#              with an empty word. The line starts with `''` in its place, so that what is typed
+#              is one word, however many are typed.
 #   debounce - how long typing must stop before the line runs again, e.g. `300ms`.
 #   preview  - `file <path> [<line>]`, `markdown <command>`, or `rows <command>`, whose output
 #              is shown as it is, colors included.
@@ -326,6 +333,9 @@ confirm_discard = "line"
 #              `open <path> [<line>]` opens the file view, `edit <path> [<line>]` the editor,
 #              `alt-edit <path> [<line>]` the alt editor, `review <number or URL>` checks a
 #              GitHub PR out and opens its review, `run <command>` runs a shell command, and
+#              `choose <value>` closes the pipeline app and gives the value to what opened it to
+#              choose something: `session_app`, for which it is the id of a session to start
+#              an agent from, or `new`. A value without a field needs no item. And
 #              `op replace` replaces the matches of an rg command in the files of the rows
 #              listed with what is typed. enter does its action once the list is the line's
 #              output, and otherwise runs the line. left and right move the text cursor, so a
@@ -333,6 +343,7 @@ confirm_discard = "line"
 # `{name}` is filled in with the selected item's field of that name, quoted for the shell, so in
 # a command it must be outside quotes. An argument written `$(<command>)` is what the command
 # prints.
+# `{agent}` in the pipeline of a `session_app` is the name of the agent being started.
 # files and search are one kind of line started differently: files listing every file, to
 # filter; search searching with a query, starting as `.`, every line.
 

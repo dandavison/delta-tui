@@ -418,6 +418,13 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
     if action.target == Target::Op {
         return replace_matches(app, term);
     }
+    // A value that is the same for every item needs none.
+    if action.target == Target::Choose
+        && let Argument::Template(value) = &action.argument
+        && !value.contains('{')
+    {
+        return give_chosen(app, term, value.clone());
+    }
     if !wait_listed(app, term) {
         return Ok(());
     }
@@ -481,8 +488,30 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
             crate::ops::branch::checkout_github_pr(app, term, &selector)?;
             crate::ops::pr::open_current(app, term, selector.parse().ok())
         }
+        Target::Choose => {
+            let value = match &action.argument {
+                Argument::Command(_) => argument,
+                // Its field was quoted, as for a shell.
+                Argument::Template(_) => {
+                    shell_words::split(&argument).unwrap_or_default().join(" ")
+                }
+            };
+            give_chosen(app, term, value)
+        }
         Target::Op => unreachable!("done before an item is chosen"),
     }
+}
+
+/// Close the pipeline app, and give `value` to what opened it to choose one.
+fn give_chosen(app: &mut App, term: &mut Term, value: String) -> Res<()> {
+    let pipeline_app = pipeline_app_mut(app).unwrap();
+    let Some(chosen) = pipeline_app.chosen.clone() else {
+        let error = format!("Nothing opened {} to choose from it", pipeline_app.name());
+        app.display_error(error);
+        return Ok(());
+    };
+    close(app)?;
+    chosen(app, term, value)
 }
 
 /// What `action`'s argument is for the item of the app `app` with `fields`: its template filled
@@ -513,6 +542,7 @@ fn doing(action: &Action) -> String {
         Target::Open => "open file".to_owned(),
         Target::Edit | Target::AltEdit => "edit file".to_owned(),
         Target::Review => "open review".to_owned(),
+        Target::Choose => "choose this".to_owned(),
         Target::Run | Target::Op => format!("run {}", action.key),
     }
 }

@@ -26,8 +26,30 @@ pub(crate) struct Chooser {
 /// root.
 pub(crate) fn open_app(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
     let size = term.size().map_err(crate::error::Error::Term)?;
-    match pipeline_app_screen(app, size, name, None) {
+    match pipeline_app_screen(app, size, name, None, None) {
         Ok(screen) => app.state.screens.push(screen),
+        Err(error) => app.display_error(error),
+    }
+    Ok(())
+}
+
+/// Open the app `name`, as [`open_app`] does, for the person to choose a session of `agent`'s; it
+/// does `chosen` with what one of its `choose` keys gives.
+pub(crate) fn choose_session(
+    app: &mut App,
+    term: &mut Term,
+    name: &str,
+    agent: &str,
+    chosen: Chosen,
+) -> Res<()> {
+    let size = term.size().map_err(crate::error::Error::Term)?;
+    match pipeline_app_screen(app, size, name, Some(agent), None) {
+        Ok(mut screen) => {
+            if let Some(pipeline_app) = &mut screen.pipeline_app {
+                pipeline_app.chosen = Some(chosen);
+            }
+            app.state.screens.push(screen);
+        }
         Err(error) => app.display_error(error),
     }
     Ok(())
@@ -43,17 +65,19 @@ pub(crate) enum Given {
 }
 
 /// A screen of the app `name` in a terminal of `size`, its source run in the project's
-/// root, or what is wrong. What is `given` is listed instead of the app's source.
+/// root, or what is wrong. A session of `agent`'s is to be chosen in it, if given. What is
+/// `given` is listed instead of the app's source.
 pub(crate) fn pipeline_app_screen(
     app: &App,
     size: (u16, u16),
     name: &str,
+    agent: Option<&str>,
     given: Option<Given>,
 ) -> Result<Screen, String> {
     let Some(parts) = app.state.config.general.apps.get(name) else {
         return Err(format!("There is no pipeline app called {name}"));
     };
-    let definition = config::PipelineAppConfig::parse(name, parts)?;
+    let definition = config::PipelineAppConfig::parse(name, parts)?.for_agent(agent)?;
     let root = app.state.workspace_root().map_err(|e| e.to_string())?;
     let reading = match definition.items {
         config::Items::Json => list::Reading::Json,
@@ -100,8 +124,13 @@ pub(crate) fn pipeline_app_screen(
             let parsed =
                 line::parse(line.text()).map_err(|why| format!("{name}: {}", why.message()))?;
             // The app's own command, which runs without enter as its user chose it.
-            let job = run::live(&parsed, &definition.pipeline, &models)
-                .map_err(|refusal| format!("{name}: {}", refusal.message()))?;
+            let job = run::live(
+                &parsed,
+                &definition.pipeline,
+                definition.runs_empty,
+                &models,
+            )
+            .map_err(|refusal| format!("{name}: {}", refusal.message()))?;
             let runs = list::Runs {
                 root: root.clone(),
                 dir: String::new(),
@@ -129,8 +158,13 @@ pub(crate) fn pipeline_app_screen(
                 _ => with_filter(&command, exact),
             };
             let parsed = line::parse(line.text()).map_err(|why| why.message())?;
-            let job = run::live(&parsed, &definition.pipeline, &models)
-                .map_err(|refusal| refusal.message())?;
+            let job = run::live(
+                &parsed,
+                &definition.pipeline,
+                definition.runs_empty,
+                &models,
+            )
+            .map_err(|refusal| refusal.message())?;
             let runs = list::Runs {
                 root: root.clone(),
                 dir,
@@ -351,6 +385,7 @@ pub(crate) fn choose(
         pipeline: String::new(),
         items: config::Items::Json,
         query: String::new(),
+        runs_empty: false,
         debounce: Duration::ZERO,
         preview: None,
         keys: vec![],
