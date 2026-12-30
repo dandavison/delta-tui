@@ -59,7 +59,6 @@ use std::{
 };
 use term::Term;
 
-use crate::calling_process::GitCommand;
 use crate::capped_input::Capped;
 use crate::config::Config;
 use crate::screen::pager::Paged;
@@ -198,8 +197,11 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
     // cannot be found once it has. Reading to EOF is always too late — EOF is
     // git closing the pipe.
     let paging = pages(args, io::stdin().is_terminal());
-    let git_argv = paging.then(calling_process::paging_for).flatten();
-    log::debug!("Paging the output of {git_argv:?}");
+    let git = paging.then(calling_process::paging_for).flatten();
+    log::debug!(
+        "Paging the output of {:?}",
+        git.as_ref().map(|git| &git.argv)
+    );
 
     log::debug!("Opening repo");
     let repo: Option<Repository> = match &args.file {
@@ -234,7 +236,7 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
     let piped = paging
         .then(|| {
             read_piped_input(
-                repo.is_some().then_some(git_argv).flatten(),
+                repo.is_some().then_some(git).flatten(),
                 repo.as_ref().and_then(Repository::workdir),
                 config.general.max_input_bytes,
             )
@@ -360,11 +362,21 @@ pub(crate) fn replay_keys(
 /// What git piped to us as its pager, alongside the command already found to
 /// have produced it.
 fn read_piped_input(
-    git_argv: Option<Vec<String>>,
+    git: Option<calling_process::Found>,
     workdir: Option<&Path>,
     limit: u64,
 ) -> Res<Paged> {
-    paged(io::stdin(), git_argv, workdir, limit)
+    let git_prefix = || env::var("GIT_PREFIX").unwrap_or_default();
+    let prefix = match &git {
+        Some(git) if git.runs_pager => git_prefix(),
+        Some(_) => current_prefix(workdir),
+        // Looked for only where it makes a difference: git ran somewhere other than the root.
+        None if !git_prefix().is_empty() && calling_process::pages_paths_from_where_git_ran() => {
+            git_prefix()
+        }
+        None => String::new(),
+    };
+    paged(io::stdin(), git.map(|git| git.argv), prefix, limit)
 }
 
 /// What git piped, unless gitu found the command that produced it: then gitu
@@ -374,32 +386,13 @@ fn read_piped_input(
 fn paged(
     input: impl io::Read,
     git_argv: Option<Vec<String>>,
-    workdir: Option<&Path>,
+    prefix: String,
     limit: u64,
 ) -> Res<Paged> {
-    if git_argv.as_deref().is_some_and(|argv| {
-        calling_process::is_status(argv)
-            || calling_process::blame(argv, String::new()).is_some()
-            || GitCommand::of(argv.to_vec()).is_some()
-    }) {
-        return Ok(Paged {
-            text: String::new(),
-            truncated: false,
-            git_argv,
-            prefix: command_prefix(workdir),
-        });
-    }
-
-    // Looked for only where it makes a difference: git ran somewhere other than the root.
-    let prefix = env::var("GIT_PREFIX")
-        .ok()
-        .filter(|prefix| {
-            git_argv.is_none()
-                && !prefix.is_empty()
-                && calling_process::pages_paths_from_where_git_ran()
-        })
-        .unwrap_or_default();
-    let input = Capped::read(input, limit).map_err(Error::ReadPipedInput)?;
+    let input = match git_argv {
+        Some(_) => Capped::default(),
+        None => Capped::read(input, limit).map_err(Error::ReadPipedInput)?,
+    };
     Ok(Paged {
         text: input.text,
         truncated: input.truncated,
@@ -408,14 +401,9 @@ fn paged(
     })
 }
 
-/// Where git ran the command it is paging (see [`GitCommand::prefix`]). git
-/// runs its pager from the repository's root and says in `GIT_PREFIX` where it
-/// was run; in a shell pipeline, gitu runs where git did, in `workdir`.
-fn command_prefix(workdir: Option<&Path>) -> String {
-    if let Ok(prefix) = env::var("GIT_PREFIX") {
-        return prefix;
-    }
-
+/// The current directory relative to `workdir` (see [`calling_process::GitCommand::prefix`]): in a shell
+/// pipeline, gitu runs where git did.
+fn current_prefix(workdir: Option<&Path>) -> String {
     let relative = || {
         let dir = env::current_dir().ok()?.canonicalize().ok()?;
         let root = workdir?.canonicalize().ok()?;

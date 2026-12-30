@@ -553,7 +553,16 @@ fn without_format<'a>(args: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
     .collect()
 }
 
-/// The argv of the git command gitu is paging the output of, looked for in the
+/// The git command gitu is paging the output of.
+pub(crate) struct Found {
+    /// Its argv. Without git's `-C` options if `runs_pager`, as `GIT_PREFIX` takes them in.
+    pub(crate) argv: Vec<String>,
+    /// Whether git runs gitu as its pager, in the repository's root with `GIT_PREFIX` saying
+    /// where git ran, rather than a shell running the two side by side.
+    pub(crate) runs_pager: bool,
+}
+
+/// The git command gitu is paging the output of, looked for in the
 /// two places it can be: above gitu, which is where git puts its pager, and
 /// beside it, which is where a shell pipeline puts it.
 ///
@@ -562,13 +571,20 @@ fn without_format<'a>(args: impl Iterator<Item = &'a str>) -> Vec<&'a str> {
 /// shell starting a pipeline usually numbers its commands in order. Reading
 /// every process on the machine, which takes most of the time, is the last
 /// resort.
-pub(crate) fn paging_for() -> Option<Vec<String>> {
+pub(crate) fn paging_for() -> Option<Found> {
     let mut system = System::new();
     let me = Pid::from_u32(std::process::id());
 
     if let Some(argv) = of_an_ancestor(&mut system, me, pageable_git) {
-        return Some(argv);
+        return Some(Found {
+            argv: without_directories(argv),
+            runs_pager: true,
+        });
     }
+    let beside = |argv| Found {
+        argv,
+        runs_pager: false,
+    };
 
     // `git diff | gitu`: the shell created both, so git is the sibling
     // of gitu rather than its ancestor.
@@ -582,7 +598,7 @@ pub(crate) fn paging_for() -> Option<Vec<String>> {
     if is_sibling(&system, previous)
         && let Some(argv) = git_argv(&system, previous)
     {
-        return Some(argv);
+        return Some(beside(argv));
     }
 
     // Two of them and there is no telling which produced the input.
@@ -593,7 +609,29 @@ pub(crate) fn paging_for() -> Option<Vec<String>> {
         .filter(|&&pid| is_sibling(&system, pid))
         .filter_map(|&pid| git_argv(&system, pid));
 
-    siblings.next().filter(|_| siblings.next().is_none())
+    siblings
+        .next()
+        .filter(|_| siblings.next().is_none())
+        .map(beside)
+}
+
+/// `argv` without git's own `-C <dir>` options.
+fn without_directories(mut argv: Vec<String>) -> Vec<String> {
+    let Some(mut subcommand) = subcommand_at(&argv) else {
+        return argv;
+    };
+    let mut at = 1;
+    while at < subcommand {
+        if argv[at] == "-C" {
+            argv.drain(at..at + 2);
+            subcommand -= 2;
+        } else if crate::command_models::git_option_takes_next_word(&argv[at]) {
+            at += 2;
+        } else {
+            at += 1;
+        }
+    }
+    argv
 }
 
 /// What `read` makes of the argv of the nearest ancestor of `me` it makes something of.
@@ -681,20 +719,22 @@ pub(crate) fn blame(argv: &[String], prefix: String) -> Option<BlameCommand> {
 
 /// The command search runs for `argv`, if it is `git grep`, run in the directory `prefix`
 /// within the repository: from the repository's root, git is told to search that directory and
-/// print paths from the root.
+/// print paths from the root. The directory comes before any `-C` in `argv`, which is relative
+/// to it.
 pub(crate) fn grep(argv: &[String], prefix: &str) -> Option<String> {
     let at = subcommand_at(argv)?;
     if argv[at] != "grep" {
         return None;
     }
     let mut words = vec!["git".to_owned()];
-    words.extend(argv[1..at].iter().cloned());
     let dir = prefix.trim_end_matches('/');
     if !dir.is_empty() {
         words.extend(["-C".to_owned(), dir.to_owned()]);
     }
+    words.extend(argv[1..at].iter().cloned());
+    let elsewhere = words.iter().any(|word| word == "-C");
     words.push("grep".to_owned());
-    if !dir.is_empty() {
+    if elsewhere {
         words.push("--full-name".to_owned());
     }
     words.extend(argv[at + 1..].iter().cloned());
@@ -846,6 +886,32 @@ mod tests {
                 "a b"
             ]
         );
+    }
+
+    /// git's `-C` options go, as `GIT_PREFIX` takes them in, but not an option's value or a
+    /// subcommand's option spelled the same.
+    #[test]
+    fn only_gits_own_directory_options_are_removed() {
+        for (command, without) in [
+            ("git -C sub grep -C 2 x", "git grep -C 2 x"),
+            ("git -C a -p -C b diff", "git -p diff"),
+            ("git -c -C -C a diff", "git -c -C diff"),
+            ("git diff -C", "git diff -C"),
+        ] {
+            let argv = command.split(' ').map(str::to_owned).collect();
+            assert_eq!(without_directories(argv).join(" "), without, "{command}");
+        }
+    }
+
+    /// A `git -C` piped to gitu by a shell is relative to where the shell ran it.
+    #[test]
+    fn git_greps_own_directory_is_relative_to_where_it_ran() {
+        let argv = ["git", "-C", "..", "grep", "x"].map(str::to_owned);
+        assert_eq!(
+            grep(&argv, "sub/").unwrap(),
+            "git -C sub -C .. grep --full-name x"
+        );
+        assert_eq!(grep(&argv, "").unwrap(), "git -C .. grep --full-name x");
     }
 
     /// The command gitu runs, less the options forcing `a/` and `b/` prefixes.

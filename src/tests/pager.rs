@@ -1601,6 +1601,22 @@ impl std::io::Read for Watched<'_> {
     }
 }
 
+/// The same holds of `git grep`, whose directory is kept, so that search looks only there.
+#[test]
+fn where_git_grep_ran_is_kept() {
+    let read = std::cell::Cell::new(false);
+    let input = Watched {
+        text: b"in.txt:1:x\n",
+        read: &read,
+    };
+    let argv = vec!["git".into(), "grep".into(), "x".into()];
+
+    let paged = crate::paged(input, Some(argv), "sub/".to_owned(), 1_000).unwrap();
+
+    assert_eq!(paged.prefix, "sub/");
+    assert!(!read.get());
+}
+
 /// Once gitu has found the command git ran, it asks git again itself and
 /// discards what git piped, so it does not wait for git to write it.
 #[test]
@@ -1611,7 +1627,13 @@ fn what_git_piped_is_not_read_when_its_command_was_found() {
         read: &read,
     };
 
-    crate::paged(input, Some(vec!["git".into(), "diff".into()]), None, 1_000).unwrap();
+    crate::paged(
+        input,
+        Some(vec!["git".into(), "diff".into()]),
+        String::new(),
+        1_000,
+    )
+    .unwrap();
 
     assert!(!read.get());
 }
@@ -1624,7 +1646,7 @@ fn what_git_piped_is_read_when_its_command_was_not_found() {
         read: &read,
     };
 
-    let paged = crate::paged(input, None, None, 1_000).unwrap();
+    let paged = crate::paged(input, None, String::new(), 1_000).unwrap();
 
     assert_eq!(paged.text, "diff --git a/f b/f\n");
 }

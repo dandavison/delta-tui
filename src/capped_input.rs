@@ -13,6 +13,7 @@
 use std::io::{self, Read};
 
 /// Input read up to a limit, and whether the limit is what stopped it.
+#[derive(Default)]
 pub(crate) struct Capped {
     pub text: String,
     pub truncated: bool,
