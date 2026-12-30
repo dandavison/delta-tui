@@ -756,3 +756,63 @@ fn a_live_session_answers_a_message_about_the_review() {
     let file = review_file(&ctx);
     assert_eq!(file["messages"][0]["answer"]["body"], "It is live.");
 }
+
+/// A live session is told the line a comment is on now, which its file's edits may have moved.
+#[test]
+fn a_live_session_is_told_the_line_as_it_is_now() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_live_session(&mut ctx, "claude");
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys(".lines<enter>/new<enter>ihello<ctrl+s>"));
+    fs::write(ctx.dir.join("lines.txt"), "one\ntwo\nkeep\nnew\nkeep\n").unwrap();
+
+    ctx.update(&mut app, keys("gr/hello<enter>@look<enter>"));
+
+    let sent = read(&ctx, "live-sent");
+    assert!(sent.starts_with("Comment on lines.txt:4\n"), "{sent}");
+}
+
+/// A comment on a removed line says so, as its number is not one of the file's now.
+#[test]
+fn a_live_session_is_told_that_a_line_was_removed() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_live_session(&mut ctx, "claude");
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/old<enter>iwhy?@@"));
+
+    let sent = read(&ctx, "live-sent");
+    assert!(
+        sent.starts_with("Comment on lines.txt:2 (removed)\n\n> old\n"),
+        "{sent}"
+    );
+}
+
+/// Quitting while an agent is answering asks first, as its answer would not be in the thread.
+#[test]
+fn quitting_while_an_agent_answers_asks_first() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "DO=slow");
+    let mut app = async_app(&mut ctx);
+    ctx.update(&mut app, keys("/new<enter>ihello@@<enter>"));
+    wait_until(&mut ctx, &mut app, |ctx, _| {
+        screen_text(ctx).contains("Thinking it over")
+    });
+
+    ctx.update(&mut app, keys("qq"));
+    assert!(
+        ctx.prompt_line().contains("claude is still answering"),
+        "{}",
+        ctx.redact_buffer()
+    );
+    ctx.update(&mut app, keys("qn"));
+    assert!(!app.state.quit);
+    ctx.update(&mut app, keys("qy"));
+    assert!(app.state.quit);
+    fs::write(ctx.dir.join(".git/release"), "").unwrap();
+}
