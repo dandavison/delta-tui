@@ -194,6 +194,9 @@ pub struct GeneralConfig {
     /// Protocol on its stdin and stdout (see [`crate::threads::acp`]).
     #[serde(default)]
     pub agents: BTreeMap<String, String>,
+    /// The app a session is chosen in when delta tui starts an agent, in place of typing its id.
+    #[serde(default)]
+    pub session_app: Option<String>,
     /// Named prompts for agents, offered by `@@` and bindable via `feature-key`. A value starting
     /// with `@` reads the prompt from that file path at send time.
     #[serde(default)]

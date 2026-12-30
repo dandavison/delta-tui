@@ -494,3 +494,135 @@ fn quitting_stops_the_agents_started() {
     // On Windows, it ends when its stdin closes.
     fs::write(ctx.dir.join(".git/release"), "").unwrap();
 }
+
+/// A script listing sessions, as `sessions-app`'s pipeline: it logs its arguments, and lists two
+/// sessions of the agent with no query, and one with a query.
+const SESSIONS: &str = r#"
+printf '%s|%s\n' "$1" "$2" >> .git/sessions-log
+printf '{"display":"%s: first session","id":"one-%s"}\n' "$1" "$1"
+[ -n "$2" ] || printf '{"display":"%s: second session","id":"two-%s"}\n' "$1" "$1"
+"#;
+
+/// Have the pipeline app `sessions` list sessions to start from.
+fn with_sessions_app(ctx: &mut TestContext) {
+    fs::write(ctx.dir.join(".git/sessions.sh"), SESSIONS).unwrap();
+    let general = &mut ctx.config().general;
+    general.session_app = Some("sessions".to_owned());
+    general.apps.insert(
+        "sessions".to_owned(),
+        [
+            ("pipeline", "sh .git/sessions.sh {agent} {query}"),
+            ("items", "json"),
+            ("empty-query", "run"),
+            ("enter", "choose {id}"),
+            ("alt+n", "choose new"),
+        ]
+        .map(|(part, value)| (part.to_owned(), value.to_owned()))
+        .into(),
+    );
+}
+
+fn sessions_log(ctx: &TestContext) -> String {
+    fs::read_to_string(ctx.dir.join(".git/sessions-log")).unwrap_or_default()
+}
+
+/// With `session-app`, the pipeline app it names is where the session is chosen: it lists the
+/// agent's sessions before anything is typed, and enter starts the agent from a copy of one.
+#[test]
+fn a_session_is_chosen_in_the_session_app() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_sessions_app(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
+    ctx.wait_for(&mut app, |screen| screen.contains("second session"));
+    assert_eq!(sessions_log(&ctx), "claude|\n");
+    ctx.update(&mut app, keys("<down><enter>"));
+
+    assert_eq!(sent(&ctx)[1]["method"], "session/fork");
+    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "two-claude");
+    assert_eq!(comments(&ctx)[1]["body"], "It is fine.");
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("It is fine."), "{screen}");
+}
+
+/// What is typed in the session app is one word, however many are typed.
+#[test]
+fn the_session_app_searches_for_what_is_typed() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_sessions_app(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
+    ctx.wait_for(&mut app, |screen| screen.contains("second session"));
+    ctx.update(&mut app, keys("two words"));
+    ctx.wait_for(&mut app, |screen| !screen.contains("second session"));
+    assert!(sessions_log(&ctx).ends_with("claude|two words\n"));
+    ctx.update(&mut app, keys("<enter>"));
+
+    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "one-claude");
+}
+
+/// A key that chooses `new` starts a new session, and closing the app sends nothing, leaving the
+/// comment in its box.
+#[test]
+fn the_session_app_can_choose_a_new_session_or_none() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_sessions_app(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@<esc>"));
+    let text = {
+        let threads = app.screen().threads().unwrap();
+        let editor = threads.editor.borrow();
+        editor.as_ref().map(|e| e.text.value().to_owned())
+    };
+    assert_eq!(text.as_deref(), Some("hello"));
+    assert!(sent(&ctx).is_empty());
+
+    ctx.update(&mut app, keys("@@<alt+n>"));
+    assert_eq!(methods(&ctx)[1], "session/new");
+}
+
+/// `@` chooses a session for its message in the app too.
+#[test]
+fn a_message_chooses_its_session_in_the_session_app() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    with_sessions_app(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
+
+    ctx.update(&mut app, keys("/hello<enter>@@agy look<enter><enter>"));
+
+    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "one-agy");
+    assert!(prompts(&ctx)[0].contains("@agy look"));
+}
+
+/// The session app opened with nothing to choose for says so.
+#[test]
+fn the_session_app_opened_alone_says_what_it_is_for() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_sessions_app(&mut ctx);
+    ctx.config().general.diff_renderer.feature_keys.insert(
+        "sessions".to_owned(),
+        crate::feature_key::FeatureKey {
+            modifiers: crossterm::event::KeyModifiers::CONTROL,
+            code: crossterm::event::KeyCode::Char('g'),
+        },
+    );
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("<ctrl+g>"));
+
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("when it starts an agent"), "{screen}");
+}
