@@ -23,19 +23,23 @@ use unicode_width::UnicodeWidthStr;
 
 pub type Term = TermBackend;
 
-/// Make this process's stdout the terminal, for delta tui to draw on, and give what it was, such as
-/// a pipe another program reads.
+/// Make this process's stdout the terminal its stdin or stderr is, for delta tui to draw on, and
+/// give what it was, such as a pipe another program reads. `/dev/tty` won't do: macOS can't poll
+/// it, so the terminal would seem to have hung up (see [`hung_up`]).
 #[cfg(unix)]
 pub(crate) fn draw_on_terminal() -> crate::Res<std::fs::File> {
-    use std::os::fd::{AsFd, AsRawFd};
-    let terminal = std::fs::File::options()
-        .read(true)
-        .write(true)
-        .open("/dev/tty")
-        .map_err(|_| Error::NotATerminal)?;
+    use std::io::IsTerminal;
+    use std::os::fd::AsFd;
+    let terminal = if io::stdin().is_terminal() {
+        libc::STDIN_FILENO
+    } else if io::stderr().is_terminal() {
+        libc::STDERR_FILENO
+    } else {
+        return Err(Error::NotATerminal);
+    };
     let was = stdout().as_fd().try_clone_to_owned().map_err(Error::Term)?;
     // SAFETY: both are open file descriptors, and dup2(2) touches no memory.
-    if unsafe { libc::dup2(terminal.as_raw_fd(), libc::STDOUT_FILENO) } == -1 {
+    if unsafe { libc::dup2(terminal, libc::STDOUT_FILENO) } == -1 {
         return Err(Error::Term(io::Error::last_os_error()));
     }
     Ok(was.into())
