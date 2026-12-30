@@ -816,3 +816,21 @@ fn quitting_while_an_agent_answers_asks_first() {
     assert!(app.state.quit);
     fs::write(ctx.dir.join(".git/release"), "").unwrap();
 }
+
+/// The box is as it was before `@@` when no session is chosen, or the message can't be sent.
+#[test]
+fn the_box_shows_no_mention_key_when_nothing_is_sent() {
+    for (printed, status) in [("", 130), ("one nobody", 0)] {
+        let mut ctx = setup_clone!();
+        setup(&mut ctx);
+        with_agents(&mut ctx, &["claude"], "");
+        with_session_command(&mut ctx, printed, status);
+        let mut app = init_app(&mut ctx);
+
+        ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
+
+        let screen = screen_text(&ctx);
+        assert!(screen.contains("hello"), "{screen}");
+        assert!(!screen.contains("hello@"), "{screen}");
+    }
+}

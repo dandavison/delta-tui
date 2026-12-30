@@ -28,21 +28,22 @@ pub type Term = TermBackend;
 /// it, so the terminal would seem to have hung up (see [`hung_up`]).
 #[cfg(unix)]
 pub(crate) fn draw_on_terminal() -> crate::Res<std::fs::File> {
-    use std::io::IsTerminal;
-    use std::os::fd::AsFd;
-    let terminal = if io::stdin().is_terminal() {
-        libc::STDIN_FILENO
-    } else if io::stderr().is_terminal() {
-        libc::STDERR_FILENO
-    } else {
-        return Err(Error::NotATerminal);
-    };
+    use std::os::fd::{AsFd, AsRawFd};
+    let (stdin, stderr) = (io::stdin(), io::stderr());
+    let terminal = terminal_among(&[stdin.as_fd(), stderr.as_fd()]).ok_or(Error::NotATerminal)?;
     let was = stdout().as_fd().try_clone_to_owned().map_err(Error::Term)?;
     // SAFETY: both are open file descriptors, and dup2(2) touches no memory.
-    if unsafe { libc::dup2(terminal, libc::STDOUT_FILENO) } == -1 {
+    if unsafe { libc::dup2(terminal.as_raw_fd(), libc::STDOUT_FILENO) } == -1 {
         return Err(Error::Term(io::Error::last_os_error()));
     }
     Ok(was.into())
+}
+
+/// The one of `fds` to draw on: the first that is a terminal.
+#[cfg(unix)]
+fn terminal_among<'a>(fds: &[std::os::fd::BorrowedFd<'a>]) -> Option<std::os::fd::BorrowedFd<'a>> {
+    use std::io::IsTerminal;
+    fds.iter().copied().find(|fd| fd.is_terminal())
 }
 
 /// Not done on Windows, where delta tui draws only on its stdout.
@@ -943,12 +944,30 @@ fn hung_up(fd: std::os::fd::BorrowedFd) -> bool {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::hung_up;
-    use std::os::fd::{AsFd, FromRawFd, OwnedFd};
+    use super::{hung_up, terminal_among};
+    use std::os::fd::{AsFd, AsRawFd, FromRawFd, OwnedFd};
     use std::time::{Duration, Instant};
 
+    /// `/dev/tty` on macOS can't be polled, so it seems to have hung up, as one that has does here.
+    /// A program that delta tui runs as git's pager has it as its stdin.
     #[test]
-    fn a_terminal_has_hung_up_once_its_other_end_is_closed() {
+    fn a_terminal_that_seems_to_have_hung_up_is_not_drawn_on() {
+        let (closed, unpollable) = open_terminal();
+        let (_other_end, terminal) = open_terminal();
+        drop(closed);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !hung_up(unpollable.as_fd()) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+
+        let chosen = terminal_among(&[unpollable.as_fd(), terminal.as_fd()]).unwrap();
+
+        assert_eq!(chosen.as_raw_fd(), terminal.as_raw_fd());
+        assert!(terminal_among(&[unpollable.as_fd()]).is_none());
+    }
+
+    /// A pseudo-terminal's two ends: the one a terminal emulator has, and the terminal.
+    fn open_terminal() -> (OwnedFd, OwnedFd) {
         let (mut master, mut slave) = (0, 0);
         let opened = unsafe {
             libc::openpty(
@@ -969,8 +988,12 @@ mod tests {
             libc::fcntl(master, libc::F_SETFD, libc::FD_CLOEXEC);
             libc::fcntl(slave, libc::F_SETFD, libc::FD_CLOEXEC);
         }
-        let (master, slave) =
-            unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
+        unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) }
+    }
+
+    #[test]
+    fn a_terminal_has_hung_up_once_its_other_end_is_closed() {
+        let (master, slave) = open_terminal();
 
         assert!(!hung_up(slave.as_fd()));
         drop(master);
