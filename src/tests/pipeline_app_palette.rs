@@ -174,3 +174,18 @@ fn what_each_key_does_is_aligned() {
         assert_eq!(columns.len(), 1, "{opening}: {pipeline_app:#?}");
     }
 }
+
+/// alt+? opens the palette as alt+/ does, on a screen and in a pipeline app.
+#[test]
+fn alt_question_mark_opens_the_palette_too() {
+    for opening in ["<alt+?>", ",<alt+?>"] {
+        let mut ctx = setup_clone!();
+        let mut app = ctx.init_app();
+        let screens = app.state.screens.len() + opening.matches(',').count();
+
+        ctx.update(&mut app, keys(opening));
+
+        assert_eq!(app.state.screens.len(), screens + 1, "{opening}");
+        assert_eq!(ctx.pipeline_app().state().name, "Keys", "{opening}");
+    }
+}
