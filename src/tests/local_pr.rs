@@ -145,7 +145,7 @@ fn ticks_are_shared_by_the_repositorys_worktrees() {
 }
 
 /// What is recorded of the PR `feature` into `main`.
-fn review_file(ctx: &TestContext) -> serde_json::Value {
+pub(super) fn review_file(ctx: &TestContext) -> serde_json::Value {
     super::storage::review_store(&ctx.dir, "feature", "main")
 }
 
@@ -3994,7 +3994,7 @@ fn listen_in_background(dir: &std::path::Path) -> std::thread::JoinHandle<Result
 }
 
 /// What `listen` printed, once it has exited.
-fn listened(listen: std::thread::JoinHandle<Result<String, String>>) -> String {
+pub(super) fn listened(listen: std::thread::JoinHandle<Result<String, String>>) -> String {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     while !listen.is_finished() {
         assert!(
@@ -4007,7 +4007,7 @@ fn listened(listen: std::thread::JoinHandle<Result<String, String>>) -> String {
 }
 
 /// Whether `listen` is still waiting, a while after it started.
-fn still_listening(listen: &std::thread::JoinHandle<Result<String, String>>) -> bool {
+pub(super) fn still_listening(listen: &std::thread::JoinHandle<Result<String, String>>) -> bool {
     std::thread::sleep(std::time::Duration::from_millis(300));
     !listen.is_finished()
 }
@@ -5569,7 +5569,7 @@ fn replying_to_a_local_only_thread_says_local_only_not_draft_review() {
 }
 
 /// Run `review listen` with `args` in `dir` on a background thread.
-fn listen_args_in_background(
+pub(super) fn listen_args_in_background(
     dir: &std::path::Path,
     args: &[&str],
 ) -> std::thread::JoinHandle<Result<String, String>> {
@@ -5584,7 +5584,7 @@ fn listen_args_in_background(
 }
 
 /// Wait until `.git/delta/review/listeners` has `expected` `.json` files.
-fn wait_for_listeners(dir: &std::path::Path, expected: usize) {
+pub(super) fn wait_for_listeners(dir: &std::path::Path, expected: usize) {
     let listeners_dir = dir.join(".git/delta/review/listeners");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
