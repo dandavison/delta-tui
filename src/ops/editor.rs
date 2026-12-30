@@ -25,9 +25,16 @@ pub(crate) fn quit() -> Option<Action> {
 
         if menu == app.base_menu() {
             if app.state.screens.len() == 1 {
-                if app.state.config.general.confirm_quit.enabled {
+                if let Some(agent) = app.answering().map(str::to_owned) {
+                    app.confirm(
+                        term,
+                        format!(
+                            "{agent} is still answering: its answer won't be in the thread. Quit?"
+                        ),
+                    )?;
+                } else if app.state.config.general.confirm_quit.enabled {
                     app.confirm(term, "Really quit?")?;
-                };
+                }
 
                 app.state.quit = true;
             } else {

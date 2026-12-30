@@ -4,7 +4,7 @@
 //! says, and in how their threads are printed in a message, which callers give.
 
 use super::{
-    Answered, Subject, Working,
+    Answered, Side, Subject, Working,
     acp::{self, Session},
     agents::{Connected, UNNAMED, connected},
     db::{self, Db, Target},
@@ -290,12 +290,14 @@ impl Messages {
     /// Send `body` to an agent about `thread`, or the whole target, tagged with `label`, for a
     /// review as it is at `version`, by `route`: a copy to each agent it mentions at its start. A
     /// command or agent started for a copy is given the message with the thread, or every thread,
-    /// as `threads_markdown` prints it.
+    /// as `threads_markdown` prints it. `line` is the line `thread` is on now, if it is on one.
+    #[allow(clippy::too_many_arguments)]
     pub fn send(
         &self,
         body: &str,
         thread: Option<&str>,
         version: Option<Version>,
+        line: Option<u32>,
         route: Route,
         label: Option<&str>,
         threads_markdown: impl FnOnce() -> Res<String>,
@@ -389,7 +391,7 @@ impl Messages {
                                 thread,
                                 target: &flags,
                             };
-                            let text = self.conversation_text(&message, &threads)?;
+                            let text = self.conversation_text(&message, line, &threads)?;
                             let spawned =
                                 spawn_message_command(LIVE_SETTING, dir, &ctx, &command, &text)?;
                             (spawned, Some(session))
@@ -447,10 +449,15 @@ impl Messages {
     }
 
     /// `message` as the person would write it to a session of its agent's open elsewhere, which
-    /// shows it as theirs: what the thread is on, then what has been said in it since the agent
+    /// shows it as theirs: what the thread is on, which is at `line` now if it is on one, then what has been said in it since the agent
     /// last wrote, and `message`'s own words. `threads` are every thread, for a message about the
     /// whole target.
-    fn conversation_text(&self, message: &Message, threads: &str) -> Res<String> {
+    fn conversation_text(
+        &self,
+        message: &Message,
+        line: Option<u32>,
+        threads: &str,
+    ) -> Res<String> {
         let words = without_mentions(&message.body);
         let Some(id) = &message.thread else {
             return Ok(format!("{words}\n{threads}"));
@@ -463,7 +470,18 @@ impl Messages {
         let anchor = &thread.anchor;
         let commit = commit_of(thread).map(|oid| oid[..oid.len().min(7)].to_owned());
         let on = match (thread.subject, commit) {
-            (Subject::Line, _) => format!("{}:{}", anchor.path, anchor.line),
+            (Subject::Line, _) => {
+                let last = line.unwrap_or(anchor.line);
+                let lines = match anchor.start_line_at(last) {
+                    Some(first) => format!("{first}-{last}"),
+                    None => last.to_string(),
+                };
+                let removed = match anchor.side {
+                    Side::Old => " (removed)",
+                    Side::New => "",
+                };
+                format!("{}:{lines}{removed}", anchor.path)
+            }
             (Subject::File, _) => anchor.path.clone(),
             (Subject::Commit, Some(commit)) => format!("commit {commit}"),
             (Subject::PrBody, _) => "the PR's description".to_owned(),
@@ -521,7 +539,7 @@ impl Messages {
     ) -> Res<()> {
         let body = respond_to_thread_message(comment);
         let route = Route::Agents(self.recipients(&body, Some(thread_id), &BTreeMap::new())?);
-        self.send(&body, Some(thread_id), version, route, None, || {
+        self.send(&body, Some(thread_id), version, None, route, None, || {
             unreachable!("no command is run")
         })?;
         Ok(())
@@ -1365,7 +1383,7 @@ pub(crate) struct StartedMessage {
     pub session: Option<String>,
     /// Whether the message is to a session delta tui knows, rather than sent with
     /// `send-message-command`.
-    by_delta: bool,
+    pub by_delta: bool,
     /// Whether the command has written progress or a reply.
     wrote: bool,
     /// Whether it has written a reply.

@@ -1172,6 +1172,17 @@ impl App {
         crate::ops::pr::apply_answer(self, asked, answer)
     }
 
+    /// An agent whose answer to a message sent from here has not come, if there is one. Not one
+    /// `send-message-command` sent to, which is left to finish.
+    pub(crate) fn answering(&self) -> Option<&str> {
+        self.state
+            .running_messages
+            .iter()
+            .map(|running| &running.message)
+            .find(|message| message.by_delta && !message.replied)
+            .map(|message| message.agent.as_deref().unwrap_or("an agent"))
+    }
+
     /// Stop the agents delta tui started, as it quits.
     pub(crate) fn stop_agents(&mut self) -> Res<()> {
         for running in std::mem::take(&mut self.state.running_messages) {

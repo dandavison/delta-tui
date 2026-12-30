@@ -774,9 +774,11 @@ impl WorkspaceThreads {
                     .recipients(body, thread, &Default::default())?,
             ),
         };
-        let started = self.messages.send(body, thread, None, route, label, || {
-            self.threads_markdown(thread)
-        })?;
+        let started = self
+            .messages
+            .send(body, thread, None, None, route, label, || {
+                self.threads_markdown(thread)
+            })?;
         for s in started {
             for ev in s.spawned.events {
                 if let MessageStreamEvent::Exited {

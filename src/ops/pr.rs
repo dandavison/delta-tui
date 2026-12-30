@@ -1416,10 +1416,16 @@ fn send_message(
         ),
         None => None,
     };
+    let line = threads
+        .threads
+        .borrow()
+        .iter()
+        .find(|t| Some(t.id.as_str()) == thread)
+        .and_then(|t| Some(t.line?.1));
     let started = threads
         .of
         .messages()
-        .send(body, thread, version, route, label, || {
+        .send(body, thread, version, line, route, label, || {
             threads.of.threads_markdown(version, thread)
         })?;
     if let Ok(working) = threads.of.messages().working() {
