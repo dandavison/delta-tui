@@ -229,23 +229,28 @@ agent_prompts = {}
 # An agent on another machine works in a checkout there at the same path as here.
 agents = {}
 
-# A shell command that you choose a session in when delta tui starts an agent, in
-# place of being asked for the session's id. It is given the terminal, and prints
-# the session's id, or `new`, then its agent's name, as `agent` gives it, which
-# says which agent to start; then `live` to send the message to the session itself,
-# with `live_session_command`, rather than to a copy. If it prints nothing, nothing
-# is sent. Any program that lets you choose will do, such as fzf, or a pipeline app,
-# which prints what is chosen in it. Without this setting, and with several agents,
-# the message has to mention one. e.g.:
-#   session_command = "delta tui --app sessions"
+# Where you choose a session when delta tui starts an agent, in place of being asked
+# for the session's id: the name of a pipeline app, which opens over the screen, or
+# of a command from `commands`, such as one that runs fzf, which is given the
+# terminal. What is chosen, by a pipeline app's `choose` or printed by a command, is
+# the session's id, or `new`, then its agent's name, as `agent` gives it, which says
+# which agent to start; then `live` to send the message to the session itself, with
+# `live_session_command`, rather than to a copy. If nothing is chosen, nothing is
+# sent. Without this setting, and with several agents, the message has to mention
+# one. In git config, with a script of your own that lists sessions as
+# `<id> <agent> <title>`:
+#   [delta]
+#       command = pick-session my-sessions | fzf | cut -d' ' -f1,2
+#       choose-session = pick-session
 
-# A shell command that sends a message to a session chosen in `session_command` that is
-# open elsewhere, as in a terminal, rather than to a copy of it. It is run as
+# A shell command that sends a message to a session chosen as `live`: one that is
+# open elsewhere, as in a terminal, rather than a copy of it. It is run as
 # `send_message_command` is, with the message on stdin, and its output is read as
 # that command's is. `{agent}` and `{session}` are filled in, quoted for the shell,
 # with the agent's name and the session's id. Later messages in the thread go to the
-# same session. `ctrl+c` stops the command, not the agent. e.g.:
-#   live_session_command = "agent sessions tell {agent}:{session}"
+# same session. `ctrl+c` stops the command, not the agent. e.g., with a script of
+# your own:
+#   live_session_command = "my-send-to-session {agent} {session}"
 
 # Shell commands, by a fenced code block's language, that turn the block into an
 # image drawn in its place in a markdown file's view or a comment, when
@@ -289,15 +294,14 @@ image_commands = {}
 # and `{"type":"reply","body":"..."}`, with optional `"agent"`) update the
 # thread in-band; non-empty plain-text stdout on exit 0 is posted as the reply.
 # Pressing `ctrl+c` sends `SIGTERM` to cancel the running command. e.g.:
-#   send_message_command = "agent sessions dispatch --commit \"$DELTA_COMMIT\""
+#   send_message_command = "my-agent --commit \"$DELTA_COMMIT\""
 
 # A shell command run in the background whenever the user opens a file in the
 # file view from within delta tui, as a pipeline app's enter and `.` do. Neither a
 # pipeline app's preview nor `delta tui <file>`, which scripts and agents run, runs it. `{location}` is filled in, shell-quoted, with the file's absolute
 # path, followed by `:<line>` when the file opens at a line, so it must not be
-# inside the command's own quotes. e.g. to record
-# visits in wormhole:
-#   visit_command = "wormhole visit {location}"
+# inside the command's own quotes. e.g. to keep a list of the files opened:
+#   visit_command = "echo {location} >> ~/.visited-files"
 
 # When to prompt for discard confirmation. Options:
 # "line"  - always prompt even for individual lines (default),

@@ -194,10 +194,10 @@ pub struct GeneralConfig {
     /// Protocol on its stdin and stdout (see [`crate::threads::acp`]).
     #[serde(default)]
     pub agents: BTreeMap<String, String>,
-    /// A shell command in which the person chooses the session an agent starts from, in place of
-    /// typing its id: it prints the session's id and its agent's name.
+    /// The pipeline app or command, by its name, in which the person chooses the session an agent
+    /// starts from, in place of typing its id: it gives the session's id and its agent's name.
     #[serde(default)]
-    pub session_command: Option<String>,
+    pub choose_session: Option<String>,
     /// A shell command that sends its stdin to an agent's session that is open elsewhere, as in a
     /// terminal, and writes its progress and reply as `send_message_command` does.
     #[serde(default)]

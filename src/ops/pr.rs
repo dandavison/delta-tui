@@ -1298,8 +1298,8 @@ fn with_session(app: &mut App, term: &mut Term, recipient: Recipient) -> Res<Opt
         Recipient::OneOf(agents) => agents.clone(),
         _ => return Ok(Some(recipient)),
     };
-    if let Some(command) = app.state.config.general.session_command.clone() {
-        return match app.run_to_choose(term, "session-command", &command)? {
+    if let Some(command) = app.state.config.general.choose_session.clone() {
+        return match app.run_to_choose(term, "choose-session", &command)? {
             Some(answer) => session_chosen(&answer, &agents).map(Some),
             None => Ok(None),
         };
@@ -1371,7 +1371,7 @@ fn session_chosen(answer: &str, agents: &BTreeMap<String, String>) -> Res<Recipi
         None if agents.len() == 1 => agents.keys().next().expect("there is one"),
         None => {
             return error(
-                "session-command has to print the agent's name after the session's id".to_owned(),
+                "choose-session has to give the agent's name after the session's id".to_owned(),
             );
         }
     };

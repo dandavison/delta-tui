@@ -84,11 +84,11 @@ pub(crate) const THEME: &str = "diff-renderer-theme";
 /// The settings that have no value by default, so are not in gitu's defaults.
 pub(crate) const UNSET_BY_DEFAULT: [&str; 7] = [
     "general.alt_editor",
+    "general.choose_session",
     "general.diff_renderer.theme",
     "general.editor",
     "general.live_session_command",
     "general.send_message_command",
-    "general.session_command",
     "general.visit_command",
 ];
 

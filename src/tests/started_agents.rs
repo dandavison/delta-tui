@@ -495,14 +495,17 @@ fn quitting_stops_the_agents_started() {
     fs::write(ctx.dir.join(".git/release"), "").unwrap();
 }
 
-/// Have `session-command` print `prints`, then exit with `status`.
+/// Have sessions chosen in the command `pick`, which prints `prints`, then exits with `status`.
 fn with_session_command(ctx: &mut TestContext, prints: &str, status: i32) {
-    ctx.config().general.session_command = Some(format!(
-        "echo run >> .git/session-command-log; printf '{prints}'; exit {status}"
-    ));
+    let general = &mut ctx.config().general;
+    general.commands.insert(
+        "pick".to_owned(),
+        format!("echo run >> .git/session-command-log; printf '{prints}'; exit {status}"),
+    );
+    general.choose_session = Some("pick".to_owned());
 }
 
-/// How many times `session-command` has run.
+/// How many times the command that chooses a session has run.
 fn times_asked(ctx: &TestContext) -> usize {
     read(ctx, "session-command-log").lines().count()
 }
@@ -514,7 +517,7 @@ fn box_text(app: &crate::app::App) -> Option<String> {
     editor.as_ref().map(|editor| editor.text.value().to_owned())
 }
 
-/// `session-command` prints a session's id and its agent's name: that agent starts from a copy of
+/// The command sessions are chosen in prints a session's id and its agent's name: that agent starts from a copy of
 /// it, though there are others, with none mentioned. Later messages in the thread don't ask again.
 #[test]
 fn session_command_says_which_session_and_agent_to_start() {
@@ -592,7 +595,7 @@ fn choosing_no_session_leaves_the_comment_in_its_box() {
 #[test]
 fn a_session_command_that_goes_wrong_says_so() {
     for (prints, status, why) in [
-        ("", 3, "session-command failed"),
+        ("", 3, "pick failed"),
         ("abc-123", 0, "agent's name after the session's id"),
         ("abc-123 codex", 0, "codex isn't one of"),
         ("a b c d", 0, "is not a session"),
@@ -657,7 +660,7 @@ if [ -f .git/live-fails ]; then echo "$1 isn't open" >&2; exit 1; fi
 printf '%s\n' '{"type":"progress","body":"Looking."}' '{"type":"reply","body":"It is live."}'
 "#;
 
-/// Have `session-command` print the open session of `agent`'s, and set the command that sends to it.
+/// Have the command sessions are chosen in print the open session of `agent`'s, and set the command that sends to it.
 fn with_live_session(ctx: &mut TestContext, agent: &str) {
     with_session_command(ctx, &format!("one {agent} live"), 0);
     fs::write(ctx.dir.join(".git/live.sh"), LIVE).unwrap();
@@ -833,4 +836,122 @@ fn the_box_shows_no_mention_key_when_nothing_is_sent() {
         assert!(screen.contains("hello"), "{screen}");
         assert!(!screen.contains("hello@"), "{screen}");
     }
+}
+
+/// Have sessions chosen in the pipeline app `sessions`, which lists a session of claude's, one of
+/// agy's that is open, and a new one of each.
+fn with_session_app(ctx: &mut TestContext) {
+    let rows = [
+        ("New claude session", "new", "claude", ""),
+        ("New agy session", "new", "agy", ""),
+        ("fixing the parser", "abc-123", "claude", ""),
+        ("naming things", "one", "agy", "live"),
+    ]
+    .map(|(display, session, agent, live)| {
+        serde_json::json!({"display": display, "session": session, "agent": agent, "live": live})
+            .to_string()
+    })
+    .join("\n");
+    fs::write(ctx.dir.join(".git/sessions"), rows).unwrap();
+    let general = &mut ctx.config().general;
+    general.apps.insert(
+        "sessions".to_owned(),
+        [
+            ("pipeline", "cat .git/sessions"),
+            ("items", "json"),
+            ("enter", "choose {session} {agent} {live}"),
+            ("alt+c", "choose {session} {agent}"),
+        ]
+        .map(|(part, value)| (part.to_owned(), value.to_owned()))
+        .into(),
+    );
+    general.choose_session = Some("sessions".to_owned());
+}
+
+/// `choose-session` can be a pipeline app: it opens over the comment, and the agent starts from
+/// what is chosen in it, with the screen it opened over back in view.
+#[test]
+fn a_session_is_chosen_in_a_pipeline_app() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    with_session_app(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@parser<enter>"));
+
+    assert!(
+        ctx.frames().iter().any(|f| f.contains("fixing the parser")),
+        "the pipeline app was not drawn"
+    );
+    assert_eq!(sent(&ctx)[1]["method"], "session/fork");
+    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "abc-123");
+    assert_eq!(comments(&ctx)[1]["agent"], "claude");
+    assert_eq!(app.state.chosen, None);
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("It is fine."), "{screen}");
+}
+
+/// A row can be a new session, chosen as any other is.
+#[test]
+fn a_new_session_is_a_row_of_the_pipeline_app() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    with_session_app(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@<down><enter>"));
+
+    assert_eq!(methods(&ctx)[1], "session/new");
+    assert_eq!(comments(&ctx)[1]["agent"], "agy");
+}
+
+/// Leaving the pipeline app sends nothing, and the comment is still in its box, to go on with.
+#[test]
+fn leaving_the_pipeline_app_leaves_the_comment_in_its_box() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    with_session_app(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@pars<esc> there"));
+
+    assert_eq!(box_text(&app).as_deref(), Some("hello there"));
+    assert!(sent(&ctx).is_empty());
+    assert!(!app.state.quit);
+}
+
+/// What is wrong with what is chosen is said over the comment, still in its box.
+#[test]
+fn a_session_chosen_of_another_agent_than_the_one_mentioned_is_refused() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    with_session_app(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>i@agy hello@@parser<enter>"));
+
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("the message is for agy"), "{screen}");
+    assert_eq!(box_text(&app).as_deref(), Some("@agy hello"));
+    assert!(sent(&ctx).is_empty());
+}
+
+/// `choose-session` is one of the person's pipeline apps or commands.
+#[test]
+fn choose_session_that_is_neither_an_app_nor_a_command_says_so() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    ctx.config().general.choose_session = Some("nonesuch".to_owned());
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
+
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("nonesuch"), "{screen}");
+    assert_eq!(box_text(&app).as_deref(), Some("hello"));
 }
