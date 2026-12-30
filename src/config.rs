@@ -197,6 +197,10 @@ pub struct GeneralConfig {
     /// The app a session is chosen in when delta tui starts an agent, in place of typing its id.
     #[serde(default)]
     pub session_app: Option<String>,
+    /// A shell command that sends its stdin to an agent's session that is open elsewhere, as in a
+    /// terminal, and writes its progress and reply as `send_message_command` does.
+    #[serde(default)]
+    pub live_session_command: Option<String>,
     /// Named prompts for agents, offered by `@@` and bindable via `feature-key`. A value starting
     /// with `@` reads the prompt from that file path at send time.
     #[serde(default)]

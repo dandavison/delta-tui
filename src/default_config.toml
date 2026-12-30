@@ -235,6 +235,14 @@ agents = {}
 # agent to start; without it, the message has to mention one:
 #   session_app = "sessions"
 
+# A shell command that sends a message to a session chosen in `session_app` that is
+# open elsewhere, as in a terminal, rather than to a copy of it. It is run as
+# `send_message_command` is, with the message on stdin, and its output is read as
+# that command's is. `{agent}` and `{session}` are filled in, quoted for the shell,
+# with the agent's name and the session's id. Later messages in the thread go to the
+# same session. `ctrl+c` stops the command, not the agent. e.g.:
+#   live_session_command = "agent sessions tell {agent}:{session}"
+
 # Shell commands, by a fenced code block's language, that turn the block into an
 # image drawn in its place in a markdown file's view or a comment, when
 # `inline_images` is on and `toggle_image` is pressed on the block, or on the
@@ -337,7 +345,8 @@ confirm_discard = "line"
 #              GitHub PR out and opens its review, `run <command>` runs a shell command, and
 #              `choose <value>` closes the pipeline app and gives the value to what opened it to
 #              choose something: `session_app`, for which it is `<session> <agent>`, the id of a
-#              session, or `new`, and the name of the agent to start from it. A value without a
+#              session, or `new`, and the name of the agent to start from it, then `live` to
+#              send the message to the session itself, with `live_session_command`. A value without a
 #              field needs no item. And
 #              `op replace` replaces the matches of an rg command in the files of the rows
 #              listed with what is typed. enter does its action once the list is the line's

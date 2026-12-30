@@ -689,3 +689,130 @@ fn a_started_agent_at_work_doesnt_take_another_threads_message() {
     });
     fs::write(ctx.dir.join(".git/release"), "").unwrap();
 }
+
+/// A stand-in for the command that sends to an open session: it logs its arguments and what it is
+/// sent, and answers.
+const LIVE: &str = r#"
+printf '%s\n' "$1" >> .git/live-args
+cat >> .git/live-sent
+if [ -f .git/live-fails ]; then echo "$1 isn't open" >&2; exit 1; fi
+printf '%s\n' '{"type":"progress","body":"Looking."}' '{"type":"reply","body":"It is live."}'
+"#;
+
+/// Have enter in the session app choose the live session, and alt+c a copy of it.
+fn with_live_sessions(ctx: &mut TestContext) {
+    with_sessions_app(ctx);
+    fs::write(ctx.dir.join(".git/live.sh"), LIVE).unwrap();
+    let general = &mut ctx.config().general;
+    general.live_session_command = Some("sh .git/live.sh {agent}:{session}".to_owned());
+    let app = general.apps.get_mut("sessions").unwrap();
+    app.insert("enter".to_owned(), "choose {id} {agent} live".to_owned());
+    app.insert("alt+c".to_owned(), "choose {id} {agent}".to_owned());
+}
+
+fn read(ctx: &TestContext, file: &str) -> String {
+    fs::read_to_string(ctx.dir.join(".git").join(file)).unwrap_or_default()
+}
+
+/// A live session is sent the comment, with what it is on, as a person would write it: nothing in
+/// it is an instruction on how to answer. Its answer is the reply, and later messages in the
+/// thread go to it too, with only what is new.
+#[test]
+fn a_message_goes_to_a_live_session() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    with_live_sessions(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>iis this right?@@<enter>"));
+
+    assert_eq!(read(&ctx, "live-args"), "agy:one-agy\n");
+    assert_eq!(
+        read(&ctx, "live-sent"),
+        "Comment on lines.txt:2\n\n> new\n\nis this right?\n"
+    );
+    assert_eq!(comments(&ctx)[1]["body"], "It is live.");
+    assert_eq!(comments(&ctx)[1]["agent"], "agy");
+    assert!(sent(&ctx).is_empty(), "an agent was started");
+
+    fs::remove_file(ctx.dir.join(".git/live-sent")).unwrap();
+    ctx.update(&mut app, keys("/right<enter>@and now?<enter>"));
+
+    assert_eq!(read(&ctx, "live-args"), "agy:one-agy\nagy:one-agy\n");
+    let sent = read(&ctx, "live-sent");
+    assert_eq!(sent, "Comment on lines.txt:2\n\n> new\n\nand now?\n");
+    assert_eq!(comments(&ctx).len(), 3);
+}
+
+/// A reply written in the thread, then sent, is what the live session is told.
+#[test]
+fn a_reply_in_the_thread_is_sent_to_its_live_session() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_live_sessions(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>iis this right?@@<enter>"));
+    fs::remove_file(ctx.dir.join(".git/live-sent")).unwrap();
+
+    ctx.update(&mut app, keys("/right<enter>iare you sure?@@"));
+
+    let sent = read(&ctx, "live-sent");
+    assert!(sent.ends_with("\n\nare you sure?\n"), "{sent}");
+    assert!(!sent.contains("is this right?"), "{sent}");
+}
+
+/// Another key chooses a copy of the same session.
+#[test]
+fn a_copy_of_a_live_session_can_be_chosen() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_live_sessions(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@<alt+c>"));
+
+    assert_eq!(methods(&ctx)[1], "session/fork");
+    assert_eq!(read(&ctx, "live-args"), "");
+}
+
+#[test]
+fn a_live_session_that_cant_be_reached_says_why() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_live_sessions(&mut ctx);
+    fs::write(ctx.dir.join(".git/live-fails"), "").unwrap();
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@<enter>"));
+
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("claude:one-claude isn't open"), "{screen}");
+    assert!(!screen.contains("claude: working"), "{screen}");
+    assert_eq!(comments(&ctx).len(), 1);
+}
+
+/// A message about the whole review has its answer in the bottom bar.
+#[test]
+fn a_live_session_answers_a_message_about_the_review() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_live_sessions(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
+
+    ctx.update(&mut app, keys("gg@look at it<enter><enter>"));
+
+    let sent = read(&ctx, "live-sent");
+    assert!(
+        sent.contains("look at it") && sent.contains("hello"),
+        "{sent}"
+    );
+    assert!(!sent.contains("threads reply"), "{sent}");
+    let file = review_file(&ctx);
+    assert_eq!(file["messages"][0]["answer"]["body"], "It is live.");
+}
