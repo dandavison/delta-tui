@@ -1438,3 +1438,29 @@ fn a_result_far_down_a_long_file_does_not_hold_up_the_ui() {
     );
     assert!(cursor_row(&ctx).contains("the zzneedle line"));
 }
+
+/// Which features the user's config enables, which delta reads the config and loads its syntaxes
+/// to say, is asked only to render a preview, not each time delta tui looks for something new.
+#[test]
+fn the_config_is_not_read_again_while_nothing_is_rendered() {
+    let mut ctx = setup_clone!();
+    needles(&ctx);
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = std::sync::Arc::clone(&asked);
+    ctx.config().general.diff_renderer.enabled_features =
+        crate::config::EnabledFeatures::new(move |_| {
+            counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            vec![]
+        });
+    let mut app = init_with_git_grep(&mut ctx);
+    search(&mut ctx, &mut app, "zzneedle", 2);
+    ctx.wait_for_pipeline_app(&mut app, |pipeline_app| {
+        pipeline_app.preview_text().contains("the zzneedle line")
+    });
+    let before = asked.load(std::sync::atomic::Ordering::SeqCst);
+    assert!(before > 0);
+    for _ in 0..5 {
+        ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
+    }
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), before);
+}
