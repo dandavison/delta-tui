@@ -149,7 +149,7 @@ fn a_session_is_told_the_same_open_or_not() {
                     .replace(&dir, "")
                     .replace("Thread id: ", "\nThread id: ");
                 let lines = lines.lines().filter(|line| {
-                    !line.starts_with("Thread id: ") && !line.contains("(local-only, ")
+                    !line.starts_with("Thread id: ") && !line.starts_with("**CI** (")
                 });
                 lines.collect::<Vec<_>>().join("\n")
             })
@@ -431,7 +431,7 @@ fn a_message_about_the_review_starts_the_agent() {
     let prompt = &prompts(&ctx)[0];
     let dir = place(&ctx, "");
     let about = format!(
-        "review it\n\nAbout the review of local/feature into main in {}\n",
+        "review it\n\nAbout the review of feature into main in {}\n",
         dir.trim_end_matches('/')
     );
     assert!(prompt.starts_with(&about), "{prompt}");
@@ -802,7 +802,7 @@ fn messages_waiting_for_a_session_are_answered_in_order() {
     let asked: Vec<&str> = prompts(&ctx)[1..]
         .iter()
         .map(|prompt| {
-            let said = prompt.lines().nth(2).unwrap();
+            let said = prompt.lines().last().unwrap();
             *words.iter().find(|word| **word == said).expect(said)
         })
         .collect();

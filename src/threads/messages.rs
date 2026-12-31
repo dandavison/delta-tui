@@ -77,6 +77,26 @@ impl About {
         }
     }
 
+    /// The directory its files are in, if it has one.
+    fn dir(&self) -> Option<&Path> {
+        match self {
+            About::Workspace { root, .. } => Some(root),
+            About::Review { workdir, .. } => workdir.as_deref(),
+        }
+    }
+
+    /// The whole target, as an agent is told of it.
+    fn whole(&self) -> String {
+        let what = match self {
+            About::Workspace { .. } => "the workspace".to_owned(),
+            About::Review { head, base, .. } => format!("the review of {head} into {base}"),
+        };
+        match self.dir() {
+            Some(dir) => format!("{what} in {}", acp::from_home(dir)),
+            None => what,
+        }
+    }
+
     /// What `delta tui threads reply` is given for an agent's reply, which is local-only, and
     /// what a message says of it: a reply in a review is local-only only with `--local`.
     fn reply_flags(&self) -> (String, &'static str) {
@@ -86,9 +106,10 @@ impl About {
         }
     }
 
-    /// `message` as an agent is given it: who sent it about what, what it says, then `threads`, the
-    /// thread it is about, or every thread, as markdown, then how to `answer` it.
-    fn message_markdown(&self, message: &Message, threads: &str, answer: Answer) -> String {
+    /// `message` as an agent that listens is given it: who sent it about what, what it says, then `threads`, the
+    /// thread it is about, or every thread, as markdown, then how to answer it, with delta
+    /// tui's commands.
+    fn message_markdown(&self, message: &Message, threads: &str) -> String {
         let mut out = format!("{}\n\n{}\n", self.heading(message), message.body);
         let deleted = threads.is_empty() && message.thread.is_some();
         if deleted {
@@ -98,20 +119,7 @@ impl About {
         if deleted {
             return out;
         }
-        if matches!(answer, Answer::InBand(_)) && message.thread.is_some() {
-            out += "\nAnswer directly in your response; your answer will be posted as a reply in \
-                    this thread. Do not run `delta tui threads reply` or `delta tui threads \
-                    progress`.\n";
-            return out;
-        }
-        let mut agent = message.to.as_deref().unwrap_or("<your-name>").to_owned();
-        let started = match answer {
-            Answer::InBand(session) => {
-                agent += &format!(" --agent-session {}", shell_words::quote(&session));
-                true
-            }
-            Answer::Commands => false,
-        };
+        let agent = message.to.as_deref().unwrap_or("<your-name>");
         let flags = self.flags();
         let (reply_flags, local_only) = self.reply_flags();
         out += &match message.thread.as_deref() {
@@ -130,19 +138,6 @@ impl About {
                  <your reply>\n\
                  EOF\n\
                  ```\n"
-            ),
-            // Its progress and answer are read as it works.
-            None if started => format!(
-                "\nTo answer a comment, reply in its thread, with the reply on stdin:\n\n\
-                 ```sh\n\
-                 delta tui threads reply <thread-id> {reply_flags} --agent {agent} <<'EOF'\n\
-                 <your reply>\n\
-                 EOF\n\
-                 ```\n\
-                 \nGive the same `--agent` and `--agent-session` to `threads comment`. Your last \
-                 message is shown as your answer to this one, in the bottom bar, so keep it short. \
-                 Do not run `delta tui threads listen`, `delta tui threads progress`, or `delta tui \
-                 threads reply` with no thread id.\n"
             ),
             None => format!(
                 "\nWhile you work, show your progress in the bottom bar at each step, not only at \
@@ -348,25 +343,15 @@ impl Messages {
                         sent_to: to.clone(),
                         version,
                     };
-                    let dir = match &self.about {
-                        About::Workspace { root, .. } => root,
-                        About::Review { workdir, .. } => {
-                            workdir.as_ref().ok_or(Error::NoRepoWorkdir)?
-                        }
-                    };
-                    let typed = self.conversation_text(&message, line, &threads)?;
-                    let (about, threads) = (self.about.clone(), threads.clone());
+                    let dir = self.about.dir().ok_or(Error::NoRepoWorkdir)?;
+                    let prompt = self.prompt(&message, line, &threads)?;
                     let recorded = session.recorded();
                     let agent = acp::start(acp::Turn {
                         name: to.clone().unwrap_or_default(),
                         command,
-                        dir: dir.clone(),
+                        dir: dir.to_owned(),
                         session,
-                        typed,
-                        prompt: Box::new(move |session| {
-                            let answer = Answer::InBand(acp::recorded(session));
-                            about.message_markdown(&message, &threads, answer)
-                        }),
+                        prompt,
                     })
                     .map_err(Error::Threads)?;
                     started.push(StartedMessage {
@@ -403,19 +388,20 @@ impl Messages {
         Ok(started)
     }
 
-    /// `message` as the person would write it to a session of its agent's open elsewhere, which
-    /// shows it as theirs: what the thread is on, which is at `line` now if it is on one, then what
-    /// has been said in it since the agent last wrote, and `message`'s own words. `threads` are
-    /// every thread, for a message about the whole target.
-    fn conversation_text(
-        &self,
-        message: &Message,
-        line: Option<u32>,
-        threads: &str,
-    ) -> Res<String> {
+    /// What an agent delta tui sends `message` to is told: what the person would write in its session,
+    /// which is all a session open in a terminal should show. It says what the thread is on, which is
+    /// at `line` now if it is on one, then what has been said in it since the agent last wrote, and
+    /// `message`'s own words. `threads` are every thread, for a message about the whole target.
+    ///
+    /// It says nothing of delta or of how to answer: the agent replies as it does to anyone, and
+    /// delta puts the reply in the thread.
+    fn prompt(&self, message: &Message, line: Option<u32>, threads: &str) -> Res<String> {
         let words = without_mentions(&message.body);
         let Some(id) = &message.thread else {
-            return Ok(format!("{words}\n{threads}"));
+            return Ok(format!(
+                "{words}\n\nAbout {}\n{threads}",
+                self.about.whole()
+            ));
         };
         let stored = self.read()?;
         let thread =
@@ -424,9 +410,18 @@ impl Messages {
             })?;
         let anchor = &thread.anchor;
         let commit = commit_of(thread).map(|oid| oid[..oid.len().min(7)].to_owned());
-        let in_commit = match (&self.about, &commit) {
-            (About::Workspace { .. }, Some(commit)) => format!(" in commit {commit}"),
-            _ => String::new(),
+        let in_commit = match &self.about {
+            About::Workspace { .. } => commit.clone(),
+            About::Review { workdir, .. } => message
+                .version
+                .map(|version| version.head)
+                .filter(|head| checked_out(workdir.as_deref()) != Some(*head))
+                .map(|head| head.to_string()[..7].to_owned()),
+        }
+        .map_or(String::new(), |commit| format!(" in commit {commit}"));
+        let path = || match self.about.dir() {
+            Some(dir) => acp::from_home(&dir.join(&anchor.path)),
+            None => anchor.path.clone(),
         };
         let on = match (thread.subject, commit) {
             (Subject::Line, _) => {
@@ -439,13 +434,13 @@ impl Messages {
                     Side::Old => " (removed)",
                     Side::New => "",
                 };
-                format!("{}:{lines}{removed}{in_commit}", anchor.path)
+                format!("{}:{lines}{removed}{in_commit}", path())
             }
-            (Subject::File, _) => format!("{}{in_commit}", anchor.path),
+            (Subject::File, _) => format!("{}{in_commit}", path()),
             (Subject::Commit, Some(commit)) => format!("commit {commit}"),
             (Subject::PrBody, _) => "the PR's description".to_owned(),
             (Subject::Walkthrough, _) => "the walkthrough".to_owned(),
-            (Subject::Review | Subject::Commit, _) => self.about.name().to_owned(),
+            (Subject::Review | Subject::Commit, _) => self.about.whole(),
         };
         let mut out = format!("Comment on {on}\n");
         if !anchor.text.is_empty() {
@@ -512,8 +507,7 @@ impl Messages {
 
     /// `message` as `delta tui threads listen` prints it (see [`About::message_markdown`]).
     pub fn message_markdown(&self, message: &Message, threads: &str) -> String {
-        self.about
-            .message_markdown(message, threads, Answer::Commands)
+        self.about.message_markdown(message, threads)
     }
 
     /// The agents connected: listening for messages about the target, or working on one.
@@ -957,6 +951,12 @@ fn commit_of(thread: &StoredThread) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The commit checked out in the worktree `dir`.
+fn checked_out(dir: Option<&Path>) -> Option<git2::Oid> {
+    let repo = git2::Repository::open(dir?).ok()?;
+    repo.head().ok()?.target()
+}
+
 /// For a message about a review, the commits the review's diff was of when it was sent.
 fn version_of(message: &StoredMessage) -> Res<Option<Version>> {
     if message.commit.is_empty() && message.merge_base.is_empty() {
@@ -1261,15 +1261,6 @@ pub(crate) fn which_agent<'a>(names: impl IntoIterator<Item = &'a str>) -> Error
         "Couldn't send: start the message with {} or {last}, as several agents could answer it",
         rest.join(", ")
     ))
-}
-
-/// How an agent is told to answer a message.
-enum Answer {
-    /// With delta tui's commands, as an agent that listens does.
-    Commands,
-    /// By what it says, which is read as it runs, as an agent delta tui started does. This is its
-    /// session, as its comments record it.
-    InBand(String),
 }
 
 /// What is shown for a message that waits for its agent.

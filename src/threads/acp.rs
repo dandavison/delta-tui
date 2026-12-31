@@ -92,11 +92,8 @@ pub(crate) struct Turn {
     /// The directory it works in.
     pub dir: PathBuf,
     pub session: Session,
-    /// What it is told, given its session's id.
-    pub prompt: Box<dyn FnOnce(&str) -> String + Send>,
-    /// What it is told in its place if its session is open in a terminal, which shows it as the
-    /// person's own words.
-    pub typed: String,
+    /// What it is told.
+    pub prompt: String,
 }
 
 /// How often progress is sent on at most, as each is written to the database.
@@ -162,11 +159,16 @@ impl Listed {
 
     /// The directory it was started in, from the home directory.
     pub fn short_dir(&self) -> String {
-        let home = etcetera::home_dir().unwrap_or_default();
-        match Path::new(&self.dir).strip_prefix(home) {
-            Ok(rest) => format!("~/{}", rest.display()),
-            Err(_) => self.dir.clone(),
-        }
+        from_home(Path::new(&self.dir))
+    }
+}
+
+/// `path`, from the home directory if it is in it.
+pub(crate) fn from_home(path: &Path) -> String {
+    let home = etcetera::home_dir().unwrap_or_default();
+    match path.strip_prefix(home) {
+        Ok(rest) => format!("~/{}", rest.display()),
+        Err(_) => path.display().to_string(),
     }
 }
 
@@ -459,7 +461,6 @@ impl Client {
             }
             params
         };
-        let mut open = false;
         let session = match &turn.session {
             Session::New => id_of(&self.request("session/new", place(None), ignore)?)?,
             Session::Chosen(id) | Session::Continued(id) => {
@@ -485,8 +486,7 @@ impl Client {
                 let resumed = self
                     .request(method, place(Some(id)), ignore)
                     .map_err(|e| e.or(instead))?;
-                open = resumed["_meta"][crate::open_session::OPEN] == true;
-                if open {
+                if resumed["_meta"][crate::open_session::OPEN] == true {
                     *held = Held {
                         place: None,
                         file: None,
@@ -499,15 +499,11 @@ impl Client {
             held.file = Some(hold(&session, None, cancelled, events)?);
         }
         let _ = events.send(AgentEvent::Session(session.clone()));
-        let prompt = match open {
-            true => turn.typed,
-            false => (turn.prompt)(&session),
-        };
         let mut said = Said::default();
         let mut sent: Option<(Instant, String)> = None;
         let ended = self.request(
             "session/prompt",
-            json!({"sessionId": session, "prompt": [{"type": "text", "text": prompt}]}),
+            json!({"sessionId": session, "prompt": [{"type": "text", "text": turn.prompt}]}),
             &mut |update| {
                 said.take(update);
                 if sent

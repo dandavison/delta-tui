@@ -32,9 +32,8 @@ use std::{
 };
 
 /// What is in the `_meta` of the answer to resuming or loading a session if it is open in another
-/// program, which shows a message as the person's own words: it is to be given only what they
-/// would type there. In a list of sessions, each that is open has it, and in the `data` of an
-/// error, that it is about a session open in another program.
+/// program, which takes messages when it can, so that they need not wait their turn. In a list of
+/// sessions, each that is open has it, and in the `data` of an error, that it says what to do.
 pub(crate) const OPEN: &str = "delta-tui/open";
 
 /// The agents whose sessions can be found.
