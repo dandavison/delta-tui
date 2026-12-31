@@ -1060,9 +1060,62 @@ fn an_app_that_needs_what_is_chosen_in_another_says_so_by_itself() {
     assert_eq!(box_text(&app).as_deref(), Some("hello"));
 }
 
-/// Only pipeline apps compose, and what is wrong is said on startup.
+/// A command after a pipeline app is given what is chosen in it, and what it prints is the choice,
+/// so that only the one app is seen.
 #[test]
-fn choose_session_composes_only_pipeline_apps() {
+fn a_command_turns_what_is_chosen_in_a_pipeline_app_into_the_session() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_composed_apps(&mut ctx);
+    let general = &mut ctx.config().general;
+    general.commands.insert(
+        "session-of".to_owned(),
+        "echo {chosen} >> .git/given && test {chosen} != gone && echo xyz claude".to_owned(),
+    );
+    general.choose_session = Some("projects | session-of".to_owned());
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@big<enter>"));
+
+    assert_eq!(read(&ctx, "given"), "big one\n");
+    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "xyz");
+
+    // One that fails says so over the app, still open to choose another in.
+    ctx.update(&mut app, keys("gg/added<enter>imore@@gone<enter>"));
+    assert_eq!(read(&ctx, "given"), "big one\ngone\n");
+    assert!(
+        ctx.frames().iter().any(|f| f.contains("session-of")),
+        "nothing was said"
+    );
+    assert_eq!(box_text(&app).as_deref(), Some("more"));
+}
+
+/// An app can come after a command, listing for what the command prints.
+#[test]
+fn pipeline_apps_and_commands_compose_in_any_number() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_composed_apps(&mut ctx);
+    let general = &mut ctx.config().general;
+    for (name, command) in [
+        ("other", "test {chosen} = small && echo big one"),
+        ("same", "printf '%s\\n' {chosen}"),
+    ] {
+        general.commands.insert(name.to_owned(), command.to_owned());
+    }
+    general.choose_session = Some("projects | other | sessions-in | same".to_owned());
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@small<enter><enter>"));
+
+    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "bbb");
+}
+
+/// The first of several is a pipeline app, and what is wrong is said on startup.
+#[test]
+fn choose_session_says_what_it_cannot_compose() {
     let config = |value: &str| {
         crate::config::configured_with(
             "",
@@ -1077,7 +1130,8 @@ fn choose_session_composes_only_pipeline_apps() {
     };
     assert_eq!(config("a | a"), "");
     assert_eq!(config("pick"), "");
-    for (value, wrong) in [("a | pick", "'pick'"), ("a | b", "'b'"), ("a |", "''")] {
+    assert_eq!(config("a | pick"), "");
+    for (value, wrong) in [("pick | a", "'pick'"), ("a | b", "'b'"), ("a |", "''")] {
         let said = config(value);
         assert!(said.contains(wrong), "{value}: {said}");
     }
