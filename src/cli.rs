@@ -155,6 +155,17 @@ pub enum Commands {
         #[command(subcommand)]
         command: ReviewCommand,
     },
+    /// Be an agent whose sessions can be open in a terminal, for the setting `agent`:
+    ///     agent = claude delta tui acp claude -- claude-agent-acp
+    /// It speaks the Agent Client Protocol on stdin and stdout. A message to a session that is open
+    /// in tmux or Rex is pasted there, and the answer read from its transcript. Any other is
+    /// answered by the command after `--`, the agent's own.
+    #[clap(verbatim_doc_comment)]
+    Acp {
+        agent: crate::open_session::Agent,
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
     /// Search with rg: `delta tui rg <pattern>` opens search with this command.
     #[command(disable_help_flag = true)]
     Rg {

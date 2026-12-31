@@ -83,6 +83,9 @@ pub(crate) struct Turn {
     pub session: Session,
     /// What it is told, given its session's id.
     pub prompt: Box<dyn FnOnce(&str) -> String + Send>,
+    /// What it is told in its place if its session is open in a terminal, which shows it as the
+    /// person's own words.
+    pub typed: String,
 }
 
 /// How often progress is sent on at most, as each is written to the database.
@@ -214,6 +217,7 @@ impl Client {
             }
             params
         };
+        let mut in_terminal = false;
         let session = match &turn.session {
             Session::Live(_) => unreachable!("live-session-command sends to it"),
             Session::New => id_of(&self.request("session/new", place(None), ignore)?)?,
@@ -247,13 +251,18 @@ impl Client {
                         "it can't continue a session. {instead}"
                     )));
                 };
-                self.request(method, place(Some(id)), ignore)
+                let resumed = self
+                    .request(method, place(Some(id)), ignore)
                     .map_err(|e| e.because(&format!("it couldn't continue {which}. {instead}")))?;
+                in_terminal = resumed["_meta"][crate::open_session::IN_TERMINAL] == true;
                 id.clone()
             }
         };
         let _ = events.send(MessageStreamEvent::Session(session.clone()));
-        let prompt = (turn.prompt)(&session);
+        let prompt = match in_terminal {
+            true => turn.typed,
+            false => (turn.prompt)(&session),
+        };
         let mut said = Said::default();
         let mut sent: Option<(Instant, String)> = None;
         let ended = self.request(

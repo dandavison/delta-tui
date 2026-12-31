@@ -397,12 +397,14 @@ impl Messages {
                             (spawned, Some(session))
                         }
                         Run::Agent(command, session) => {
+                            let typed = self.conversation_text(&message, line, &threads)?;
                             let (about, threads) = (self.about.clone(), threads.clone());
                             let spawned = acp::start(acp::Turn {
                                 name: message.to.clone().unwrap_or_default(),
                                 command,
                                 dir: dir.clone(),
                                 session: session.clone(),
+                                typed,
                                 prompt: Box::new(move |session| {
                                     let session = Some(acp::recorded(session));
                                     let answer = Answer::InBand { session };

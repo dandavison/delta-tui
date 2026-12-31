@@ -24,6 +24,7 @@ mod item_data;
 mod items;
 mod key_parser;
 mod menu;
+mod open_session;
 mod ops;
 mod picker;
 mod pr;
@@ -189,6 +190,9 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
             &mut io::stdout(),
         )?;
         return Ok(0);
+    }
+    if let Some(cli::Commands::Acp { agent, command }) = &args.command {
+        return open_session::run(*agent, command);
     }
     // An app opened alone may be run for what is chosen in it, as fzf is.
     let captured = match args.app.is_some() && !io::stdout().is_terminal() {
