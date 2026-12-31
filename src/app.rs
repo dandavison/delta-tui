@@ -673,7 +673,14 @@ impl App {
             if let Some(threads) = self.screen().threads().cloned() {
                 crate::ops::pr::say_where_reply_goes(self, &threads);
             }
-            let rebuilt = self.screen_mut().refresh();
+            // The status screen has rows of agents too, which are not its threads'.
+            let screen = self.screen_mut();
+            let rebuilt = if screen.is_status {
+                screen.refresh()
+            } else {
+                screen.redecorate();
+                Ok(())
+            };
             self.handle_result(rebuilt)?;
             self.stage_redraw();
         }
