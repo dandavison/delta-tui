@@ -303,6 +303,8 @@ pub(crate) struct Screen {
     /// The threads shown among the rows (a workspace's or a review's), added to the rows each
     /// time they are built (see [`crate::threads::OpenThreads::decorate`]).
     threads: Option<Rc<crate::threads::OpenThreads>>,
+    /// The id of the one thread shown, after the rows, on a screen of that thread alone.
+    alone: Option<String>,
     /// For the file view, the file it shows whole, by its path.
     pub(crate) file: Option<String>,
     /// While threads are shown, the rows as built, before the threads were added, so that they
@@ -367,6 +369,7 @@ impl Screen {
             unfolded: HashSet::new(),
             search: None,
             threads,
+            alone: None,
             file: None,
             undecorated: vec![],
             pipeline_app: None,
@@ -386,6 +389,29 @@ impl Screen {
             .unwrap_or(0);
 
         Ok(screen)
+    }
+
+    /// A screen of the thread `id` of `threads` alone, after the rows `refresh_items` builds.
+    pub(crate) fn of_thread(
+        params: RenderParams,
+        threads: Rc<crate::threads::OpenThreads>,
+        id: String,
+        refresh_items: RefreshItems,
+    ) -> Res<Self> {
+        let mut screen = Self::new(params, refresh_items)?;
+        screen.alone = Some(id);
+        screen.undecorated = std::mem::take(&mut screen.items);
+        screen.threads = Some(threads);
+        screen.redecorate();
+        Ok(screen)
+    }
+
+    /// `items` with `threads` added to them.
+    fn decorated(&self, threads: &crate::threads::OpenThreads, items: Vec<Item>) -> Vec<Item> {
+        match &self.alone {
+            Some(id) => threads.decorate_alone(id, &self.render_params(), items),
+            None => threads.decorate(&self.render_params(), items),
+        }
     }
 
     /// The threads shown among the rows.
@@ -1430,7 +1456,7 @@ impl Screen {
         } else {
             None
         };
-        let items = threads.decorate(&self.render_params(), self.undecorated.clone());
+        let items = self.decorated(&threads, self.undecorated.clone());
         self.install_items(items);
         if let Some((base, offset, fallback_ids)) = was_anchor {
             if let Some((base_id, base_unselectable, delta)) = base
@@ -1503,7 +1529,7 @@ impl Screen {
         let items = match &self.threads {
             Some(threads) => {
                 self.undecorated = items.clone();
-                threads.decorate(&self.render_params(), items)
+                self.decorated(&Rc::clone(threads), items)
             }
             None => items,
         };

@@ -180,6 +180,52 @@ impl OpenThreads {
         with_threads(items, self, &options, params, dir)
     }
 
+    /// Add the thread `id` alone after `items`, with the comment being written in it, if one is.
+    pub(crate) fn decorate_alone(
+        &self,
+        id: &str,
+        params: &crate::items::RenderParams,
+        mut items: Vec<Item>,
+    ) -> Vec<Item> {
+        let dir = self.dir();
+        let options = crate::ops::pr::comment_options(self, &params.config, dir, &params.features);
+        let threads = self.threads.borrow();
+        let Some(thread) = threads.iter().find(|thread| thread.id == id) else {
+            return vec![heading_row(
+                "This thread was deleted".to_owned(),
+                Style::from(&params.config.style.pr_summary),
+            )];
+        };
+        let now = self
+            .now
+            .get()
+            .unwrap_or_else(|| chrono::Local::now().fixed_offset());
+        let pulses = pulses(&threads, &self.working.borrow(), now, options.pulse_timeout);
+        let pulse = pulses.get(id);
+        self.pulsing.set(pulse.is_some());
+        let mut md = MarkdownContext::new(params, &self.markdown_cache, dir);
+        let mut editor = self.editor.borrow_mut();
+        let in_thread = editor.as_mut().filter(|editor| is_in(editor, id));
+        items.extend(thread_rows(
+            thread,
+            0,
+            true,
+            self.pr()
+                .is_some_and(|p| p.unpushable.borrow().contains(id)),
+            Panel {
+                column: 0,
+                width: params.width(),
+            },
+            &options,
+            &decoration(&options, pulse),
+            pulse.is_some(),
+            in_thread,
+            &mut md,
+            false,
+        ));
+        items
+    }
+
     /// Attach a workspace's commit threads to the commits of `items` they are about, if those
     /// are not the commits they were attached to last.
     fn attach_commit_threads(&self, items: &[Item], dir: &std::path::Path) {
@@ -225,6 +271,29 @@ impl OpenThreads {
     }
 }
 
+/// What is drawn around a thread, as far into its `pulse` as it is, if it is pulsing.
+fn decoration(options: &CommentOptions, pulse: Option<&f64>) -> DecorationStyle {
+    match pulse {
+        Some(&amount) => DecorationStyle {
+            style: mix(
+                options.decoration.style,
+                options.decoration.style.patch(options.pulse),
+                amount,
+            ),
+            ..options.decoration
+        },
+        None => options.decoration,
+    }
+}
+
+/// Whether what is written in `editor` is a reply in the thread `id`, or an edit of a comment in it.
+fn is_in(editor: &CommentEditor, id: &str) -> bool {
+    matches!(
+        &editor.target,
+        EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } if thread_id == id
+    )
+}
+
 fn with_threads(
     items: Vec<Item>,
     pr: &OpenThreads,
@@ -253,17 +322,7 @@ fn with_threads(
             && now - m.since < options.pulse_timeout
     });
     pr.pulsing.set(!pulses.is_empty() || pr_pulsing);
-    let decoration = |thread: &Thread| match pulses.get(&thread.id) {
-        Some(&amount) => DecorationStyle {
-            style: mix(
-                options.decoration.style,
-                options.decoration.style.patch(options.pulse),
-                amount,
-            ),
-            ..options.decoration
-        },
-        None => options.decoration,
-    };
+    let decoration = |thread: &Thread| decoration(options, pulses.get(&thread.id));
     let mut editor = pr.editor.borrow_mut();
     let editor_path = match editor.as_ref().map(|editor| &editor.target) {
         Some(
@@ -1759,6 +1818,77 @@ pub(crate) fn thread_view(
         });
     }
     items
+}
+
+/// A screen of the thread `id` of `threads` alone, for one with nowhere to be shown: where it was,
+/// the lines it was written on, as recorded with it, and the thread.
+pub(crate) fn thread_alone(
+    params: crate::items::RenderParams,
+    threads: &Rc<OpenThreads>,
+    id: &str,
+) -> crate::Res<super::Screen> {
+    let (of, thread_id) = (Rc::clone(threads), id.to_owned());
+    super::Screen::of_thread(
+        params,
+        Rc::clone(threads),
+        id.to_owned(),
+        Box::new(move |params| {
+            let threads = of.threads.borrow();
+            let Some(thread) = threads.iter().find(|thread| thread.id == thread_id) else {
+                return Ok(vec![]);
+            };
+            let mut items = vec![heading_row(
+                place(thread, None, None),
+                Style::from(&params.config.style.pr_summary),
+            )];
+            let stored = of.of.messages().read()?.threads;
+            if let Some(stored) = stored.iter().find(|stored| stored.id == thread_id) {
+                items.extend(quote_rows(&stored.anchor));
+            }
+            Ok(items)
+        }),
+    )
+}
+
+/// The lines a thread was written on, as its `anchor` has them, with their numbers then, and those
+/// around them dimmed; none for a thread not on lines.
+fn quote_rows(anchor: &crate::threads::store::Anchor) -> Vec<Item> {
+    if anchor.text.is_empty() {
+        return vec![];
+    }
+    let first = anchor.start_line.unwrap_or(anchor.line) as usize;
+    let dim = Style {
+        add_modifier: Modifier::DIM,
+        ..Default::default()
+    };
+    let lines = anchor
+        .before
+        .iter()
+        .map(|line| (line, dim))
+        .chain(anchor.text.iter().map(|line| (line, Style::default())))
+        .chain(anchor.after.iter().map(|line| (line, dim)));
+    let start = first.saturating_sub(anchor.before.len());
+    lines
+        .enumerate()
+        .map(|(i, (line, style))| Item {
+            id: hash(("thread_quote", i)),
+            unselectable: true,
+            rendered: Some(Rc::new(
+                vec![(format!("{:>4} │ {line}", start + i), style)].into(),
+            )),
+            ..Default::default()
+        })
+        .collect()
+}
+
+/// A row that can't be selected, saying `text`.
+fn heading_row(text: String, style: Style) -> Item {
+    Item {
+        id: hash(("thread_heading", &text)),
+        unselectable: true,
+        rendered: Some(Rc::new(vec![(text, style)].into())),
+        ..Default::default()
+    }
 }
 
 /// What the thread view matches a thread by: its file, and each of its comments' author and text,

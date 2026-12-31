@@ -355,7 +355,8 @@ fn sync_fix_command(
 
 /// Show the threads of the PR on screen, or else of the current branch's, which is opened, in a
 /// view of their own, each as on the PR's screen, narrowed as words are typed to those that match
-/// them, and go to the one chosen in the PR's diff.
+/// them, and go to the one chosen in the PR's diff, or if it is not there, wherever it is (see
+/// [`go_to_thread`]).
 pub(crate) fn pr_threads() -> Option<Action> {
     Some(Rc::new(show_threads))
 }
@@ -463,14 +464,47 @@ fn show_threads(app: &mut App, term: &mut Term) -> Res<()> {
         app.display_error("No thread matches");
         return Ok(());
     };
-    let found = app.screen_mut().select_revealing(
-        |data| matches!(data, ItemData::ReviewThread { thread_id, .. } if *thread_id == chosen),
-    );
-    if !found {
-        return Err(Error::LocalPr(format!(
-            "Couldn't find thread {chosen} on the PR's screen"
-        )));
+    go_to_thread(app, term, &threads, &chosen)
+}
+
+/// Go to the thread `id` of `threads`, those of the screen in view: on that screen, or else, for a
+/// workspace's, in the file it is on, or else, as when its file is gone or is no longer in the
+/// review's diff, on a screen of its own.
+fn go_to_thread(app: &mut App, term: &mut Term, threads: &Rc<OpenThreads>, id: &str) -> Res<()> {
+    let select = |app: &mut App| {
+        app.screen_mut().select_revealing(
+            |data| matches!(data, ItemData::ReviewThread { thread_id, .. } if thread_id == id),
+        )
+    };
+    if select(app) {
+        return Ok(());
     }
+    let thread = threads
+        .threads
+        .borrow()
+        .iter()
+        .find(|thread| thread.id == id)
+        .cloned()
+        .ok_or_else(|| Error::Threads("The thread was deleted".to_owned()))?;
+    let on_file = matches!(
+        thread.subject,
+        crate::threads::Subject::Line | crate::threads::Subject::File
+    ) && thread.commit.is_none();
+    if threads.pr().is_none() && on_file && app.state.workspace_root()?.join(&thread.path).is_file()
+    {
+        let line = thread.line.map(|(_, line)| line);
+        open_file_view(app, term, thread.path.clone(), line)?;
+        if select(app) {
+            return Ok(());
+        }
+        app.state.screens.pop();
+    }
+    // It says where the thread was, if its file has gone since the threads were read.
+    threads.reread_threads()?;
+    let params = app.render_params(term.size().map_err(Error::Term)?);
+    let screen = screen::threads::thread_alone(params, threads, id)?;
+    app.state.screens.push(screen);
+    select(app);
     Ok(())
 }
 

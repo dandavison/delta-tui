@@ -24,6 +24,7 @@ fn with_thread_on_another_file(ctx: &mut TestContext) -> crate::app::App {
         &mut app,
         keys(".notes<enter>/hello<enter>iwhy hello<ctrl+s>"),
     );
+    let mut app = init_app(ctx);
     ctx.update(&mut app, keys(".other<enter>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("something else"), "{screen}");
@@ -83,11 +84,12 @@ fn a_thread_shown_alone_can_be_replied_to() {
     ctx.update(&mut app, keys("ihalf written"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("half written"), "{screen}");
-    ctx.update(&mut app, keys(" reply<ctrl+s>"));
+    ctx.update(&mut app, keys("<space>reply<ctrl+s>"));
     let screen = ctx.redact_buffer();
     assert!(screen.contains("half written reply"), "{screen}");
     assert!(screen.contains("why hello"), "{screen}");
 
+    drop(app);
     ctx.config().general.send_message_command = Some("cat >/dev/null; echo an answer".to_owned());
     let mut app = init_app(&mut ctx);
     ctx.update(&mut app, keys(".other<enter>"));
@@ -117,7 +119,10 @@ fn a_thread_on_a_file_no_longer_in_the_diff_is_shown_alone() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RR/added.txt<enter>iwhy add it<ctrl+s>"));
+    ctx.update(
+        &mut app,
+        keys("RR/added.txt<enter><down><down>iwhy add it<ctrl+s>"),
+    );
     let screen = ctx.redact_buffer();
     assert!(screen.contains("why add it"), "{screen}");
     run(&ctx.dir, &["git", "rm", "added.txt"]);
