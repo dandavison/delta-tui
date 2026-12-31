@@ -196,7 +196,7 @@ pub struct GeneralConfig {
     pub agents: BTreeMap<String, String>,
     /// The pipeline app or command, by its name, in which the person chooses the session an agent
     /// starts from, in place of typing its id: it gives the session's id and its agent's name. Or
-    /// pipeline apps to choose in one after another, with `|` between them (see [`chooser`]).
+    /// a pipeline app, and what comes after it, with `|` between them (see [`chooser`]).
     #[serde(default)]
     pub choose_session: Option<String>,
     /// A shell command that sends its stdin to an agent's session that is open elsewhere, as in a
@@ -1029,32 +1029,50 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
 /// What the person chooses something in.
 #[derive(Debug, PartialEq)]
 pub(crate) enum Chooser {
-    /// A command of theirs, by its name.
+    /// A command of theirs, by its name, given the terminal.
     Command(String),
-    /// Pipeline apps, by their names, one after another: each lists for what is chosen in the one
-    /// before, and what is chosen in the last is the choice.
-    Apps(Vec<String>),
+    /// Steps, one after another, the first a pipeline app. Each is given what comes of the one
+    /// before, and what comes of the last is the choice.
+    Steps(Vec<Step>),
 }
 
-/// What `choose-session` being `value` is, or what is wrong with it: a command, or pipeline apps
-/// with `|` between them.
+/// A step of a [`Chooser`], by its name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Step {
+    /// A pipeline app, which something is chosen in.
+    App(String),
+    /// A command, which turns what it is given into what it prints, with nothing to see.
+    Command(String),
+}
+
+/// What `choose-session` being `value` is, or what is wrong with it: a command, or a pipeline app
+/// followed by any number of pipeline apps and commands, with `|` between them.
 pub(crate) fn chooser(general: &GeneralConfig, value: &str) -> Result<Chooser, String> {
     let names: Vec<&str> = value.split('|').map(str::trim).collect();
-    if let [name] = names[..]
-        && general.commands.contains_key(name)
-    {
-        return Ok(Chooser::Command(name.to_owned()));
+    let alone = names.len() == 1;
+    let mut steps = vec![];
+    for name in names {
+        steps.push(if general.commands.contains_key(name) {
+            Step::Command(name.to_owned())
+        } else if general.apps.contains_key(name) {
+            Step::App(name.to_owned())
+        } else if alone {
+            return Err(format!(
+                "choose-session is '{name}', which is not one of your pipeline apps or commands"
+            ));
+        } else {
+            return Err(format!(
+                "choose-session is '{value}', but '{name}' is not one of your pipeline apps or \
+                 commands"
+            ));
+        });
     }
-    match names.iter().find(|name| !general.apps.contains_key(**name)) {
-        Some(name) if names.len() == 1 => Err(format!(
-            "choose-session is '{name}', which is not one of your pipeline apps or commands"
+    match &steps[0] {
+        Step::Command(name) if alone => Ok(Chooser::Command(name.clone())),
+        Step::Command(name) => Err(format!(
+            "choose-session is '{value}', but '{name}' is a command: put a pipeline app first"
         )),
-        Some(name) => Err(format!(
-            "choose-session is '{value}', but '{name}' is not one of your pipeline apps"
-        )),
-        None => Ok(Chooser::Apps(
-            names.into_iter().map(str::to_owned).collect(),
-        )),
+        Step::App(_) => Ok(Chooser::Steps(steps)),
     }
 }
 

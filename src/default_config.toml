@@ -232,9 +232,11 @@ agents = {}
 # Where you choose a session when delta tui starts an agent, in place of being asked
 # for the session's id: the name of a pipeline app, which opens over the screen, or
 # of a command from `commands`, such as one that runs fzf, which is given the
-# terminal. Pipeline apps with `|` between them, as `projects | sessions-in`, open one
-# after another: each lists for what is chosen in the one before, and closing it goes
-# back to that one. What is chosen, by a pipeline app's `choose` or printed by a command, is
+# terminal. A pipeline app can be followed by others, as `projects | sessions-in`: they
+# open one after another, each listing for what is chosen in the one before, and
+# closing one goes back to that. It can be followed by a command, as
+# `projects | session-of`, which turns what is chosen, its `{chosen}`, into what it
+# prints, with nothing more to choose. What is chosen, by a pipeline app's `choose` or printed by a command, is
 # the session's id, or `new`, then its agent's name, as `agent` gives it, which says
 # which agent to start; then `live` to send the message to the session itself, with
 # `live_session_command`, rather than to a copy. If nothing is chosen, nothing is
@@ -361,7 +363,7 @@ confirm_discard = "line"
 # `{name}` is filled in with the selected item's field of that name, quoted for the shell, so in
 # a command it must be outside quotes. An argument written `$(<command>)` is what the command
 # prints. Where one pipeline app is chosen in after another (`choose_session`), `{chosen}` is what
-# was chosen in the one before, in the pipeline and wherever a field is.
+# was chosen in the one before, or what a command between them made of it, in the pipeline and wherever a field is.
 # files and search are one kind of line started differently: files listing every file, to
 # filter; search searching with a query, starting as `.`, every line.
 

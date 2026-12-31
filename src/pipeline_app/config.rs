@@ -27,7 +27,7 @@ pub(crate) const PARTS: [&str; 6] = [
 
 /// The placeholder for what was chosen in the app before this one, where one is chosen in after
 /// another.
-const CHOSEN: &str = "chosen";
+pub(crate) const CHOSEN: &str = "chosen";
 
 #[derive(Clone, Debug)]
 pub(crate) struct PipelineAppConfig {

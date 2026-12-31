@@ -28,6 +28,7 @@ use crate::cli;
 use crate::cmd_log::CmdLog;
 use crate::cmd_log::CmdLogEntry;
 use crate::config::Config;
+use crate::config::{Chooser, Step};
 use crate::error::Error;
 use crate::feature_key::{FeatureKey, Named};
 use crate::file_watcher::FileWatcher;
@@ -1547,7 +1548,6 @@ impl App {
 
     /// What the person chooses in `chooser`, as `choose-session` is written, if anything.
     pub(crate) fn choose_in(&mut self, term: &mut Term, chooser: &str) -> Res<Option<String>> {
-        use crate::config::Chooser;
         match crate::config::chooser(&self.state.config.general, chooser)
             .map_err(Error::PipelineApp)?
         {
@@ -1555,18 +1555,20 @@ impl App {
                 Some(command) => self.run_to_choose(term, &name, &command),
                 None => Ok(None),
             },
-            Chooser::Apps(names) => self.asking(term, |app, term| app.choose_in_apps(term, &names)),
+            Chooser::Steps(steps) => {
+                self.asking(term, |app, term| app.choose_in_steps(term, &steps))
+            }
         }
     }
 
-    /// Open the pipeline app that is first of `names` over the screen in view, then each other over
-    /// the one before, given what is chosen in it, and wait until something is chosen in the last or
-    /// the first is closed. Closing another goes back to the one before. What is opened from one is
-    /// used meanwhile as it always is.
-    fn choose_in_apps(&mut self, term: &mut Term, names: &[String]) -> Res<Option<String>> {
+    /// Open the pipeline app that is first of `steps` over the screen in view, then each other over
+    /// the one before, given what is chosen in it, once the commands between have run on it. Wait
+    /// until something comes of the last step, or the first app is closed: closing another goes back
+    /// to the one before. What is opened from one is used meanwhile as it always is.
+    fn choose_in_steps(&mut self, term: &mut Term, steps: &[Step]) -> Res<Option<String>> {
         let under = self.state.screens.len();
-        let result = self.choose_in_each(term, names, under);
-        // They stay open until something is chosen in the last, and an error leaves them open, with
+        let result = self.choose_in_each(term, steps, under);
+        // The apps stay open until the last step is done, and an error leaves them open, with
         // nothing waiting for what is chosen.
         if self.state.screens.len() > under {
             self.state.screens.truncate(under);
@@ -1576,16 +1578,21 @@ impl App {
         result
     }
 
-    /// Choose in each of `names`, pipeline apps, as [`Self::choose_in_apps`] says, over the lowest
-    /// `under` screens, leaving them open once something is chosen in the last.
+    /// Go through `steps`, as [`Self::choose_in_steps`] says, over the lowest `under` screens,
+    /// leaving the apps open once something comes of the last.
     fn choose_in_each(
         &mut self,
         term: &mut Term,
-        names: &[String],
+        steps: &[Step],
         under: usize,
     ) -> Res<Option<String>> {
-        self.open_to_choose(term, &names[0], None)?;
+        // Of each app open, lowest first, the steps after it.
+        let mut after = match self.go_on(term, steps, None)? {
+            Next::App(rest) => vec![rest],
+            Next::Done(value) => return Ok(Some(value)),
+        };
         loop {
+            self.redraw_now(term)?;
             self.run_while(term, TICK, |app| {
                 app.state.chosen.is_none() && app.state.screens.len() > under
             })?;
@@ -1593,13 +1600,38 @@ impl App {
                 return Ok(None);
             };
             // It was chosen in the app on top, the last opened that is not closed.
-            let Some(next) = names.get(self.state.screens.len() - under) else {
-                return Ok(Some(chosen));
-            };
-            if let Err(error) = self.open_to_choose(term, next, Some(&chosen)) {
-                self.display_error(error.to_string());
+            after.truncate(self.state.screens.len() - under);
+            let rest = *after.last().expect("an app is open");
+            match self.go_on(term, rest, Some(chosen)) {
+                Ok(Next::Done(value)) => return Ok(Some(value)),
+                Ok(Next::App(rest)) => after.push(rest),
+                Err(error) => self.display_error(error.to_string()),
             }
         }
+    }
+
+    /// Take the first of `steps`, given what was `chosen`, if anything has been, and those after it,
+    /// as far as opening a pipeline app.
+    fn go_on<'a>(
+        &mut self,
+        term: &mut Term,
+        steps: &'a [Step],
+        chosen: Option<String>,
+    ) -> Res<Next<'a>> {
+        let mut value = chosen;
+        for (i, step) in steps.iter().enumerate() {
+            match step {
+                Step::App(name) => {
+                    self.open_to_choose(term, name, value.as_deref())?;
+                    return Ok(Next::App(&steps[i + 1..]));
+                }
+                Step::Command(name) => {
+                    let given = value.as_deref().unwrap_or_default();
+                    value = Some(crate::ops::command::turn(self, term, name, given)?);
+                }
+            }
+        }
+        Ok(Next::Done(value.unwrap_or_default()))
     }
 
     /// Open the pipeline app `name`, for what is chosen in it to be taken from
@@ -2221,6 +2253,14 @@ const RESIZE_RENDER_DELAY: Duration = Duration::from_millis(50);
 
 /// How long a transient flash message (such as a feature toggle) stays visible before clearing.
 const FLASH_DURATION: Duration = Duration::from_millis(500);
+
+/// How far going through the steps of a [`Chooser`] has got.
+enum Next<'a> {
+    /// A pipeline app is open, with these steps after it.
+    App(&'a [Step]),
+    /// The last step is done, and this came of it.
+    Done(String),
+}
 
 /// The longest the event loop waits for an event before it updates anyway.
 pub(crate) const TICK: Duration = Duration::from_millis(100);

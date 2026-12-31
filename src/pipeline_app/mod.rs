@@ -32,7 +32,8 @@ pub(crate) mod run;
 pub(crate) mod tree;
 mod typed_path;
 
-pub(crate) use keys::{handle_key, handle_mouse, paste};
+pub(crate) use config::CHOSEN;
+pub(crate) use keys::{handle_key, handle_mouse, paste, printed};
 use line::{Line, Parsed};
 use list::{Kind, List};
 use open::Chooser;

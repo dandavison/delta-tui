@@ -559,7 +559,7 @@ fn doing(action: &Action) -> String {
 }
 
 /// What `command`, run in `root` for the app `app`, prints, or what went wrong.
-fn printed(command: &str, root: &Path, app: &str) -> Result<String, String> {
+pub(crate) fn printed(command: &str, root: &Path, app: &str) -> Result<String, String> {
     let mut sh = Command::new("sh");
     sh.arg("-c").arg(command).current_dir(root);
     let output =
