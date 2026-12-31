@@ -75,7 +75,7 @@ Never replay keys (`delta tui -k …`) in the owner's repositories: keys that mi
 - **Busy.** An action over 200ms shows a spinner from its own thread; a question the action asks pauses it (`App::asking` in [`src/app.rs`](src/app.rs)).
 - **Text entry.** Prompts, pickers and the pipeline app share [`src/text_input.rs`](src/text_input.rs); the comment box is [`src/text_area.rs`](src/text_area.rs). The text cursor is the terminal's own, in the shape the user's terminal gives it: the char it is on (a space past the end) is drawn with `Style::cursor` set (`ui::layout_cursor`, and the comment box's row), and each frame ends by showing the terminal's cursor where that was printed, or hiding it (`ui::draw`, `TermBackend::queue_text_cursor`); the busy spinner hides it while it turns, as nothing is typed then. The test terminal records it (`TestBuffer::text_cursor`) and shows it as `█` on a blank cell, as a block cursor looks.
 
-The owner's config, `~/src/devenv/dotfiles/delta/delta-recommended.gitconfig` (which `~/.gitconfig` includes) and `delta.gitconfig` beside it, shows how settings, bindings, commands and views compose through features.
+The owner's config, `~/src/devenv/dotfiles/delta/delta.gitconfig` (which `~/.gitconfig` includes), with its pipeline apps in `pipeline-apps.gitconfig` beside it, shows how settings, bindings, commands and views compose through features.
 
 ## Threads and code review
 
