@@ -5,12 +5,14 @@ use super::{
     agent::{Doing, Entry, Process, Sessions, WayIn, directory, is_alive, title},
     terminal::Pane,
 };
+use regex::Regex;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    sync::LazyLock,
 };
 
 pub(super) struct Claude {
@@ -95,6 +97,14 @@ impl Sessions for Claude {
     }
 }
 
+/// `text` as the person pasted it. Claude Code puts a long paste between `<pasted_content>` tags, on
+/// lines of their own, in pieces cut anywhere.
+fn without_paste_tags(text: &str) -> String {
+    static TAG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\n?</?pasted_content id="[^"]*">\n?"#).unwrap());
+    TAG.replace_all(text, "").into_owned()
+}
+
 /// What was said and done in `record`, less what agents the agent started did.
 fn entries(record: &Value) -> Vec<Entry> {
     if record["isSidechain"] == true {
@@ -118,7 +128,7 @@ fn entries(record: &Value) -> Vec<Entry> {
         {
             let asked = record["attachment"]["prompt"].as_str();
             asked
-                .map(|text| Entry::Asked(text.to_owned()))
+                .map(|text| Entry::Asked(without_paste_tags(text)))
                 .into_iter()
                 .collect()
         }
@@ -127,7 +137,7 @@ fn entries(record: &Value) -> Vec<Entry> {
             match texts() {
                 text if text.trim().is_empty() => vec![],
                 text if text.starts_with("[Request interrupted by user") => vec![Entry::Stopped],
-                text => vec![Entry::Asked(text)],
+                text => vec![Entry::Asked(without_paste_tags(&text))],
             }
         }
         Some("assistant") => blocks()
@@ -166,6 +176,12 @@ mod tests {
             (
                 json!({"type": "user", "message": {"content": [{"type": "text", "text": "Hi"}]}}),
                 asked("Hi"),
+            ),
+            (
+                json!({"type": "user", "message": {"content":
+                    "\n<pasted_content id=\"0424\">\nIs the co\n</pasted_content id=\"0424\">\n\
+                     <pasted_content id=\"0424\">\nde right?\n</pasted_content id=\"0424\">\n"}}),
+                asked("Is the code right?"),
             ),
             (
                 json!({"type": "attachment", "attachment": {

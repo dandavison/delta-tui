@@ -175,7 +175,7 @@ fn lock(id: &str) -> Result<File, String> {
 
 /// The answer to a message, followed in a transcript.
 struct Answer {
-    /// The message, its whitespace apart, as an agent may change it.
+    /// The message without its whitespace, as an agent may change that.
     message: String,
     /// Whether the transcript has the message yet.
     asked: bool,
@@ -184,7 +184,7 @@ struct Answer {
 impl Answer {
     fn new(message: &str) -> Self {
         Self {
-            message: words(message),
+            message: unspaced(message),
             asked: false,
         }
     }
@@ -194,7 +194,7 @@ impl Answer {
     fn take(&mut self, entry: Entry, on_update: &mut dyn FnMut(Value)) -> Option<Reason> {
         if !self.asked {
             self.asked =
-                matches!(&entry, Entry::Asked(text) if words(text).contains(&self.message));
+                matches!(&entry, Entry::Asked(text) if unspaced(text).contains(&self.message));
             return None;
         }
         match entry {
@@ -214,8 +214,8 @@ impl Answer {
     }
 }
 
-fn words(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
+fn unspaced(text: &str) -> String {
+    text.split_whitespace().collect()
 }
 
 #[cfg(test)]
