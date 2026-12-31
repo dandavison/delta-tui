@@ -1415,3 +1415,38 @@ fn a_session_no_agent_has_is_asked_for_once() {
     // Of each agent as the turn began, if it was shown then, and once it ended.
     assert!(lists(&ctx) <= 4, "{:?}", methods(&ctx));
 }
+
+/// With an agent's name typed, enter starts a new session of its, rather than sending the message to
+/// a session that has the name in its title.
+#[test]
+fn typing_an_agents_name_selects_a_new_session_of_its() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "LIST=1");
+    fs::write(
+        ctx.dir.join(".git/listed"),
+        r#"{"sessionId":"one","cwd":"/work","title":"Claude-personal busy","updatedAt":"2026-01-01T00:00:00Z"}"#,
+    )
+    .unwrap();
+    let rows: Vec<String> = listed_sessions(&mut ctx)
+        .iter()
+        .map(|row| row.to_string())
+        .collect();
+    fs::write(ctx.dir.join(".git/rows"), rows.join("\n")).unwrap();
+    fs::remove_file(ctx.dir.join(".git/agent-log")).unwrap();
+    let general = &mut ctx.config().general;
+    general.choose_session = "sessions".to_owned();
+    general
+        .apps
+        .get_mut("sessions")
+        .unwrap()
+        .insert("pipeline".to_owned(), "cat .git/rows".to_owned());
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@claude<enter>"));
+
+    assert_eq!(
+        methods(&ctx),
+        ["initialize", "session/new", "session/prompt"]
+    );
+}
