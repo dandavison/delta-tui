@@ -122,6 +122,52 @@ fn comments(ctx: &TestContext) -> Vec<serde_json::Value> {
         .clone()
 }
 
+/// `at`, a file of the repository with its line, as an agent is told it: from the root or home, as
+/// its session may be of another directory.
+fn place(ctx: &TestContext, at: &str) -> String {
+    let dir = ctx.dir.canonicalize().unwrap();
+    crate::threads::acp::from_home(&dir.join(at))
+}
+
+/// A session is told the same whether or not it is open in another program: what the person would
+/// type there. What becomes of its reply is delta's business.
+#[test]
+fn a_session_is_told_the_same_open_or_not() {
+    let told = |vars: &str, keys_typed: &str| {
+        let mut ctx = setup_clone!();
+        setup(&mut ctx);
+        with_agents(&mut ctx, &["claude"], vars);
+        choose(&ctx, "abc-123 claude");
+        let mut app = init_app(&mut ctx);
+        ctx.update(&mut app, keys(keys_typed));
+        let dir = place(&ctx, "");
+        prompts(&ctx)
+            .iter()
+            .map(|prompt| {
+                // What differs between one repository and another, or from a minute to the next.
+                let lines = prompt
+                    .replace(&dir, "")
+                    .replace("Thread id: ", "\nThread id: ");
+                let lines = lines.lines().filter(|line| {
+                    !line.starts_with("Thread id: ") && !line.contains("(local-only, ")
+                });
+                lines.collect::<Vec<_>>().join("\n")
+            })
+            .collect::<Vec<_>>()
+    };
+    for typed in [
+        "RR/new<enter>ihello@@/hello<enter>@and now?<enter>",
+        "RR/new<enter>ihello<ctrl+s>gg@review it<enter>",
+    ] {
+        let closed = told("", typed);
+        assert_eq!(closed, told("OPEN=1", typed));
+        for prompt in closed {
+            assert!(!prompt.contains("delta tui"), "{prompt}");
+            assert!(!prompt.contains("Answer directly"), "{prompt}");
+        }
+    }
+}
+
 /// `@@` with no agent connected starts the configured one, in the session chosen. The agent's last
 /// words are its reply.
 #[test]
@@ -141,8 +187,11 @@ fn a_comment_with_a_message_starts_the_agent() {
     let dir = std::path::PathBuf::from(new["cwd"].as_str().unwrap());
     assert_eq!(dir.canonicalize().unwrap(), ctx.dir.canonicalize().unwrap());
     let prompt = &prompts(&ctx)[0];
-    assert!(prompt.contains("is this right?"), "{prompt}");
-    assert!(prompt.contains("Answer directly"), "{prompt}");
+    let place = place(&ctx, "lines.txt:2");
+    assert_eq!(
+        *prompt,
+        format!("Comment on {place}\n\n> new\n\nis this right?\n")
+    );
     let comments = comments(&ctx);
     assert_eq!(comments.len(), 2, "{comments:?}");
     assert_eq!(comments[1]["body"], "It is fine.");
@@ -172,7 +221,7 @@ fn a_session_given_is_continued() {
     assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "abc-123");
     assert_eq!(sent(&ctx)[2]["params"]["sessionId"], "abc-123");
     let prompt = &prompts(&ctx)[0];
-    for told in ["hello", "lines.txt", "new", "Answer directly"] {
+    for told in ["hello", "lines.txt", "new"] {
         assert!(prompt.contains(told), "{told}: {prompt}");
     }
     assert_eq!(comments(&ctx)[1]["session"], "acp:abc-123");
@@ -368,9 +417,7 @@ fn a_session_that_has_gone_says_what_to_do() {
     assert!(screen.contains("new thread"), "{screen}");
 }
 
-/// A message about the whole review gives the agent the commands to reply in its threads, with
-/// its session, so that a message in one of those threads continues it. What it says last is its
-/// answer.
+/// A message about the whole review says which it is of. What the agent says last is its answer.
 #[test]
 fn a_message_about_the_review_starts_the_agent() {
     let mut ctx = setup_clone!();
@@ -378,38 +425,40 @@ fn a_message_about_the_review_starts_the_agent() {
     with_agents(&mut ctx, &["claude"], "");
     let mut app = init_app(&mut ctx);
     ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
-    let thread = review_file(&ctx)["threads"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
 
     ctx.update(&mut app, keys("gg@review it<enter>"));
 
     let prompt = &prompts(&ctx)[0];
-    assert!(
-        prompt.contains("--agent claude --agent-session acp:new-1"),
-        "{prompt}"
+    let dir = place(&ctx, "");
+    let about = format!(
+        "review it\n\nAbout the review of local/feature into main in {}\n",
+        dir.trim_end_matches('/')
     );
+    assert!(prompt.starts_with(&about), "{prompt}");
+    assert!(prompt.contains("hello"), "{prompt}");
     assert_eq!(
         review_file(&ctx)["messages"][0]["answer"]["body"],
         "It is fine."
     );
+}
 
-    review_cli_with_input(
-        &ctx.dir,
-        &[
-            "reply",
-            &thread,
-            "--agent",
-            "claude",
-            "--agent-session",
-            "acp:new-1",
-        ],
-        "look here",
-    )
-    .unwrap();
-    ctx.update(&mut app, keys("gr/look here<enter>@why?<enter>"));
-    assert_eq!(methods(&ctx)[4], "session/resume");
+/// An agent is told which commit a line of a review is in if that is not what is checked out where
+/// the review is.
+#[test]
+fn an_agent_is_told_the_commit_of_a_review_that_is_not_checked_out() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>"));
+    let head = run(&ctx.dir, &["git", "rev-parse", "--short=7", "HEAD"]);
+    run(&ctx.dir, &["git", "checkout", "-q", "--detach", "HEAD~1"]);
+
+    ctx.update(&mut app, keys("ihello@@"));
+
+    let prompt = &prompts(&ctx)[0];
+    let told = format!("lines.txt:2 in commit {}\n", head.trim());
+    assert!(prompt.contains(&told), "{prompt}");
 }
 
 /// Draw until `done`, or fail after 5 seconds.
@@ -805,7 +854,10 @@ fn a_message_goes_to_an_open_session() {
     assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "one");
     assert_eq!(
         prompts(&ctx),
-        ["Comment on lines.txt:2\n\n> new\n\nis this right?\n"]
+        [format!(
+            "Comment on {}\n\n> new\n\nis this right?\n",
+            place(&ctx, "lines.txt:2")
+        )]
     );
     assert_eq!(comments(&ctx)[1]["body"], "It is fine.");
     assert_eq!(comments(&ctx)[1]["agent"], "agy");
@@ -815,7 +867,10 @@ fn a_message_goes_to_an_open_session() {
     assert_eq!(sent(&ctx)[4]["params"]["sessionId"], "one");
     assert_eq!(
         prompts(&ctx)[1],
-        "Comment on lines.txt:2\n\n> new\n\nand now?\n"
+        format!(
+            "Comment on {}\n\n> new\n\nand now?\n",
+            place(&ctx, "lines.txt:2")
+        )
     );
     assert_eq!(comments(&ctx).len(), 3);
 }
@@ -870,7 +925,7 @@ fn an_open_session_is_told_the_line_as_it_is_now() {
     ctx.update(&mut app, keys("gr/hello<enter>@look<enter>"));
 
     let sent = &prompts(&ctx)[0];
-    assert!(sent.starts_with("Comment on lines.txt:4\n"), "{sent}");
+    assert!(sent.contains("/lines.txt:4\n"), "{sent}");
 }
 
 /// A comment on a removed line says so, as its number is not one of the file's now.
@@ -884,10 +939,7 @@ fn an_open_session_is_told_that_a_line_was_removed() {
     ctx.update(&mut app, keys("RR/old<enter>iwhy?@@"));
 
     let sent = &prompts(&ctx)[0];
-    assert!(
-        sent.starts_with("Comment on lines.txt:2 (removed)\n\n> old\n"),
-        "{sent}"
-    );
+    assert!(sent.contains("/lines.txt:2 (removed)\n\n> old\n"), "{sent}");
 }
 
 /// A session recorded as `live:`, as it was once if it was open elsewhere, is continued as any is.
