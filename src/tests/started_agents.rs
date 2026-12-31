@@ -722,6 +722,39 @@ fn a_message_to_a_session_at_work_in_another_thread_waits_for_it() {
     assert!(prompts(&ctx)[1].contains("over here"));
 }
 
+/// Messages waiting for a session are answered in the order they were sent.
+#[test]
+fn messages_waiting_for_a_session_are_answered_in_order() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "DO=slow");
+    choose(&ctx, "abc-123 claude");
+    let mut app = async_app(&mut ctx);
+    ctx.update(&mut app, keys("/new<enter>ihello@@"));
+    wait_until(&mut ctx, &mut app, |ctx, _| prompts(ctx).len() == 1);
+    let words = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"];
+    for word in words {
+        ctx.update(&mut app, keys(&format!("@{word}<enter>")));
+    }
+    wait_until(&mut ctx, &mut app, |ctx, _| {
+        let resumed = methods(ctx).iter().filter(|m| *m == "initialize").count();
+        resumed == words.len() + 1
+    });
+
+    fs::write(ctx.dir.join(".git/release"), "").unwrap();
+    wait_until(&mut ctx, &mut app, |_, app| {
+        app.state.running_messages.is_empty()
+    });
+    let asked: Vec<&str> = prompts(&ctx)[1..]
+        .iter()
+        .map(|prompt| {
+            let said = prompt.lines().nth(2).unwrap();
+            *words.iter().find(|word| **word == said).expect(said)
+        })
+        .collect();
+    assert_eq!(asked, words);
+}
+
 /// A session open in another program takes a message whenever it can, so one doesn't wait for the
 /// answer to another.
 #[test]
