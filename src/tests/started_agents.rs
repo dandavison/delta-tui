@@ -957,3 +957,128 @@ fn choose_session_that_is_neither_an_app_nor_a_command_says_so() {
     assert!(screen.contains("nonesuch"), "{screen}");
     assert_eq!(box_text(&app).as_deref(), Some("hello"));
 }
+
+/// Have sessions chosen in the pipeline app `projects`, and then in `sessions-in`, which lists those
+/// of the project chosen.
+fn with_composed_apps(ctx: &mut TestContext) {
+    let row = |fields: serde_json::Value| fields.to_string();
+    for (project, session) in [("small", "aaa"), ("big one", "bbb")] {
+        fs::write(
+            ctx.dir.join(format!(".git/in-{project}")),
+            row(serde_json::json!({"display": format!("work on {project}"), "session": session})),
+        )
+        .unwrap();
+    }
+    let projects = ["small", "big one", "gone"]
+        .map(|name| row(serde_json::json!({"display": name, "project": name})))
+        .join("\n");
+    fs::write(ctx.dir.join(".git/projects"), projects).unwrap();
+    let general = &mut ctx.config().general;
+    for (name, parts) in [
+        (
+            "projects",
+            [
+                ("pipeline", "cat .git/projects"),
+                ("items", "json"),
+                ("enter", "choose {project}"),
+            ],
+        ),
+        (
+            "sessions-in",
+            [
+                ("pipeline", "cat .git/in-{chosen}"),
+                ("items", "json"),
+                ("enter", "choose {session} claude"),
+            ],
+        ),
+    ] {
+        general.apps.insert(
+            name.to_owned(),
+            parts
+                .map(|(part, value)| (part.to_owned(), value.to_owned()))
+                .into(),
+        );
+    }
+    general.choose_session = Some("projects | sessions-in".to_owned());
+}
+
+/// Pipeline apps compose: what is chosen in one is what the next lists for, and what is chosen in
+/// the last is the choice.
+#[test]
+fn a_session_is_chosen_in_one_pipeline_app_after_another() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_composed_apps(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@big<enter><enter>"));
+
+    assert_eq!(sent(&ctx)[1]["method"], "session/fork");
+    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "bbb");
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("It is fine."), "{screen}");
+    assert_eq!(app.state.chosen, None);
+}
+
+/// esc goes back to the app before, as it was, and from the first, to the comment.
+#[test]
+fn esc_goes_back_through_composed_pipeline_apps() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_composed_apps(&mut ctx);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(
+        &mut app,
+        keys("RR/new<enter>ihello@@big<enter><esc><backspace><backspace><backspace>small<enter><enter>"),
+    );
+    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "aaa");
+
+    ctx.update(
+        &mut app,
+        keys("gg/added<enter>imore@@big<enter><esc><esc> yet"),
+    );
+    assert_eq!(box_text(&app).as_deref(), Some("more yet"));
+}
+
+/// An app that lists for what is chosen in another says so when it is opened by itself.
+#[test]
+fn an_app_that_needs_what_is_chosen_in_another_says_so_by_itself() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_composed_apps(&mut ctx);
+    ctx.config().general.choose_session = Some("sessions-in".to_owned());
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
+
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("chosen in another"), "{screen}");
+    assert_eq!(box_text(&app).as_deref(), Some("hello"));
+}
+
+/// Only pipeline apps compose, and what is wrong is said on startup.
+#[test]
+fn choose_session_composes_only_pipeline_apps() {
+    let config = |value: &str| {
+        crate::config::configured_with(
+            "",
+            &format!(
+                "[delta \"app.a\"]\n    pipeline = ls\n[delta]\n    command = pick echo x\n    choose-session = {value}\n"
+            ),
+            None,
+        )
+        .unwrap()
+        .binding_errors
+        .join("\n")
+    };
+    assert_eq!(config("a | a"), "");
+    assert_eq!(config("pick"), "");
+    for (value, wrong) in [("a | pick", "'pick'"), ("a | b", "'b'"), ("a |", "''")] {
+        let said = config(value);
+        assert!(said.contains(wrong), "{value}: {said}");
+    }
+}
