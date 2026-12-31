@@ -84,6 +84,7 @@ mod storage;
 #[cfg(unix)]
 mod terminal_input;
 mod theme;
+mod thread_alone;
 mod unstage;
 mod view;
 mod walkthrough;
