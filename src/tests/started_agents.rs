@@ -756,7 +756,7 @@ fn a_message_to_a_session_at_work_in_another_thread_waits_for_it() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["agy", "claude"], "DO=slow");
-    choose(&ctx, "abc-123 claude");
+    choose(&ctx, "at-work-1 claude");
     let mut app = async_app(&mut ctx);
     ctx.update(&mut app, keys("/new<enter>ihello@@"));
     wait_until(&mut ctx, &mut app, |ctx, _| {
@@ -782,7 +782,7 @@ fn messages_waiting_for_a_session_are_answered_in_order() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["claude"], "DO=slow");
-    choose(&ctx, "abc-123 claude");
+    choose(&ctx, "in-order-1 claude");
     let mut app = async_app(&mut ctx);
     ctx.update(&mut app, keys("/new<enter>ihello@@"));
     wait_until(&mut ctx, &mut app, |ctx, _| prompts(ctx).len() == 1);
@@ -791,8 +791,9 @@ fn messages_waiting_for_a_session_are_answered_in_order() {
         ctx.update(&mut app, keys(&format!("@{word}<enter>")));
     }
     wait_until(&mut ctx, &mut app, |ctx, _| {
-        let resumed = methods(ctx).iter().filter(|m| *m == "initialize").count();
-        resumed == words.len() + 1
+        // The agent is started to list its sessions too.
+        let started = methods(ctx).iter().filter(|m| *m == "initialize").count();
+        started > words.len()
     });
 
     fs::write(ctx.dir.join(".git/release"), "").unwrap();
@@ -816,7 +817,7 @@ fn messages_to_an_open_session_dont_wait_for_each_other() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["claude"], "DO=slow OPEN=1");
-    choose(&ctx, "abc-123 claude");
+    choose(&ctx, "open-1 claude");
     let mut app = async_app(&mut ctx);
     ctx.update(&mut app, keys("/new<enter>ihello@@"));
     ctx.update(&mut app, keys("gg/added<enter>iover here@@"));
