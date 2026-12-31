@@ -188,6 +188,15 @@ fn output(command: &mut Command) -> Option<String> {
         .then(|| String::from_utf8_lossy(&ran.stdout).into_owned())
 }
 
+/// The processes that started `pid`, the nearest first.
+pub(super) fn ancestors(pid: u32) -> Vec<u32> {
+    let parent = |pid: u32| -> Option<u32> {
+        let said = output(Command::new("ps").args(["-o", "ppid=", "-p", &pid.to_string()]))?;
+        said.trim().parse().ok().filter(|parent| *parent > 1)
+    };
+    std::iter::successors(parent(pid), |pid| parent(*pid)).collect()
+}
+
 /// The variables the process `pid` was started with that say what terminal it is in.
 #[cfg(target_os = "linux")]
 fn environment(pid: u32) -> Option<Vec<(String, String)>> {

@@ -120,6 +120,25 @@ pub(crate) fn run(agent: Agent, command: &[String]) -> Res<i32> {
     Ok(status.ok().and_then(|status| status.code()).unwrap_or(1))
 }
 
+/// The id of the session of an agent here that runs this process, if one does.
+pub(crate) fn of_this_process() -> Option<String> {
+    if cfg!(test) {
+        return None;
+    }
+    let ancestors = terminal::ancestors(std::process::id());
+    [Agent::Claude, Agent::Agy, Agent::Codex]
+        .into_iter()
+        .filter_map(|agent| agent.sessions().ok())
+        .find_map(|sessions| run_by(&ancestors, sessions.open()))
+}
+
+/// The one of the sessions `open` that is of one of `processes`.
+fn run_by(processes: &[u32], open: HashMap<String, agent::Process>) -> Option<String> {
+    let mut open = open.into_iter();
+    open.find(|(_, process)| processes.contains(&process.pid))
+        .map(|(id, _)| id)
+}
+
 /// The ids, as JSON, of the requests for a list of sessions that have not been answered.
 type Lists = Arc<Mutex<HashSet<String>>>;
 

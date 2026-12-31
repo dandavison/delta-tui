@@ -1,7 +1,7 @@
 //! `delta tui sessions`: the sessions of the agents the setting `agent` has, for the built-in
 //! pipeline app that chooses the one a message is sent to.
 
-use super::acp::{self, Listed};
+use super::acp::{self, Listed, cut};
 use serde_json::json;
 use std::{collections::BTreeMap, io::Write, path::Path};
 
@@ -61,12 +61,15 @@ pub(crate) fn print(
         let widths = sessions.iter().map(|(_, s)| of(s).chars().count());
         widths.max().unwrap_or(0).min(most)
     };
-    let (titles, dirs) = (width(TITLE, &title), width(DIR, &short_dir));
+    let (titles, dirs) = (
+        width(TITLE, &Listed::short_title),
+        width(DIR, &Listed::short_dir),
+    );
     let names = agents.keys().map(|name| name.chars().count());
     let names = names.max().unwrap_or(0);
     for (agent, session) in &sessions {
-        let title = cut(&title(session), titles);
-        let dir = cut(&short_dir(session), dirs);
+        let title = cut(&session.short_title(), titles);
+        let dir = cut(&session.short_dir(), dirs);
         let when = session
             .updated
             .map(|at| chrono_humanize::HumanTime::from(at).to_string());
@@ -89,30 +92,4 @@ pub(crate) fn print(
         writeln!(out, "{row}")?;
     }
     out.flush()
-}
-
-/// A session's title in a line, or the start of its id if it has none.
-fn title(session: &Listed) -> String {
-    let title: Vec<&str> = session.title.split_whitespace().collect();
-    match title[..] {
-        [] => session.id.chars().take(8).collect(),
-        _ => title.join(" "),
-    }
-}
-
-/// The directory a session was started in, from the home directory.
-fn short_dir(session: &Listed) -> String {
-    let home = etcetera::home_dir().unwrap_or_default();
-    match Path::new(&session.dir).strip_prefix(home) {
-        Ok(rest) => format!("~/{}", rest.display()),
-        Err(_) => session.dir.clone(),
-    }
-}
-
-fn cut(text: &str, width: usize) -> String {
-    if text.chars().count() <= width {
-        return text.to_owned();
-    }
-    let start: String = text.chars().take(width.saturating_sub(1)).collect();
-    format!("{start}…")
 }

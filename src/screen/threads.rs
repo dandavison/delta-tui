@@ -2032,7 +2032,7 @@ fn connected_notes(pr: &OpenThreads) -> Vec<String> {
     pr.connected
         .borrow()
         .iter()
-        .map(|agent| format!("{}: {}", agent.name(), agent.doing()))
+        .map(crate::threads::agents::Connected::note)
         .collect()
 }
 

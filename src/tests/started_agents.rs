@@ -465,9 +465,13 @@ fn an_agent_shows_its_progress_and_takes_a_threads_messages_in_order() {
     assert!(!screen_text(&ctx).contains("Thinking it over"));
     assert!(prompts(&ctx)[1].contains("more"));
     assert_eq!(times_asked(&ctx), 1);
-    let resumed = &sent(&ctx)[4];
-    assert_eq!(resumed["method"], "session/resume");
-    assert_eq!(resumed["params"]["sessionId"], "new-1");
+    let sent = sent(&ctx);
+    let resumed: Vec<_> = sent
+        .iter()
+        .filter(|m| m["method"] == "session/resume")
+        .map(|m| &m["params"]["sessionId"])
+        .collect();
+    assert_eq!(resumed, ["new-1"]);
     assert_eq!(comments(&ctx).len(), 3);
 }
 
@@ -514,7 +518,7 @@ fn a_cancelled_agent_can_be_continued() {
     wait_until(&mut ctx, &mut app, |ctx, _| {
         screen_text(ctx).contains("It is fine.")
     });
-    assert_eq!(methods(&ctx)[4], "session/resume");
+    assert!(methods(&ctx).contains(&"session/resume".to_owned()));
 }
 
 /// Quitting stops the agents delta tui started, keeping what they had said and their sessions.
@@ -1363,4 +1367,51 @@ fn settings_no_longer_read_say_what_to_set() {
             "{wrong}"
         );
     }
+}
+
+/// A thread's first row has the title and the directory of its agent's session, once the agent has
+/// said what they are.
+#[test]
+fn a_thread_shows_what_its_agents_session_is_called() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "LIST=1");
+    fs::write(
+        ctx.dir.join(".git/listed"),
+        r#"{\"sessionId\":\"abc-123\",\"cwd\":\"/work/parser\",\"title\":\"Fix the parser\"}"#
+            .replace('\\', ""),
+    )
+    .unwrap();
+    choose(&ctx, "abc-123 claude");
+    let mut app = async_app(&mut ctx);
+
+    ctx.update(&mut app, keys("/new<enter>ihello@@"));
+
+    wait_until(&mut ctx, &mut app, |ctx, app| {
+        app.state.running_messages.is_empty()
+            && screen_text(ctx).contains("claude: 'Fix the parser' in /work/parser")
+    });
+}
+
+/// Agents are not asked again and again for the name of a session none of them has.
+#[test]
+fn a_session_no_agent_has_is_asked_for_once() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    choose(&ctx, "abc-123 claude");
+    let mut app = async_app(&mut ctx);
+    ctx.update(&mut app, keys("/new<enter>ihello@@"));
+    let lists = |ctx: &TestContext| methods(ctx).iter().filter(|m| *m == "session/list").count();
+    wait_until(&mut ctx, &mut app, |ctx, app| {
+        app.state.running_messages.is_empty() && lists(ctx) >= 4
+    });
+
+    for _ in 0..20 {
+        ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+
+    // Of each agent as the turn began, and again once it ended.
+    assert_eq!(lists(&ctx), 4);
 }

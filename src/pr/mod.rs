@@ -380,6 +380,14 @@ pub(crate) mod cli {
         input: &mut impl Read,
         out: &mut impl Write,
     ) -> Res<()> {
+        // The session the agent runs in, unless it says where it runs.
+        let session = |agent: &Option<String>, given: &Option<String>| {
+            given.clone().or_else(|| {
+                agent.as_ref()?;
+                let id = crate::open_session::of_this_process()?;
+                Some(crate::threads::acp::recorded_found(&id))
+            })
+        };
         match command {
             ThreadsCommand::Comment {
                 path,
@@ -422,7 +430,7 @@ pub(crate) mod cli {
                     head,
                     base,
                     agent,
-                    agent_session,
+                    &session(agent, agent_session),
                     false,
                 )? {
                     CliTarget::Workspace(ws) => {
@@ -544,7 +552,7 @@ pub(crate) mod cli {
                     head,
                     base,
                     agent,
-                    agent_session,
+                    &session(agent, agent_session),
                     false,
                 )?;
                 let Some(thread) = thread else {
@@ -609,7 +617,7 @@ pub(crate) mod cli {
                     head,
                     base,
                     agent,
-                    agent_session,
+                    &session(agent, agent_session),
                     false,
                 )?;
                 let messages = target.messages();
@@ -618,9 +626,12 @@ pub(crate) mod cli {
                 }
                 let body = read_body(input, "progress")?;
                 match thread {
-                    Some(thread) => {
-                        messages.progress(thread, &body, agent.as_deref(), agent_session.as_deref())
-                    }
+                    Some(thread) => messages.progress(
+                        thread,
+                        &body,
+                        agent.as_deref(),
+                        session(agent, agent_session).as_deref(),
+                    ),
                     None => messages.whole_progress(&body, agent.as_deref()),
                 }
             }
@@ -729,7 +740,7 @@ pub(crate) mod cli {
                             &head_branch,
                             Some(head_branch.clone()),
                             agent.clone(),
-                            agent_session.clone(),
+                            session(agent, agent_session),
                         )?);
                     }
                     vec![CliTarget::Workspace(Box::new(WorkspaceThreads::for_repo(
@@ -755,7 +766,7 @@ pub(crate) mod cli {
                             &head_branch,
                             base.clone(),
                             agent.clone(),
-                            agent_session.clone(),
+                            session(agent, agent_session),
                         )?);
                     }
                     if head.is_some() || base.is_some() {

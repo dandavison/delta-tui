@@ -2,6 +2,7 @@
 //! working on one. Nothing records that an agent is connected: it is known from the listeners
 //! running and from the messages agents have taken and not finished.
 
+use super::session_names;
 use super::store::{StoredMessage, StoredThread};
 use crate::pr::local::Listener;
 
@@ -33,12 +34,28 @@ impl Connected {
         self.name.as_deref().unwrap_or(UNNAMED)
     }
 
+    /// What it is doing, and what its session is called, if that is known.
+    pub fn note(&self) -> String {
+        let called = session_names::name(self.name(), self.session.as_deref());
+        note(self.name(), Some(self.doing()), called)
+    }
+
     pub fn doing(&self) -> &'static str {
         if self.listening {
             "listening"
         } else {
             "working"
         }
+    }
+}
+
+/// What is said of the agent `name`: what it is `doing`, and what its session is `called`.
+pub(crate) fn note(name: &str, doing: Option<&str>, called: Option<String>) -> String {
+    match (doing, called) {
+        (Some(doing), Some(called)) => format!("{name}: {doing}, {called}"),
+        (Some(said), None) => format!("{name}: {said}"),
+        (None, Some(called)) => format!("{name}: {called}"),
+        (None, None) => name.to_owned(),
     }
 }
 

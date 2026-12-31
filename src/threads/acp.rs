@@ -27,9 +27,26 @@ const PREFIX: &str = "acp:";
 /// another program.
 const OPEN_PREFIX: &str = "live:";
 
+/// What it starts with if delta found that the agent that wrote it runs in the session, which sends
+/// no message there: the agent listens for them.
+const FOUND_PREFIX: &str = "in:";
+
 /// A session as a comment records it.
 pub(crate) fn recorded(session: &str) -> String {
     format!("{PREFIX}{session}")
+}
+
+/// The session `session` as a comment records it, or a listener, for an agent found to run in it.
+pub(crate) fn recorded_found(session: &str) -> String {
+    format!("{FOUND_PREFIX}{session}")
+}
+
+/// The id of the session `recorded`, if it is one an agent knows rather than what the agent said of
+/// where it runs.
+pub(crate) fn id_recorded(recorded: &str) -> Option<&str> {
+    [PREFIX, OPEN_PREFIX, FOUND_PREFIX]
+        .iter()
+        .find_map(|prefix| recorded.strip_prefix(prefix))
 }
 
 /// The session an agent answers in.
@@ -131,6 +148,35 @@ pub(crate) struct Listed {
     pub updated: Option<chrono::DateTime<chrono::FixedOffset>>,
     /// Whether another program has it open, as far as the agent knows.
     pub open: bool,
+}
+
+impl Listed {
+    /// Its title in a line, or the start of its id if it has none.
+    pub fn short_title(&self) -> String {
+        let title: Vec<&str> = self.title.split_whitespace().collect();
+        match title[..] {
+            [] => self.id.chars().take(8).collect(),
+            _ => title.join(" "),
+        }
+    }
+
+    /// The directory it was started in, from the home directory.
+    pub fn short_dir(&self) -> String {
+        let home = etcetera::home_dir().unwrap_or_default();
+        match Path::new(&self.dir).strip_prefix(home) {
+            Ok(rest) => format!("~/{}", rest.display()),
+            Err(_) => self.dir.clone(),
+        }
+    }
+}
+
+/// `text`, cut to `width`.
+pub(crate) fn cut(text: &str, width: usize) -> String {
+    if text.chars().count() <= width {
+        return text.to_owned();
+    }
+    let start: String = text.chars().take(width.saturating_sub(1)).collect();
+    format!("{start}…")
 }
 
 /// How many times an agent is asked for more of its sessions: it gives the latest first.

@@ -90,6 +90,7 @@ pub(crate) fn suspend() -> Option<Action> {
 pub(crate) fn refresh() -> Option<Action> {
     Some(Rc::new(|app, _term| {
         app.reload_config();
+        crate::threads::session_names::ask_again(None);
         super::pr::refresh_pr(app)
     }))
 }

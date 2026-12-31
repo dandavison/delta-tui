@@ -5,6 +5,7 @@ pub(crate) mod acp;
 pub(crate) mod agents;
 pub(crate) mod db;
 pub(crate) mod messages;
+pub(crate) mod session_names;
 pub(crate) mod sessions;
 pub(crate) mod store;
 pub(crate) mod workspace;
@@ -333,7 +334,8 @@ fn progress_on<'a>(thread: &'a Thread, message: &Working) -> Option<&'a Comment>
 
 /// What the top of `thread` says at `now` of each agent with a message about it, from the messages
 /// in `working`: that the agent has not taken it, is working, or when it was last seen. With no
-/// message open, the agent that last wrote in it, if that is listening.
+/// message open, the agent that last wrote in it, if that is listening. And the session of each, if
+/// it is known.
 pub(crate) fn agent_notes(
     thread: &Thread,
     working: &[Working],
@@ -351,18 +353,26 @@ pub(crate) fn agent_notes(
         }
         seen.push(&message.to);
         let name = message.to.as_deref();
+        let wrote = thread
+            .comments
+            .iter()
+            .rev()
+            .find(|comment| comment.agent.is_some() && comment.agent == message.to)
+            .and_then(|comment| comment.session.as_deref());
+        let called = || session_names::name(name?, wrote);
         notes.push(if message.delivered {
             let name = name.unwrap_or(agents::UNNAMED);
             let active =
                 progress_on(thread, message).map_or(message.since, |comment| comment.created_at);
-            if now - active < agents::SEEN_FOR {
-                format!("{name}: working")
+            let doing = if now - active < agents::SEEN_FOR {
+                "working".to_owned()
             } else {
                 let ago = chrono_humanize::HumanTime::from(active - now);
-                format!("{name}: last seen {ago}")
-            }
+                format!("last seen {ago}")
+            };
+            agents::note(name, Some(&doing), called())
         } else if let Some(name) = name {
-            format!("{name}: waiting")
+            agents::note(name, Some("waiting"), called())
         } else if connected.iter().any(|agent| agent.listening) {
             "waiting".to_owned()
         } else {
@@ -371,12 +381,18 @@ pub(crate) fn agent_notes(
     }
     if notes.is_empty()
         && !thread.resolved
-        && let Some(name) = thread.comments.iter().rev().find_map(|c| c.agent.as_ref())
-        && connected
-            .iter()
-            .any(|agent| agent.listening && agent.name.as_ref() == Some(name))
+        && let Some(last) = thread.comments.iter().rev().find(|c| c.agent.is_some())
+        && let Some(name) = &last.agent
     {
-        notes.push(format!("{name}: listening"));
+        let listening = connected
+            .iter()
+            .find(|agent| agent.listening && agent.name.as_ref() == Some(name));
+        let session = listening.map_or(&last.session, |agent| &agent.session);
+        let called = session_names::name(name, session.as_deref());
+        let doing = listening.map(|_| "listening");
+        if doing.is_some() || called.is_some() {
+            notes.push(agents::note(name, doing, called));
+        }
     }
     notes
 }

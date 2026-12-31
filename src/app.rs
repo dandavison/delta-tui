@@ -659,6 +659,18 @@ impl App {
         let streamed = self.poll_running_messages(false);
         self.handle_result(streamed)?;
 
+        if self.state.enable_async_cmds
+            && let Some(dir) = self
+                .screen()
+                .threads()
+                .map(|threads| threads.dir().to_owned())
+            && crate::threads::session_names::update(&self.state.config.general.agents, &dir)
+        {
+            let rebuilt = self.screen_mut().refresh();
+            self.handle_result(rebuilt)?;
+            self.stage_redraw();
+        }
+
         // Only the screen in view is rebuilt: one under it that shows the image's code block
         // shows it as code until it is refreshed.
         if crate::inline_image::take_made() {

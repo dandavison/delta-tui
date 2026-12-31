@@ -1200,7 +1200,10 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
         if changed && !changed_threads.iter().any(|t| Rc::ptr_eq(t, &item.threads)) {
             changed_threads.push(Rc::clone(&item.threads));
         }
-        if !exited {
+        if exited {
+            // A turn can give a session its title, or another.
+            crate::threads::session_names::ask_again(item.message.session.as_deref());
+        } else {
             still_running.push(item);
         }
     }
