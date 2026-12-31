@@ -14,8 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// What a comment's session starts with if delta tui started the session, so that it is not taken
-/// for one the agent gave, as by `--agent-session`, which may be open in a terminal: no agent
+/// What a comment's session starts with if delta tui started the agent in it, so that it is not
+/// taken for one the agent gave, as by `--agent-session`, which may be open in a terminal: no agent
 /// keeps two processes from using a session at once, and what one of them is told is then lost.
 const PREFIX: &str = "acp:";
 
@@ -23,7 +23,7 @@ const PREFIX: &str = "acp:";
 /// message with `live-session-command`.
 const LIVE_PREFIX: &str = "live:";
 
-/// A session delta tui started, as a comment records it.
+/// A session delta tui starts the agent in, as a comment records it.
 pub(crate) fn recorded(session: &str) -> String {
     format!("{PREFIX}{session}")
 }
@@ -34,7 +34,9 @@ pub(crate) enum Session {
     New,
     /// A copy of a session, which is left as it is.
     CopyOf(String),
-    /// A session delta tui started.
+    /// A session the person chose, which has not seen the thread.
+    Chosen(String),
+    /// The thread's session, which delta tui has started the agent in before.
     Continued(String),
     /// A session open elsewhere, which `live-session-command` sends the message to.
     Live(String),
@@ -55,8 +57,17 @@ impl Session {
     pub fn recorded(&self) -> Option<String> {
         match self {
             Self::New | Self::CopyOf(_) => None,
-            Self::Continued(id) => Some(recorded(id)),
+            Self::Chosen(id) | Self::Continued(id) => Some(recorded(id)),
             Self::Live(id) => Some(format!("{LIVE_PREFIX}{id}")),
+        }
+    }
+
+    /// The id of the session the message is written to, if it is known: not that of a session or
+    /// copy that is yet to be made.
+    pub fn id(&self) -> Option<&str> {
+        match self {
+            Self::New | Self::CopyOf(_) => None,
+            Self::Chosen(id) | Self::Continued(id) | Self::Live(id) => Some(id),
         }
     }
 }
@@ -209,7 +220,7 @@ impl Client {
             Session::CopyOf(id) => {
                 if !can("fork") {
                     return Err(Failure::Said(
-                        "it can't copy a session. Start it with a new one".to_owned(),
+                        "it can't copy a session. Choose a new one".to_owned(),
                     ));
                 }
                 let copy = self
@@ -217,20 +228,27 @@ impl Client {
                     .map_err(|e| e.because(&format!("it couldn't copy the session {id}")))?;
                 id_of(&copy)?
             }
-            Session::Continued(id) => {
+            Session::Chosen(id) | Session::Continued(id) => {
+                let (which, instead) = match turn.session {
+                    Session::Chosen(_) => (format!("the session {id}"), "Choose another"),
+                    _ => ("this thread's session".to_owned(), "Start a new thread"),
+                };
                 let method = if can("resume") {
                     "session/resume"
                 } else if capabilities["loadSession"] == true {
                     // Sends the session's history first, which is ignored.
                     "session/load"
                 } else {
-                    return Err(Failure::Said(
-                        "it can't continue a session. Start a new thread".to_owned(),
-                    ));
+                    let instead = match turn.session {
+                        Session::Chosen(_) => "Choose a new one",
+                        _ => instead,
+                    };
+                    return Err(Failure::Said(format!(
+                        "it can't continue a session. {instead}"
+                    )));
                 };
-                self.request(method, place(Some(id)), ignore).map_err(|e| {
-                    e.because("it couldn't continue this thread's session. Start a new thread")
-                })?;
+                self.request(method, place(Some(id)), ignore)
+                    .map_err(|e| e.because(&format!("it couldn't continue {which}. {instead}")))?;
                 id.clone()
             }
         };

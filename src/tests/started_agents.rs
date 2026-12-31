@@ -767,9 +767,9 @@ fn a_session_at_work_in_another_thread_is_refused() {
     assert_eq!(box_text(&app).as_deref(), Some("over here"));
 
     choose(&ctx, "abc-123 claude live");
-    ctx.update(&mut app, keys(" now@@"));
+    ctx.update(&mut app, keys("!@@"));
     assert_eq!(times_asked(&ctx), 3);
-    assert_eq!(box_text(&app).as_deref(), Some("over here now"));
+    assert_eq!(box_text(&app).as_deref(), Some("over here!"));
     assert_eq!(app.state.running_messages.len(), 1);
 
     fs::write(ctx.dir.join(".git/release"), "").unwrap();

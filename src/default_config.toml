@@ -214,11 +214,14 @@ agent_prompts = {}
 # in the comment box) when no agent is listening for it, or when the message
 # mentions the agent, as `@claude`. The command is a shell command, run in the
 # repository's root, that speaks the Agent Client Protocol (ACP) on its stdin and
-# stdout. delta tui asks for the id of a session of the agent's to start from,
-# which it copies, leaving the session as it is; with none given, the agent starts
-# a new one. Later messages in the thread continue the copy. The agent runs for
-# one answer at a time, and `ctrl+c` stops it. What it may do is up to its own
-# settings: what it asks permission for is refused. Not used if
+# stdout. delta tui asks for the id of a session of the agent's, which the agent
+# continues, working in this repository whatever directory the session was started
+# in; with none given, the agent starts a new one. Later messages in the thread
+# continue the same session. Two programs using a session at once can lose
+# messages, and delta tui can't tell that another has it open: don't give a session
+# that is open elsewhere, but see `choose_session` for how to send to one. The agent
+# runs for one answer at a time, and `ctrl+c` stops it. What it may do is up to its
+# own settings: what it asks permission for is refused. Not used if
 # `send_message_command` is set. In git config:
 #   [delta]
 #       agent = claude claude-agent-acp
@@ -236,22 +239,27 @@ agents = {}
 # open one after another, each listing for what is chosen in the one before, and
 # closing one goes back to that. It can be followed by a command, as
 # `projects | session-of`, which turns what is chosen, its `{chosen}`, into what it
-# prints, with nothing more to choose. What is chosen, by a pipeline app's `choose` or printed by a command, is
-# the session's id, or `new`, then its agent's name, as `agent` gives it, which says
-# which agent to start; then `live` to send the message to the session itself, with
-# `live_session_command`, rather than to a copy. If nothing is chosen, nothing is
-# sent. Without this setting, and with several agents, the message has to mention
-# one. e.g., with `command = pick-session my-sessions | fzf` in git config, where
-# `my-sessions` is a script of your own that prints `<id> <agent>` for each session:
+# prints, with nothing more to choose. What is chosen, by a pipeline app's `choose`
+# or printed by a command, is one of:
+#   new <agent>             a new session
+#   <session> <agent>       that session, by its id, which the agent continues
+#   <session> <agent> copy  a copy of that session, which is left as it is
+#   <session> <agent> live  that session, open elsewhere: the message is sent to it
+#                           with `live_session_command`
+# `<agent>` is a name `agent` gives, and says which agent to start. If nothing is
+# chosen, nothing is sent. Without this setting, and with several agents, the message
+# has to mention one. e.g., with `command = pick-session my-sessions | fzf` in git
+# config, where `my-sessions` is a script of your own that prints `<id> <agent>` for
+# each session, with ` live` after it for one that is open:
 #   choose_session = "pick-session"
 
 # A shell command that sends a message to a session chosen as `live`: one that is
-# open elsewhere, as in a terminal, rather than a copy of it. It is run as
-# `send_message_command` is, with the message on stdin, and its output is read as
-# that command's is. `{agent}` and `{session}` are filled in, quoted for the shell,
-# with the agent's name and the session's id. Later messages in the thread go to the
-# same session. `ctrl+c` stops the command, not the agent. e.g., with a script of
-# your own:
+# open elsewhere, as in a terminal. It is run as `send_message_command` is, with the
+# message on stdin, and its output is read as that command's is. `{agent}` and
+# `{session}` are filled in, quoted for the shell, with the agent's name and the
+# session's id. Later messages in the thread go to the same session. `ctrl+c` stops
+# the command, not the agent. Without this setting, a message to such a session is
+# refused. e.g., with a script of your own:
 #   live_session_command = "my-send-to-session {agent} {session}"
 
 # Shell commands, by a fenced code block's language, that turn the block into an

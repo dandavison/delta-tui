@@ -1299,7 +1299,7 @@ pub(crate) enum Recipient {
     /// The agent that listens for it: the one of this name, or whichever listens first.
     Listener(Option<String>),
     /// An agent delta tui starts, with `command`, in `session`: none until the person has said
-    /// what session to start from, as they are asked when the thread has none.
+    /// which, as they are asked when the thread has none.
     Started {
         name: String,
         command: String,

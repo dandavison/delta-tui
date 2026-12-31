@@ -100,11 +100,16 @@ and features in `[delta "<name>"]` sections.
 - `agent = <name> <shell command>` is a coding agent delta tui starts itself to answer a message
   when none is listening, or when the message mentions it, as `@claude`. The command speaks the
   Agent Client Protocol: `claude-agent-acp`, `agy acp`, `codex-acp` or `copilot --acp`, which the
-  person installs. It starts from a copy of a session the person gives, or chooses in
-  `choose-session`, the name of a pipeline app or a command that gives the session's id and its
-  agent's name, or several pipeline apps to choose in one after another, as
-  `projects | sessions-in`, or a pipeline app and a command that turns what is chosen in it,
-  `{chosen}`, into the session.
+  person installs. It continues a session the person gives, or starts a new one.
+- `choose-session = <name>` is where the person chooses the session instead: a pipeline app or a
+  command, several pipeline apps to choose in one after another, as `projects | sessions-in`, or a
+  pipeline app and a command that turns what is chosen in it, `{chosen}`, into the session. What it
+  gives is `new <agent>`, or `<session id> <agent>` to continue that session. ` copy` after it
+  starts from a copy, leaving the session as it is. ` live` after it says that the session is open
+  elsewhere, as in a terminal: it has to be said, as two programs using a session at once can lose
+  messages.
+- `live-session-command = <shell command>` sends the message, on its stdin, to a session chosen as
+  `live`, with `{agent}` and `{session}` filled in. What it prints is the reply.
 - `features = <name> ...` turns features on; in the TUI, `H` lists them, and `T` steps through
   delta's themes.
 
