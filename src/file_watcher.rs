@@ -1,11 +1,17 @@
 use crate::{Res, error::Error, threads::db::Changes};
 use git2::Repository;
-use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{
+    ErrorKind, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher, WatcherKind,
+    event::ModifyKind,
+};
 use std::{
+    ffi::OsString,
+    fs,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
+        mpsc,
     },
 };
 
@@ -180,8 +186,7 @@ fn watch(
     errors: Arc<Mutex<Vec<String>>>,
     seen: Arc<Mutex<Vec<PathBuf>>>,
 ) -> Res<()> {
-    let mut repo = Repository::open(git_dir).map_err(Error::OpenRepo)?;
-    repo.set_workdir(workdir, false).map_err(Error::OpenRepo)?;
+    let repo = open(git_dir, workdir).map_err(Error::OpenRepo)?;
     let canonical = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let workdir = canonical(workdir);
     let git_dirs = GitDirs {
@@ -191,6 +196,20 @@ fn watch(
     // A linked worktree's git dir and refs live outside its working directory.
     let common_dir_outside_workdir =
         (!git_dirs.common_dir.starts_with(&workdir)).then(|| git_dirs.common_dir.clone());
+
+    // inotify watches each directory by itself, so those whose changes can't matter need not be
+    // watched. The others watch a whole tree at once.
+    let watches_each_directory = RecommendedWatcher::kind() == WatcherKind::Inotify;
+    let mut roots = vec![workdir.clone()];
+    roots.extend(common_dir_outside_workdir);
+    let tree = Tree {
+        workdir: workdir.clone(),
+        git_dirs: git_dirs.clone(),
+    };
+    let (unwatched, to_watch) = mpsc::channel();
+    let pending_updates = Arc::clone(&pending_updates_w);
+    let pending_thread_updates = Arc::clone(&pending_thread_updates_w);
+    let errors_w = Arc::clone(&errors);
 
     let handler = move |res: Result<Event, notify::Error>| {
         let event = match res {
@@ -205,6 +224,13 @@ fn watch(
         }
 
         for path in event.paths {
+            if watches_each_directory {
+                if is_new_directory(&event.kind, &path) {
+                    let _ = unwatched.send(path.clone());
+                } else if git_dirs.says_what_is_ignored(&path) {
+                    let _ = unwatched.send(workdir.clone());
+                }
+            }
             // A directory is modified, as Windows says, when what is in it changes, as when a lock
             // file comes and goes; what changed is reported with its own path.
             if matches!(event.kind, EventKind::Modify(_)) && path.is_dir() {
@@ -253,27 +279,136 @@ fn watch(
     )
     .map_err(Error::FileWatcher)?;
 
-    // Adding both paths before committing starts one FSEvents stream. Calling
-    // `watch` for each would start a stream and then restart it, and each
-    // start registers the stream with fseventsd, which has taken over 100ms.
-    let mut paths = watcher.paths_mut();
-    paths
-        .add(&workdir, RecursiveMode::Recursive)
-        .map_err(Error::FileWatcher)?;
-    if let Some(common_dir) = common_dir_outside_workdir {
-        paths
-            .add(&common_dir, RecursiveMode::Recursive)
-            .map_err(Error::FileWatcher)?;
+    if watches_each_directory {
+        // Passed over among the other worktrees'.
+        if tree.git_dirs.git_dir != tree.git_dirs.common_dir {
+            roots.push(tree.git_dirs.git_dir.clone());
+        }
+        let mut watch = move |dir: &Path| watcher.watch(dir, RecursiveMode::NonRecursive);
+        tree.watch(roots, &mut watch)?;
+
+        // On a thread of its own, as the watcher waits for the thread its handler is called on.
+        std::thread::spawn(move || {
+            while let Ok(dir) = to_watch.recv() {
+                let (threads, others) = std::iter::once(dir)
+                    .chain(to_watch.try_iter())
+                    .partition(|dir| tree.git_dirs.is_delta(dir));
+                for (dirs, pending) in [
+                    (threads, &pending_thread_updates),
+                    (others, &pending_updates),
+                ] {
+                    match tree.watch(dirs, &mut watch) {
+                        // What was put in them before they were watched has not been seen.
+                        Ok(true) => pending.store(true, Ordering::Relaxed),
+                        Ok(false) => {}
+                        Err(e) => report(&errors_w, e.to_string()),
+                    }
+                }
+            }
+        });
+    } else {
+        // Adding both paths before committing starts one FSEvents stream. Calling
+        // `watch` for each would start a stream and then restart it, and each
+        // start registers the stream with fseventsd, which has taken over 100ms.
+        let mut paths = watcher.paths_mut();
+        for root in &roots {
+            paths
+                .add(root, RecursiveMode::Recursive)
+                .map_err(Error::FileWatcher)?;
+        }
+        paths.commit().map_err(Error::FileWatcher)?;
+        std::mem::forget(watcher);
     }
-    paths.commit().map_err(Error::FileWatcher)?;
 
     log::info!(
         "File watcher started (kind: {:?})",
         RecommendedWatcher::kind()
     );
-
-    std::mem::forget(watcher);
     Ok(())
+}
+
+fn open(git_dir: &Path, workdir: &Path) -> Result<Repository, git2::Error> {
+    let mut repo = Repository::open(git_dir)?;
+    repo.set_workdir(workdir, false)?;
+    Ok(repo)
+}
+
+/// Whether `event`, of `path`, is of a directory made or moved there. A symlink to one is not.
+fn is_new_directory(event: &EventKind, path: &Path) -> bool {
+    matches!(
+        event,
+        EventKind::Create(_) | EventKind::Modify(ModifyKind::Name(_))
+    ) && path.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+}
+
+/// A repository's directories, for a watcher that watches each by itself.
+pub(crate) struct Tree {
+    pub workdir: PathBuf,
+    pub git_dirs: GitDirs,
+}
+
+impl Tree {
+    /// Calls `watch` with each of `dirs` and the directories under them whose changes can matter,
+    /// and returns whether there were any.
+    pub fn watch(
+        &self,
+        mut dirs: Vec<PathBuf>,
+        watch: &mut impl FnMut(&Path) -> notify::Result<()>,
+    ) -> Res<bool> {
+        // Opened each time, as it keeps what it reads of each directory it is asked about.
+        let repo = open(&self.git_dirs.git_dir, &self.workdir).map_err(Error::OpenRepo)?;
+        dirs.sort();
+        dirs.dedup();
+        dirs.retain(|dir| self.can_matter(&repo, dir));
+        let any = !dirs.is_empty();
+        while let Some(dir) = dirs.pop() {
+            // Watched before it is read, so that no directory made meanwhile is missed.
+            match watch(&dir) {
+                Ok(()) => {}
+                Err(e) if matches!(e.kind, ErrorKind::MaxFilesWatch) => {
+                    return Err(Error::FileWatcher(e));
+                }
+                // It is gone, or can't be read.
+                Err(e) => {
+                    log::info!("Not watching {dir:?}: {e}");
+                    continue;
+                }
+            }
+            dirs.extend(
+                fs::read_dir(&dir)
+                    .into_iter()
+                    .flatten()
+                    .flatten()
+                    .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                    .map(|entry| entry.path())
+                    .filter(|dir| self.can_matter(&repo, dir)),
+            );
+        }
+        Ok(any)
+    }
+
+    /// Whether changes in the directory `dir` can matter: not if git ignores it, unless git tracks
+    /// a file in it, as with `.vscode/` and `!.vscode/settings.json` in .gitignore.
+    fn can_matter(&self, repo: &Repository, dir: &Path) -> bool {
+        self.git_dirs.is_relevant(dir).unwrap_or_else(|| {
+            !repo.status_should_ignore(dir).unwrap_or(false)
+                || dir.strip_prefix(&self.workdir).is_ok_and(|rel| {
+                    repo.index()
+                        .is_ok_and(|index| index.find_prefix(index_prefix(rel)).is_ok())
+                })
+        })
+    }
+}
+
+/// What the paths of files in the directory `rel` start with in git's index, which has `/` between
+/// names on Windows too.
+fn index_prefix(rel: &Path) -> OsString {
+    let mut prefix = OsString::new();
+    for name in rel {
+        prefix.push(name);
+        prefix.push("/");
+    }
+    prefix
 }
 
 fn watch_file(
@@ -323,12 +458,19 @@ fn watch_file(
 
 /// For a linked worktree, `git_dir` is `<common_dir>/worktrees/<name>`.
 /// Otherwise the two are the same directory.
-struct GitDirs {
-    git_dir: PathBuf,
-    common_dir: PathBuf,
+#[derive(Clone)]
+pub(crate) struct GitDirs {
+    pub git_dir: PathBuf,
+    pub common_dir: PathBuf,
 }
 
 impl GitDirs {
+    /// Whether `path` is a file that says what git ignores in the repository.
+    fn says_what_is_ignored(&self, path: &Path) -> bool {
+        path.file_name().is_some_and(|name| name == ".gitignore")
+            || path == self.common_dir.join("info/exclude")
+    }
+
     /// Whether `path` is under `<common_dir>/delta/`, where delta keeps the repository's
     /// database and its record of listening agents.
     fn is_delta(&self, path: &Path) -> bool {
