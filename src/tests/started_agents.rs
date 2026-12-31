@@ -1591,7 +1591,9 @@ fn sent_by_command(ctx: &mut TestContext, session: Option<&str>) -> (Vec<serde_j
     let lines = String::from_utf8(out).unwrap();
     let printed = lines
         .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        // Tests that run at once have sessions with the same ids.
+        .filter(|event| event["type"] != "waiting")
         .collect();
     (printed, answered)
 }
