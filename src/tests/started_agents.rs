@@ -1632,3 +1632,37 @@ fn another_program_is_told_why_a_message_wasnt_answered() {
             "body": "Couldn't ask claude: No such session. Choose another session"})]
     );
 }
+
+/// A session's name arriving doesn't draw the diff again: a key pressed while it did would act on
+/// the rows drawn so far.
+#[test]
+fn the_diff_is_not_drawn_again_when_a_sessions_name_arrives() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "LIST=1");
+    with_listed_sessions(&ctx);
+    choose(&ctx, "one claude");
+    let mut app = async_app(&mut ctx);
+    ctx.update(&mut app, keys("/new<enter>ihello@@"));
+
+    // Shown as the agent answers, or after, but not before its reply is there.
+    wait_until(&mut ctx, &mut app, |_, app| {
+        app.state.running_messages.is_empty()
+    });
+    crate::threads::session_names::ask_again(None);
+    let listed = fs::read_to_string(ctx.dir.join(".git/listed")).unwrap();
+    let renamed = listed.replace("Fix the parser", "Renamed");
+    fs::write(ctx.dir.join(".git/listed"), renamed).unwrap();
+    ctx.update(&mut app, keys("/old<enter>"));
+    app.screen_mut().redecorate();
+    let row = |app: &crate::app::App| {
+        let row = app.screen().get_selected_item().rendered.clone();
+        row.expect("a line of the diff is drawn")
+    };
+    let was = row(&app);
+    wait_until(&mut ctx, &mut app, |ctx, _| {
+        screen_text(ctx).contains("'Renamed'")
+    });
+
+    assert!(std::rc::Rc::ptr_eq(&was, &row(&app)));
+}
