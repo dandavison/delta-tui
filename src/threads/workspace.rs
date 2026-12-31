@@ -756,42 +756,6 @@ impl WorkspaceThreads {
         Ok(count)
     }
 
-    /// Send `body` to an agent about `thread`, or the whole workspace, as `@` does, starting
-    /// `command` and waiting for it to finish.
-    #[cfg(test)]
-    pub fn send_message_with_label(
-        &self,
-        body: &str,
-        thread: Option<&str>,
-        command: Option<&str>,
-        label: Option<&str>,
-    ) -> Res<()> {
-        use super::messages::{MessageStreamEvent, Route};
-        let route = match command {
-            Some(command) => Route::Command(command.to_owned()),
-            None => Route::Agents(
-                self.messages
-                    .recipients(body, thread, &Default::default())?,
-            ),
-        };
-        let started = self
-            .messages
-            .send(body, thread, None, None, route, label, || {
-                self.threads_markdown(thread)
-            })?;
-        for s in started {
-            for ev in s.spawned.events {
-                if let MessageStreamEvent::Exited {
-                    failed: Some(why), ..
-                } = ev
-                {
-                    return Err(Error::Threads(why));
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// All threads in this workspace formatted as markdown.
     pub fn markdown(&self) -> Res<String> {
         let title = self

@@ -132,12 +132,12 @@ pub(crate) struct StoredMessage {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub merge_base: String,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
-    /// When `listen` printed it to an agent (or `send-message-command` delivered it); none until
+    /// When `listen` printed it to an agent (or an agent was started for it); none until
     /// then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     /// When the agent replied in the message's thread, answered the message, or said it had
-    /// finished with `threads progress --done`, or when `send-message-command` exited.
+    /// finished with `threads progress --done`, or when the agent started for it exited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     /// Short label for the task (e.g. `"walkthrough"`), when sent from a named prompt.

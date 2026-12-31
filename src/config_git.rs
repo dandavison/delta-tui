@@ -82,13 +82,10 @@ pub(crate) const FEATURE_KEY: &str = "feature-key";
 pub(crate) const THEME: &str = "diff-renderer-theme";
 
 /// The settings that have no value by default, so are not in gitu's defaults.
-pub(crate) const UNSET_BY_DEFAULT: [&str; 7] = [
+pub(crate) const UNSET_BY_DEFAULT: [&str; 4] = [
     "general.alt_editor",
-    "general.choose_session",
     "general.diff_renderer.theme",
     "general.editor",
-    "general.live_session_command",
-    "general.send_message_command",
     "general.visit_command",
 ];
 
@@ -286,11 +283,33 @@ pub(crate) fn read(
             _ => insert(&mut config, &setting.path, Value::from(values)),
         }
     }
-    let errors = match renderer.git_config.open(dir).flatten() {
-        Some(git_config) => apps(&git_config, &mut config)?,
-        None => vec![],
-    };
+    let mut errors = vec![];
+    if let Some(git_config) = renderer.git_config.open(dir).flatten() {
+        errors.extend(apps(&git_config, &mut config)?);
+        errors.extend(no_longer_read(&git_config)?);
+    }
     Ok((config, errors))
+}
+
+/// The settings that sent a message to an agent, in `git_config`, which are not read, with what to
+/// set in their place.
+fn no_longer_read(git_config: &git2::Config) -> Res<Vec<String>> {
+    let mut errors = vec![];
+    let mut entries = git_config
+        .entries(Some(
+            "^delta\\.(.+\\.)?(send-message-command|live-session-command)$",
+        ))
+        .map_err(Error::ReadGitConfig)?;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(Error::ReadGitConfig)?;
+        let name = entry.name().unwrap_or_default();
+        let setting = name.rsplit('.').next().unwrap_or_default();
+        errors.push(format!(
+            "- {setting} is not a setting: name your agents, as in agent = claude delta tui acp \
+             claude, or a command of your own that speaks the Agent Client Protocol"
+        ));
+    }
+    Ok(errors)
 }
 
 /// Add the apps in `git_config` to `config`, each part over what an earlier one set, and return

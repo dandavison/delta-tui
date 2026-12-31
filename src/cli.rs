@@ -166,6 +166,9 @@ pub enum Commands {
         #[arg(last = true)]
         command: Vec<String>,
     },
+    /// List the sessions of the agents in the setting `agent`, and a new one of each, as lines of
+    /// JSON, for the pipeline app `sessions`, which chooses the one a message is sent to.
+    Sessions,
     /// Search with rg: `delta tui rg <pattern>` opens search with this command.
     #[command(disable_help_flag = true)]
     Rg {
@@ -466,7 +469,7 @@ pub enum ThreadsCommand {
         draft: bool,
         /// Then send an agent a message asking it to respond to the thread, as saving a comment
         /// with a message does in delta tui. The comment is local-only unless `--draft` is given.
-        /// The message waits for `threads listen`: `send-message-command` is not run.
+        /// The message waits for `threads listen`: no agent is started.
         #[clap(long)]
         message: bool,
         /// Target the current git worktree's workspace threads.
@@ -516,7 +519,7 @@ pub enum ThreadsCommand {
         draft: bool,
         /// Then send an agent a message asking it to respond to the thread, as saving a reply
         /// with a message does in delta tui. The reply is local-only unless `--draft` is given.
-        /// The message waits for `threads listen`: `send-message-command` is not run.
+        /// The message waits for `threads listen`: no agent is started.
         #[clap(long)]
         message: bool,
         /// Target the current git worktree's workspace threads.

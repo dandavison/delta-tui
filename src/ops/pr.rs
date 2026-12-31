@@ -22,10 +22,7 @@ use crate::{
     screen,
     term::Term,
     text_area::{Outcome, TextArea},
-    threads::{
-        acp::Session,
-        messages::{Recipient, Route},
-    },
+    threads::{acp::Session, messages::Recipient},
 };
 use crossterm::event::KeyEvent;
 use std::{
@@ -1159,15 +1156,14 @@ fn resolve_prompt_template(template: &str, workdir: &std::path::Path) -> Res<Str
     })
 }
 
-/// A running `send-message-command`, or agent delta tui started, tracked by [`App`], with the
-/// threads its message was sent from.
+/// A message to an agent delta tui started, which is running, with the threads it was sent from.
 pub(crate) struct RunningMessage {
     pub(crate) threads: Rc<OpenThreads>,
     pub(crate) message: crate::threads::messages::StartedMessage,
 }
 
 /// Record what those running have written, in their threads, and show
-/// what went wrong. When `wait` is true (synchronous tests), blocks until every running command
+/// what went wrong. When `wait` is true (synchronous tests), blocks until every agent
 /// exits, and returns the first error.
 pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
     use std::sync::mpsc::TryRecvError;
@@ -1183,9 +1179,9 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
         let mut changed = false;
         while !exited {
             let next = if wait {
-                item.message.spawned.events.recv().ok()
+                item.message.agent.events.recv().ok()
             } else {
-                match item.message.spawned.events.try_recv() {
+                match item.message.agent.events.try_recv() {
                     Ok(event) => Some(event),
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => None,
@@ -1230,169 +1226,82 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
     }
 }
 
-/// How to send `body`, about `thread` if given: with `send-message-command`, if it is set, or else
-/// to agents, asking which session an agent is to answer in if the thread has none. None if the
-/// person chooses none.
-fn message_route(
+/// Whom to send `body`, about `thread` if given, asking which session an agent is to answer in if
+/// the thread has none. None if the person chooses none.
+fn recipients(
     app: &mut App,
     term: &mut Term,
     threads: &OpenThreads,
     body: &str,
     thread: Option<&str>,
-) -> Res<Option<Route>> {
-    if let Some(command) = app.state.config.general.send_message_command.clone() {
-        return Ok(Some(Route::Command(command)));
-    }
+) -> Res<Option<Vec<Recipient>>> {
     let agents = &app.state.config.general.agents;
-    let recipients = threads.of.messages().recipients(body, thread, agents)?;
-    for recipient in &recipients {
-        wait_until_free(app, recipient, thread)?;
-    }
-    let live = app.state.config.general.live_session_command.clone();
-    let mut resolved: Vec<Recipient> = vec![];
-    for recipient in recipients {
-        let Some(recipient) = with_session(app, term, recipient)? else {
-            return Ok(None);
+    let found = threads.of.messages().recipients(body, thread, agents)?;
+    let mut resolved = vec![];
+    for recipient in found {
+        let agents: BTreeMap<String, String> = match recipient {
+            Recipient::Started {
+                name,
+                command,
+                session: None,
+            } => [(name, command)].into(),
+            Recipient::OneOf(agents) => agents,
+            _ => {
+                resolved.push(recipient);
+                continue;
+            }
         };
-        wait_until_free(app, &recipient, thread)?;
-        let id = session_id(&recipient);
-        if id.is_some() && resolved.iter().any(|other| session_id(other) == id) {
-            return Err(Error::Threads(
-                "Couldn't send the message: two of the agents it mentions have the same session. \
-                 Choose another for one of them"
-                    .to_owned(),
-            ));
-        }
-        resolved.push(with_live_command(recipient, live.as_deref())?);
+        let recipient = match at_work_in(app, thread, &agents)? {
+            Some(recipient) => recipient,
+            None => {
+                let chooser = app.state.config.general.choose_session.clone();
+                match app.choose_in(term, &chooser)? {
+                    Some(answer) => session_chosen(&answer, &agents)?,
+                    None => return Ok(None),
+                }
+            }
+        };
+        resolved.push(recipient);
     }
-    Ok(Some(Route::Agents(resolved)))
+    Ok(Some(resolved))
 }
 
-/// The id of the session a message to `recipient` is written to, if it is known.
-fn session_id(recipient: &Recipient) -> Option<&str> {
-    match recipient {
-        Recipient::Started { session, .. } => session.as_ref()?.id(),
-        Recipient::Listener(_) | Recipient::OneOf(_) => None,
-    }
-}
-
-/// Refuse a message about `thread` to `recipient` while it is working on another in the thread, or
-/// in its session, as what a session is told by two processes at once is lost. One that has
-/// answered is waited for as it exits. Another delta tui's agents are not known here.
-fn wait_until_free(app: &mut App, recipient: &Recipient, thread: Option<&str>) -> Res<()> {
-    let Recipient::Started { name, .. } = recipient else {
-        return Ok(());
-    };
-    let id = session_id(recipient);
-    while let Some(message) = app
-        .state
-        .running_messages
-        .iter()
+/// The one of `agents` that is at work on a message in `thread`, in its session, though it has not
+/// written in the thread yet.
+fn at_work_in(
+    app: &App,
+    thread: Option<&str>,
+    agents: &BTreeMap<String, String>,
+) -> Res<Option<Recipient>> {
+    let running = app.state.running_messages.iter().rev();
+    let Some((message, command)) = running
         .map(|running| &running.message)
-        .find(|message| {
-            let same_thread = thread.is_some()
-                && message.thread_id.as_deref() == thread
-                && message.agent.as_ref() == Some(name);
-            let used = message.session.as_deref().and_then(Session::of_comment);
-            let same_session = id.is_some() && used.as_ref().and_then(Session::id) == id;
-            same_thread || same_session
-        })
-    {
-        if !message.replied {
-            return Err(Error::Threads(format!(
-                "Couldn't send the message: {name} is still working. Wait for its \
-                 answer, or stop it with ctrl+c"
-            )));
-        }
-        // It is exiting, which it is given a few seconds to do.
-        std::thread::sleep(std::time::Duration::from_millis(20));
-        poll_running_messages(app, false)?;
-    }
-    Ok(())
-}
-
-/// `recipient` with the session it is to answer in, asked for if it has none, which says which agent
-/// to start where it may be any of several. None if the person chooses none.
-fn with_session(app: &mut App, term: &mut Term, recipient: Recipient) -> Res<Option<Recipient>> {
-    let agents: BTreeMap<String, String> = match &recipient {
-        Recipient::Started {
-            name,
-            command,
-            session: None,
-        } => [(name.clone(), command.clone())].into(),
-        Recipient::OneOf(agents) => agents.clone(),
-        _ => return Ok(Some(recipient)),
-    };
-    if let Some(name) = app.state.config.general.choose_session.clone() {
-        return match app.choose_in(term, &name)? {
-            Some(answer) => session_chosen(&answer, &agents).map(Some),
-            None => Ok(None),
-        };
-    }
-    let names: Vec<&str> = agents.keys().map(String::as_str).collect();
-    let [name] = names[..] else {
-        return Err(crate::threads::messages::which_agent(names));
-    };
-    let answer = app.prompt(
-        term,
-        &PromptParams {
-            prompt: format!("Send to {name} session").into(),
-            create_default_value: Box::new(|_| Some(NEW_SESSION.to_owned())),
-            ..Default::default()
-        },
-    )?;
-    session_chosen(&answer, &agents).map(Some)
-}
-
-/// `recipient`, to be sent the message with `live-session-command`, `command`, if its session is
-/// open elsewhere.
-fn with_live_command(recipient: Recipient, command: Option<&str>) -> Res<Recipient> {
-    let Recipient::Started {
-        name,
-        session: Some(Session::Live(id)),
-        ..
-    } = recipient
+        .filter(|message| thread.is_some() && message.thread_id.as_deref() == thread)
+        .find_map(|message| Some((message, agents.get(&message.to)?)))
     else {
-        return Ok(recipient);
+        return Ok(None);
     };
-    let error = |why: &str| Error::Threads(format!("Couldn't send the message: {why}"));
-    let command = command.ok_or_else(|| {
-        error(&format!(
-            "{name}'s session {id} is open elsewhere. Close it there and choose it again, or set \
-             live-session-command"
-        ))
-    })?;
-    let fields = [("agent", &name), ("session", &id)]
-        .map(|(field, value)| (field.to_owned(), value.clone()))
-        .into();
-    crate::template::placeholders_outside_quotes(command, |_| true).map_err(|field| {
-        error(&format!(
-            "live-session-command has {{{field}}} inside quotes: put it outside them"
-        ))
-    })?;
-    let command = crate::pipeline_app::fill(command, &fields).map_err(|field| {
-        error(&format!(
-            "live-session-command has {{{field}}}, which is not {{agent}} or {{session}}"
-        ))
-    })?;
-    Ok(Recipient::Started {
-        name,
-        command,
-        session: Some(Session::Live(id)),
-    })
+    let name = message.to.clone();
+    match message.session.as_deref().and_then(Session::of_comment) {
+        Some(session) => Ok(Some(Recipient::Started {
+            name,
+            command: command.clone(),
+            session: Some(session),
+        })),
+        None => Err(Error::Threads(format!(
+            "Couldn't send the message: {name} is still starting. Send it again in a moment"
+        ))),
+    }
 }
 
 /// The agent to start, of `agents`, as `answer` says: a session's id or `new`, then the agent's
-/// name, which is needed only if there are several, then nothing, to continue the session; `copy`,
-/// to start from a copy of it; or `live`, if it is open elsewhere.
+/// name, which is needed only if there are several.
 fn session_chosen(answer: &str, agents: &BTreeMap<String, String>) -> Res<Recipient> {
     let error = |why: String| Err(Error::Threads(format!("Couldn't start an agent: {why}")));
     let words: Vec<&str> = answer.split_whitespace().collect();
     let session = match words[..] {
         [NEW_SESSION] | [NEW_SESSION, _] => Session::New,
         [id] | [id, _] => Session::Chosen(id.to_owned()),
-        [id, _, "copy"] if id != NEW_SESSION => Session::CopyOf(id.to_owned()),
-        [id, _, "live"] if id != NEW_SESSION => Session::Live(id.to_owned()),
         _ => return error(format!("'{answer}' is not a session")),
     };
     let id = words[0];
@@ -1425,13 +1334,13 @@ fn session_chosen(answer: &str, agents: &BTreeMap<String, String>) -> Res<Recipi
 /// What is given in place of a session's id for a new session.
 const NEW_SESSION: &str = "new";
 
-/// Send `body` to an agent for `threads` (whether workspace files or a local PR), by `route`.
+/// Send `body` to `recipients` for `threads` (whether workspace files or a local PR).
 fn send_message(
     app: &mut App,
     threads: &Rc<OpenThreads>,
     body: &str,
     thread: Option<&str>,
-    route: Route,
+    recipients: Vec<Recipient>,
     label: Option<&str>,
 ) -> Res<()> {
     let version = match threads.pr() {
@@ -1448,12 +1357,13 @@ fn send_message(
         .iter()
         .find(|t| Some(t.id.as_str()) == thread)
         .and_then(|t| Some(t.line?.1));
-    let started = threads
-        .of
-        .messages()
-        .send(body, thread, version, line, route, label, || {
-            threads.of.threads_markdown(version, thread)
-        })?;
+    let started =
+        threads
+            .of
+            .messages()
+            .send(body, thread, version, line, recipients, label, || {
+                threads.of.threads_markdown(version, thread)
+            })?;
     if let Ok(working) = threads.of.messages().working() {
         *threads.working.borrow_mut() = working;
     }
@@ -1554,10 +1464,17 @@ pub(crate) fn send_named_prompt(app: &mut App, term: &mut Term, name: &str) -> R
     else {
         return Ok(());
     };
-    let Some(route) = message_route(app, term, &threads, &body, thread.as_deref())? else {
+    let Some(recipients) = recipients(app, term, &threads, &body, thread.as_deref())? else {
         return Ok(());
     };
-    send_message(app, &threads, &body, thread.as_deref(), route, Some(name))?;
+    send_message(
+        app,
+        &threads,
+        &body,
+        thread.as_deref(),
+        recipients,
+        Some(name),
+    )?;
     app.screen_mut().redecorate();
     app.display_info("Message sent");
     Ok(())
@@ -1665,7 +1582,7 @@ struct CompletionCycle {
 }
 
 /// Send an agent a message about the thread under the cursor, or else the whole PR/workspace:
-/// by leaving it for `delta tui threads listen` or starting an agent (see [`message_route`]). Typing `/`
+/// by leaving it for `delta tui threads listen` or starting an agent (see [`recipients`]). Typing `/`
 /// on an empty prompt (`@/`) opens the canned prompt picker; typing `@<prefix>` completes active
 /// agent names on `Tab`.
 pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
@@ -1834,17 +1751,17 @@ pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
             Err(Error::PromptAborted) => return Ok(()),
             Err(e) => return Err(e),
         };
-        let Some(route) = message_route(app, term, &threads, &body, thread.as_deref())? else {
+        let Some(recipients) = recipients(app, term, &threads, &body, thread.as_deref())? else {
             return Ok(());
         };
-        send_message(app, &threads, &body, thread.as_deref(), route, None)?;
+        send_message(app, &threads, &body, thread.as_deref(), recipients, None)?;
         app.screen_mut().redecorate();
         app.display_info(sent_confirmation(&body));
         Ok(())
     }))
 }
 
-/// Cancel a running `send-message-command`, or agent delta tui started, for the thread under the cursor (or the current view).
+/// Stop the agent delta tui started for the thread under the cursor, or for the screen in view.
 pub(crate) fn cancel_agent(target: &ItemData) -> Option<Action> {
     let thread = comment_of(target).map(|(thread_id, _)| thread_id);
     Some(Rc::new(move |app, _term| {
@@ -1868,7 +1785,7 @@ pub(crate) fn cancel_agent(target: &ItemData) -> Option<Action> {
             })
         });
         if let Some(running) = target_running {
-            running.message.spawned.cancel();
+            running.message.agent.cancel();
             app.display_info("Cancelling agent...");
         }
         Ok(())
@@ -2463,24 +2380,24 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
         };
     let msg_body = crate::threads::messages::respond_to_thread_message(&body);
     // Before saving, so that the box stays if a mention has to be added, or no session is chosen.
-    let route = if and_message {
+    let recipients = if and_message {
         let thread = match &target {
             EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } => {
                 Some(thread_id.as_str())
             }
             _ => None,
         };
-        let Some(route) = message_route(app, term, &pr, &msg_body, thread)? else {
+        let Some(recipients) = recipients(app, term, &pr, &msg_body, thread)? else {
             return Ok(());
         };
-        Some(route)
+        Some(recipients)
     } else {
         None
     };
     let written = save(app, &pr, &target, &body, consent)?;
     *pr.editor.borrow_mut() = None;
     pr.reread_threads()?;
-    let Some(route) = route else {
+    let Some(recipients) = recipients else {
         select_saved_comment(app, &written);
         app.display_info(written.status);
         return Ok(());
@@ -2498,7 +2415,7 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
     } else {
         written.status.as_str()
     };
-    send_message(app, &pr, &msg_body, Some(&written.thread), route, None)?;
+    send_message(app, &pr, &msg_body, Some(&written.thread), recipients, None)?;
     select_saved_comment(app, &written);
     app.display_info(format!("{status}; message sent"));
     Ok(())

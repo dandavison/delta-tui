@@ -1,29 +1,32 @@
 //! Agents delta tui starts, over the Agent Client Protocol (<https://agentclientprotocol.com>),
 //! version 1: JSON-RPC, a message a line, on the stdin and stdout of a command in the user's
 //! config. An agent is started for one turn, which answers one message, and exits after it; its
-//! session, which the agent keeps, is continued by the next turn. What it says is sent on as from
-//! a `send-message-command` (see [`super::messages`]).
+//! session, which the agent keeps, is continued by the next turn.
 
-use super::messages::{MessageStreamEvent, SpawnedMessageCommand};
+use super::messages::{AgentEvent, StartedAgent};
 use serde_json::{Value, json};
 use std::{
+    fs::{File, TryLockError},
     io::{BufRead, BufReader, Lines, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    sync::{Arc, atomic::AtomicBool, mpsc::Sender},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::Sender,
+    },
     time::{Duration, Instant},
 };
 
-/// What a comment's session starts with if delta tui started the agent in it, so that it is not
-/// taken for one the agent gave, as by `--agent-session`, which may be open in a terminal: no agent
-/// keeps two processes from using a session at once, and what one of them is told is then lost.
+/// What a comment's session starts with if delta tui sent the agent the message, so that it is not
+/// taken for one the agent gave, as by `--agent-session`.
 const PREFIX: &str = "acp:";
 
-/// What a comment's session starts with if the session is open elsewhere, and was sent the
-/// message with `live-session-command`.
-const LIVE_PREFIX: &str = "live:";
+/// What it can start with instead, in a comment an earlier delta wrote, if the session was open in
+/// another program.
+const OPEN_PREFIX: &str = "live:";
 
-/// A session delta tui starts the agent in, as a comment records it.
+/// A session as a comment records it.
 pub(crate) fn recorded(session: &str) -> String {
     format!("{PREFIX}{session}")
 }
@@ -32,43 +35,33 @@ pub(crate) fn recorded(session: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Session {
     New,
-    /// A copy of a session, which is left as it is.
-    CopyOf(String),
     /// A session the person chose, which has not seen the thread.
     Chosen(String),
-    /// The thread's session, which delta tui has started the agent in before.
+    /// The thread's session, which the agent has answered in before.
     Continued(String),
-    /// A session open elsewhere, which `live-session-command` sends the message to.
-    Live(String),
 }
 
 impl Session {
     /// The session the next message in a thread goes on with, as the last comment in it by the
     /// agent records it: none if delta tui knows no way to.
     pub fn of_comment(recorded: &str) -> Option<Self> {
-        let started = recorded.strip_prefix(PREFIX);
-        started
+        [PREFIX, OPEN_PREFIX]
+            .iter()
+            .find_map(|prefix| recorded.strip_prefix(prefix))
             .map(|id| Self::Continued(id.to_owned()))
-            .or_else(|| Some(Self::Live(recorded.strip_prefix(LIVE_PREFIX)?.to_owned())))
     }
 
-    /// The session as comments record it, once it is known: not that of a session or copy that is
-    /// yet to be made.
+    /// Its id, if it is not yet to be made.
+    fn id(&self) -> Option<&str> {
+        match self {
+            Self::New => None,
+            Self::Chosen(id) | Self::Continued(id) => Some(id),
+        }
+    }
+
+    /// The session as comments record it, once it is known.
     pub fn recorded(&self) -> Option<String> {
-        match self {
-            Self::New | Self::CopyOf(_) => None,
-            Self::Chosen(id) | Self::Continued(id) => Some(recorded(id)),
-            Self::Live(id) => Some(format!("{LIVE_PREFIX}{id}")),
-        }
-    }
-
-    /// The id of the session the message is written to, if it is known: not that of a session or
-    /// copy that is yet to be made.
-    pub fn id(&self) -> Option<&str> {
-        match self {
-            Self::New | Self::CopyOf(_) => None,
-            Self::Chosen(id) | Self::Continued(id) | Self::Live(id) => Some(id),
-        }
+        self.id().map(recorded)
     }
 }
 
@@ -95,64 +88,114 @@ const PROGRESS_EVERY: Duration = Duration::from_millis(500);
 const EXIT_WITHIN: Duration = Duration::from_secs(5);
 
 /// Start `turn`.
-pub(crate) fn start(turn: Turn) -> Result<SpawnedMessageCommand, String> {
-    let mut command = Command::new("sh");
-    command
-        .arg("-c")
-        .arg(&turn.command)
-        .current_dir(&turn.dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    // A group of its own, for `ctrl+c` to stop with what it runs. If delta tui dies, the agent's
-    // stdin closes, at which it exits.
-    crate::diff_renderer::in_own_group(&mut command);
-    let mut child = command
-        .spawn()
+pub(crate) fn start(turn: Turn) -> Result<StartedAgent, String> {
+    let mut agent = Agent::start(&turn.command, &turn.dir)
         .map_err(|e| format!("Couldn't run {}: {e}", turn.name))?;
-    let pid = child.id();
-    let mut client = Client {
-        stdin: child.stdin.take().expect("stdin is piped"),
-        lines: BufReader::new(child.stdout.take().expect("stdout is piped")).lines(),
-        last_id: 0,
-        refused: vec![],
-    };
-    let mut stderr = child.stderr.take().expect("stderr is piped");
+    let pid = agent.child.id();
     let (events, received) = std::sync::mpsc::channel();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let is_cancelled = Arc::clone(&cancelled);
     std::thread::spawn(move || {
-        let stderr = std::thread::spawn(move || {
-            let mut text = vec![];
-            let _ = stderr.read_to_end(&mut text);
-            String::from_utf8_lossy(&text).into_owned()
-        });
         let name = turn.name.clone();
-        let ended = client.take_turn(turn, &events);
-        drop(client);
-        let status = wait(child);
-        let failed = match ended {
-            Ok(()) => None,
-            Err(Failure::Said(why)) => Some(format!("Couldn't run {name}: {why}")),
-            Err(Failure::Exited) => {
-                // Its last line, as adapters log to stderr too.
-                let stderr = stderr.join().unwrap_or_default();
-                let said = stderr.trim().lines().next_back().unwrap_or_default();
-                let status = status.map_or("killed".to_owned(), |status| status.to_string());
-                Some(match said {
-                    "" => format!("Couldn't run {name}: it exited without answering ({status})"),
-                    said => format!("Couldn't run {name}: {said} ({status})"),
-                })
-            }
-        };
-        let _ = events.send(MessageStreamEvent::Exited {
-            failed,
-            plain_stdout: String::new(),
-        });
+        let mut held = None;
+        let ended = agent
+            .client
+            .take_turn(turn, &events, &is_cancelled, &mut held);
+        let failed = agent
+            .finish(ended)
+            .err()
+            .map(|why| format!("Couldn't run {name}: {why}"));
+        // The session is free once the agent has exited.
+        drop(held);
+        let _ = events.send(AgentEvent::Exited { failed });
     });
-    Ok(SpawnedMessageCommand {
+    Ok(StartedAgent {
         pid,
-        cancelled: Arc::new(AtomicBool::new(false)),
+        cancelled,
         events: received,
     })
+}
+
+/// A session an agent says it has.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Listed {
+    pub id: String,
+    pub title: String,
+    /// The directory it was started in.
+    pub dir: String,
+    pub updated: Option<chrono::DateTime<chrono::FixedOffset>>,
+    /// Whether another program has it open, as far as the agent knows.
+    pub open: bool,
+}
+
+/// How many times an agent is asked for more of its sessions: it gives the latest first.
+const PAGES: usize = 8;
+
+/// The sessions of the agent that `command` runs, or why they can't be listed. None if it can't
+/// list them.
+pub(crate) fn sessions(command: &str, dir: &Path) -> Result<Vec<Listed>, String> {
+    let mut agent = Agent::start(command, dir).map_err(|e| e.to_string())?;
+    let listed = agent.client.list();
+    agent.finish(listed)
+}
+
+/// An agent's ACP command, running.
+struct Agent {
+    child: Child,
+    client: Client,
+    stderr: std::thread::JoinHandle<String>,
+}
+
+impl Agent {
+    fn start(command: &str, dir: &Path) -> std::io::Result<Self> {
+        let mut shell = Command::new("sh");
+        shell
+            .arg("-c")
+            .arg(command)
+            .current_dir(dir)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // A group of its own, for `ctrl+c` to stop with what it runs. If delta tui dies, the
+        // agent's stdin closes, at which it exits.
+        crate::diff_renderer::in_own_group(&mut shell);
+        let mut child = shell.spawn()?;
+        let client = Client {
+            stdin: child.stdin.take().expect("stdin is piped"),
+            lines: BufReader::new(child.stdout.take().expect("stdout is piped")).lines(),
+            last_id: 0,
+            refused: vec![],
+        };
+        let mut stderr = child.stderr.take().expect("stderr is piped");
+        Ok(Self {
+            child,
+            client,
+            stderr: std::thread::spawn(move || {
+                let mut text = vec![];
+                let _ = stderr.read_to_end(&mut text);
+                String::from_utf8_lossy(&text).into_owned()
+            }),
+        })
+    }
+
+    /// What it was to do, once it has `ended`, or why it couldn't, once it has exited.
+    fn finish<T>(self, ended: Result<T, Failure>) -> Result<T, String> {
+        drop(self.client);
+        let status = wait(self.child);
+        ended.map_err(|failure| match failure {
+            Failure::Said(why) => why,
+            Failure::Exited => {
+                // Its last line, as adapters log to stderr too.
+                let stderr = self.stderr.join().unwrap_or_default();
+                let said = stderr.trim().lines().next_back().unwrap_or_default();
+                let status = status.map_or("killed".to_owned(), |status| status.to_string());
+                match said {
+                    "" => format!("it exited without answering ({status})"),
+                    said => format!("{said} ({status})"),
+                }
+            }
+        })
+    }
 }
 
 /// Wait for `child` to exit, killing it if it doesn't soon.
@@ -168,7 +211,41 @@ fn wait(mut child: Child) -> Option<std::process::ExitStatus> {
     None
 }
 
-/// Why a turn has no answer.
+/// Wait until no message to the session `id` is being answered by an agent any delta tui started, and
+/// keep others waiting while what this gives is held: what a session is told by two processes at
+/// once is lost.
+fn hold(
+    id: &str,
+    cancelled: &AtomicBool,
+    events: &Sender<AgentEvent>,
+) -> Result<Option<File>, Failure> {
+    let name: String = id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
+        .collect();
+    let path = std::env::temp_dir().join(format!("delta-session-{name}.lock"));
+    let failed =
+        |e: std::io::Error| Failure::Said(format!("it couldn't lock {}: {e}", path.display()));
+    let file = File::create(&path).map_err(failed)?;
+    let mut told = false;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Some(file)),
+            Err(TryLockError::WouldBlock) if cancelled.load(Ordering::SeqCst) => {
+                return Err(Failure::Exited);
+            }
+            Err(TryLockError::WouldBlock) => {
+                if !std::mem::replace(&mut told, true) {
+                    let _ = events.send(AgentEvent::Waiting);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            Err(TryLockError::Error(e)) => return Err(failed(e)),
+        }
+    }
+}
+
+/// Why an agent didn't do what it was to.
 enum Failure {
     /// The agent closed its stdout, as when it exits.
     Exited,
@@ -187,20 +264,16 @@ struct Client {
 }
 
 impl Client {
-    fn take_turn(
-        &mut self,
-        turn: Turn,
-        events: &Sender<MessageStreamEvent>,
-    ) -> Result<(), Failure> {
-        let ignore = &mut |_: &Value| {};
-        let agent = self.request(
+    /// Say hello, giving what the agent can do.
+    fn initialize(&mut self) -> Result<Value, Failure> {
+        let mut agent = self.request(
             "initialize",
             json!({
                 "protocolVersion": 1,
                 "clientCapabilities": {},
                 "clientInfo": {"name": "delta tui", "version": env!("CARGO_PKG_VERSION")},
             }),
-            ignore,
+            &mut |_| {},
         )?;
         if agent["protocolVersion"] != 1 {
             return Err(Failure::Said(format!(
@@ -208,7 +281,51 @@ impl Client {
                 agent["protocolVersion"]
             )));
         }
-        let capabilities = &agent["agentCapabilities"];
+        Ok(agent["agentCapabilities"].take())
+    }
+
+    /// The agent's sessions, the latest first: none if it can't list them.
+    fn list(&mut self) -> Result<Vec<Listed>, Failure> {
+        let mut listed = vec![];
+        if self.initialize()?["sessionCapabilities"]["list"].is_null() {
+            return Ok(listed);
+        }
+        let mut params = json!({});
+        for _ in 0..PAGES {
+            let page = self.request("session/list", params, &mut |_| {})?;
+            let text = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+            let sessions = page["sessions"].as_array().into_iter().flatten();
+            listed.extend(sessions.map(|session| {
+                Listed {
+                    id: text(&session["sessionId"]),
+                    title: text(&session["title"]),
+                    dir: text(&session["cwd"]),
+                    updated: session["updatedAt"]
+                        .as_str()
+                        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok()),
+                    open: session["_meta"][crate::open_session::OPEN] == true,
+                }
+            }));
+            let Some(more) = page["nextCursor"].as_str() else {
+                break;
+            };
+            params = json!({"cursor": more});
+        }
+        Ok(listed)
+    }
+
+    /// Give the agent the message of `turn`, sending on what it says as `events`. The session is
+    /// `held` against other messages to it for as long as the agent has it, which is not at all if it
+    /// is open in another program, which takes messages when it can.
+    fn take_turn(
+        &mut self,
+        turn: Turn,
+        events: &Sender<AgentEvent>,
+        cancelled: &AtomicBool,
+        held: &mut Option<File>,
+    ) -> Result<(), Failure> {
+        let ignore = &mut |_: &Value| {};
+        let capabilities = self.initialize()?;
         let can = |what: &str| !capabilities["sessionCapabilities"][what].is_null();
         let place = |session: Option<&str>| {
             let mut params = json!({"cwd": turn.dir, "mcpServers": []});
@@ -217,21 +334,9 @@ impl Client {
             }
             params
         };
-        let mut in_terminal = false;
+        let mut open = false;
         let session = match &turn.session {
-            Session::Live(_) => unreachable!("live-session-command sends to it"),
             Session::New => id_of(&self.request("session/new", place(None), ignore)?)?,
-            Session::CopyOf(id) => {
-                if !can("fork") {
-                    return Err(Failure::Said(
-                        "it can't copy a session. Choose a new one".to_owned(),
-                    ));
-                }
-                let copy = self
-                    .request("session/fork", place(Some(id)), ignore)
-                    .map_err(|e| e.because(&format!("it couldn't copy the session {id}")))?;
-                id_of(&copy)?
-            }
             Session::Chosen(id) | Session::Continued(id) => {
                 let (which, instead) = match turn.session {
                     Session::Chosen(_) => (format!("the session {id}"), "Choose another"),
@@ -251,15 +356,22 @@ impl Client {
                         "it can't continue a session. {instead}"
                     )));
                 };
+                *held = hold(id, cancelled, events)?;
                 let resumed = self
                     .request(method, place(Some(id)), ignore)
                     .map_err(|e| e.because(&format!("it couldn't continue {which}. {instead}")))?;
-                in_terminal = resumed["_meta"][crate::open_session::OPEN] == true;
+                open = resumed["_meta"][crate::open_session::OPEN] == true;
+                if open {
+                    *held = None;
+                }
                 id.clone()
             }
         };
-        let _ = events.send(MessageStreamEvent::Session(session.clone()));
-        let prompt = match in_terminal {
+        if turn.session == Session::New {
+            *held = hold(&session, cancelled, events)?;
+        }
+        let _ = events.send(AgentEvent::Session(session.clone()));
+        let prompt = match open {
             true => turn.typed,
             false => (turn.prompt)(&session),
         };
@@ -280,10 +392,7 @@ impl Client {
                 if body.is_empty() || sent.as_ref().is_some_and(|(_, last)| *last == body) {
                     return;
                 }
-                let _ = events.send(MessageStreamEvent::Progress {
-                    body: body.clone(),
-                    agent: None,
-                });
+                let _ = events.send(AgentEvent::Progress(body.clone()));
                 sent = Some((Instant::now(), body));
             },
         )?;
@@ -305,7 +414,7 @@ impl Client {
         if body.is_empty() {
             return Err(Failure::Said("it ended without an answer".to_owned()));
         }
-        let _ = events.send(MessageStreamEvent::Reply { body, agent: None });
+        let _ = events.send(AgentEvent::Reply(body));
         Ok(())
     }
 

@@ -95,7 +95,7 @@ fn help_mentions_review() {
         )
         .unwrap_err()
         .to_string();
-        for name in ["send-message-command", "pr-summary-style", "agent-prompt"] {
+        for name in ["choose-session", "pr-summary-style", "agent-prompt"] {
             assert!(help.contains(name), "{flag}: {name}: {help}");
         }
     }
@@ -135,7 +135,7 @@ fn show_config_lists_theirs() {
 
     for name in [
         "comment-style",
-        "send-message-command",
+        "choose-session",
         "toggle-viewed",
         "pr-menu",
         "message-agent",

@@ -5,6 +5,7 @@ pub(crate) mod acp;
 pub(crate) mod agents;
 pub(crate) mod db;
 pub(crate) mod messages;
+pub(crate) mod sessions;
 pub(crate) mod store;
 pub(crate) mod workspace;
 
@@ -400,7 +401,7 @@ pub(crate) struct Working {
     /// When the agent started (`delivered_at`), or when it was queued (`created_at`) if not yet
     /// delivered.
     pub since: chrono::DateTime<chrono::FixedOffset>,
-    /// Whether an agent has picked up the message (`listen` printed it or `send-message-command`
+    /// Whether an agent has picked up the message (`listen` printed it, or it
     /// delivered it).
     pub delivered: bool,
     /// Short label for the task (e.g. `"walkthrough"`), if sent from a named prompt or progress

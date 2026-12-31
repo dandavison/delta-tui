@@ -341,7 +341,6 @@ fn log_view_stays_still_when_commit_thread_above_viewport_grows_and_shrinks() {
 #[test]
 fn scrolling_past_cursor_while_thread_pulses_does_not_jump_viewport_or_cursor() {
     let mut ctx = setup_clone!();
-    ctx.config().general.send_message_command = Some("cat > /dev/null".to_owned());
     for i in 1..=20 {
         commit_file(
             &ctx.dir,
@@ -355,6 +354,8 @@ fn scrolling_past_cursor_while_thread_pulses_does_not_jump_viewport_or_cursor() 
         &mut app,
         keys("ll/commit 20<enter>iquestion<ctrl+s>/question<enter>@go<enter>"),
     );
+    review_cli(&ctx.dir, &["listen"]);
+    ctx.update(&mut app, keys("gr"));
     assert!(app.screen().threads().unwrap().pulsing.get());
 
     // Scroll the viewport down with ctrl+e until the cursor (on commit 20's thread) is off screen.
@@ -747,43 +748,25 @@ fn show_view_supports_line_and_file_comments_isolated_from_workdir() {
     );
 }
 
-/// Messaging an agent from a show-view diff-line comment exports `DELTA_COMMIT` and quotes the
-/// commented line from that commit.
+/// An agent sent a message about a comment on a line of a commit's diff is told the commit, and given
+/// the line as it is in it.
 #[test]
-fn show_view_line_comment_dispatches_with_delta_commit_and_quote() {
+fn an_agent_is_told_the_commit_a_line_comment_is_on() {
     let mut ctx = setup_clone!();
     commit_file(&ctx.dir, "alpha.txt", "before\n", "add alpha");
     commit_file(&ctx.dir, "alpha.txt", "after\n", "change alpha");
-    let head_oid = git2::Repository::open(&ctx.dir)
-        .unwrap()
-        .head()
-        .unwrap()
-        .peel_to_commit()
-        .unwrap()
-        .id()
-        .to_string();
-    // Relative, as the command runs in the repository's root and `sh` would take a Windows
-    // path's backslashes as escapes.
-    let out_file = ctx.dir.join(".dispatch-capture");
-    let cmd = "printf 'COMMIT=%s\\nTHREAD=%s\\n' \"$DELTA_COMMIT\" \"$DELTA_THREAD\" > .dispatch-capture; cat >> .dispatch-capture".to_owned();
-    ctx.config().general.send_message_command = Some(cmd);
+    super::started_agents::with_agents(&mut ctx, &["bot"], "");
     let mut app = init_app(&mut ctx);
 
     ctx.update(&mut app, keys("ll/change alpha<enter><enter>"));
     ctx.update(
         &mut app,
-        keys("/after<enter>iwhy this?<ctrl+s>/why this<enter>@bot explain<enter>"),
+        keys("/after<enter>iwhy this?<ctrl+s>/why this<enter>@@bot explain<enter>"),
     );
 
-    let captured = std::fs::read_to_string(&out_file).expect("send-message-command should run");
-    assert!(
-        captured.contains(&format!("COMMIT={head_oid}")),
-        "DELTA_COMMIT should be the shown commit's OID:\n{captured}"
-    );
-    assert!(
-        captured.contains("after"),
-        "stdin markdown should quote the commented line:\n{captured}"
-    );
+    let prompt = &super::started_agents::prompts(&ctx)[0];
+    assert!(prompt.contains("> after"), "{prompt}");
+    assert!(prompt.contains(&head_oid(&ctx.dir)[..7]), "{prompt}");
 }
 
 /// Show view still supports diff-line comments when `show-args` uses a custom `--format` that

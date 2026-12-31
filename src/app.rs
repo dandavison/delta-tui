@@ -421,9 +421,10 @@ impl App {
             Some(
                 cli::Commands::Threads { .. }
                 | cli::Commands::Review { .. }
-                | cli::Commands::Acp { .. },
+                | cli::Commands::Acp { .. }
+                | cli::Commands::Sessions,
             ) => {
-                unreachable!("delta_tui::run runs threads and review without the TUI")
+                unreachable!("delta_tui::run runs these without the TUI")
             }
             Some(
                 cli::Commands::Rg { .. }
@@ -1218,15 +1219,14 @@ impl App {
         crate::ops::pr::apply_answer(self, asked, answer)
     }
 
-    /// An agent whose answer to a message sent from here has not come, if there is one. Not one
-    /// `send-message-command` sent to, which is left to finish.
+    /// An agent whose answer to a message sent from here has not come, if there is one.
     pub(crate) fn answering(&self) -> Option<&str> {
         self.state
             .running_messages
             .iter()
             .map(|running| &running.message)
-            .find(|message| message.by_delta && !message.replied)
-            .map(|message| message.agent.as_deref().unwrap_or("an agent"))
+            .find(|message| !message.replied)
+            .map(|message| message.to.as_str())
     }
 
     /// Stop the agents delta tui started, as it quits.

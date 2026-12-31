@@ -191,6 +191,12 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
         )?;
         return Ok(0);
     }
+    if let Some(cli::Commands::Sessions) = &args.command {
+        let dir = std::env::current_dir().map_err(Error::Term)?;
+        let agents = config.resolved(&dir, None)?.general.agents;
+        threads::sessions::print(&agents, &dir, &mut io::stdout()).map_err(Error::Term)?;
+        return Ok(0);
+    }
     if let Some(cli::Commands::Acp { agent, command }) = &args.command {
         return open_session::run(*agent, command);
     }
