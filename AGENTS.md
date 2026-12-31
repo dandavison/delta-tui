@@ -125,6 +125,7 @@ The owner's config, `~/src/devenv/dotfiles/delta/delta.gitconfig` (which `~/.git
 
 - [`src/threads/store.rs`](src/threads/store.rs): anchoring, quoting, markdown export, import.
 - [`src/threads/messages.rs`](src/threads/messages.rs): messages to agents, one implementation for workspace threads and reviews (`Messages`, held by `WorkspaceThreads` and `LocalBackend`; they differ only in `About` and in how the caller prints their threads): `@` routing, `listen`, progress, replies and answers, and recording what agents delta tui starts say (`Messages::record`). It reads and writes only the threads and messages tables.
+- [`src/threads/acp.rs`](src/threads/acp.rs): delta tui's end of ACP: a turn of an agent, listing its sessions, the queue and lock that keep messages to one session in order. [`src/open_session/`](src/open_session/mod.rs): `delta tui acp`, the agent's end, for sessions open in a terminal. [`src/threads/sessions.rs`](src/threads/sessions.rs), [`send.rs`](src/threads/send.rs), [`session_names.rs`](src/threads/session_names.rs): `delta tui sessions`, `delta tui send`, and the titles of sessions shown.
 - [`src/pr/mod.rs`](src/pr/mod.rs): `PrState`, the `threads`/`review` CLI. [`src/pr/github.rs`](src/pr/github.rs): `GitHub` trait, `Gh` (gh + GraphQL).
 - [`src/screen/threads.rs`](src/screen/threads.rs): drawing threads, comment box, pulse, walkthroughs; the `comment-*` options.
 - Tests: `local_pr.rs`, `pr.rs`, `file_view.rs`, `walkthrough.rs`, `lifecycle.rs`, `busy.rs`, `github_in_background.rs` in `src/tests`.
