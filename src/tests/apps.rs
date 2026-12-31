@@ -469,7 +469,7 @@ fn a_row_without_a_field_its_preview_uses_has_no_preview() {
 fn an_app_binding_right_is_refused_on_startup() {
     let config = crate::config::configured_with(
         "",
-        "[delta]\n\tapp = notion pipeline notion-search {query}\n\tapp = notion right open {path}\n",
+        "[delta \"app.notion\"]\n\tpipeline = notion-search {query}\n\tkey = right open {path}\n",
         None,
     )
     .unwrap();
@@ -478,6 +478,96 @@ fn an_app_binding_right_is_refused_on_startup() {
         [
             "- app notion: right moves the text cursor in a pipeline app: put what it does on another key, such as enter"
         ]
+    );
+}
+
+/// An app is a section of its own in git config, its keys each a `key` line. A later value wins, and
+/// a built-in app keeps the parts that are not set. The case of the app's name is kept.
+#[test]
+fn an_app_is_a_section_of_git_config() {
+    let config = crate::config::configured(
+        "",
+        r#"
+[delta "app.My.Notes"]
+    pipeline = notes list
+    empty = x
+[delta "app.My.Notes"]
+    pipeline = notes search {query}
+    key = enter open {path}
+    key = ctrl+o run open {url}
+    key = enter edit {path}
+[delta "app.files"]
+    key = ctrl+t run echo {file}
+"#,
+    );
+    let apps = &config.general.apps;
+    let notes: Vec<(&str, &str)> = apps["My.Notes"]
+        .iter()
+        .map(|(part, value)| (part.as_str(), value.as_str()))
+        .collect();
+    assert_eq!(
+        notes,
+        [
+            ("ctrl+o", "run open {url}"),
+            ("enter", "edit {path}"),
+            ("pipeline", "notes search {query}"),
+        ]
+    );
+    assert_eq!(apps["files"]["ctrl+t"], "run echo {file}");
+    assert_eq!(apps["files"]["enter"], "open {file} {line}");
+    assert_eq!(
+        config.binding_errors.len(),
+        1,
+        "{:?}",
+        config.binding_errors
+    );
+    assert!(config.binding_errors[0].contains("empty"));
+}
+
+/// What can't be read of an app in git config is said, and the rest is read.
+#[test]
+fn what_is_wrong_in_an_apps_section_is_said() {
+    let errors = |gitconfig: &str| {
+        crate::config::configured("", gitconfig)
+            .binding_errors
+            .join("\n")
+    };
+    let app = |line: &str| {
+        errors(&format!(
+            "[delta \"app.notes\"]\n    pipeline = notes\n    {line}\n"
+        ))
+    };
+    assert_eq!(app("items = json"), "");
+    for (line, said) in [
+        ("enter = open {path}", "key = enter open {path}"),
+        ("previw = file {file}", "previw"),
+        ("key = enter", "'enter'"),
+        ("key", "key"),
+    ] {
+        let wrong = app(line);
+        assert!(
+            wrong.contains("app notes") && wrong.contains(said),
+            "{line}: {wrong}"
+        );
+    }
+    let old = errors("[delta]\n    app = notes pipeline notes\n");
+    assert!(old.contains("[delta \"app.<name>\"]"), "{old}");
+}
+
+/// The section of an app is not a feature, to offer or to turn on.
+#[test]
+fn an_apps_section_is_not_a_feature() {
+    let dir = temp_dir::TempDir::new().unwrap();
+    let path = dir.path().join("gitconfig");
+    fs::write(
+        &path,
+        "[delta \"app.notes\"]\n    pipeline = notes\n[delta \"mine\"]\n    navigate = true\n",
+    )
+    .unwrap();
+    let git_config = git2::Config::open(&path).unwrap();
+    assert_eq!(
+        crate::diff_renderer::offered_features(&["*".to_owned()], &git_config).unwrap(),
+        ["mine"]
     );
 }
 

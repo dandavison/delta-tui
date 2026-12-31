@@ -133,6 +133,31 @@ fn the_text_is_git_config_saying_what_each_setting_does() {
     assert!(lines.contains(&"# alt-editor ="), "{text}");
 }
 
+/// Pipeline apps are listed as they are written in git config, each in a section of its own, so that
+/// reading the text as git config gives the same apps.
+#[test]
+fn the_text_has_each_pipeline_app_as_git_config_takes_it() {
+    let ours = "[delta \"app.notes\"]\n    pipeline = notes '{query}' # \\\"x\\\"\n    pipeline = \"notes {query} \\\"a; b\\\"\"\n    key = ctrl+o run open {url}\n";
+    let config = crate::config::configured("", ours);
+    let dir = temp_dir::TempDir::new().unwrap();
+    let settings = show_config::settings(&config, dir.path()).unwrap();
+    let apps = find(&settings, "app.<name>");
+    assert!(apps.set);
+    assert!(
+        apps.values
+            .contains(&"notes.key = ctrl+o run open {url}".to_owned()),
+        "{:?}",
+        apps.values
+    );
+
+    let text = show_config::text(&settings, false);
+
+    assert!(text.contains("\n[delta \"app.files\"]\n"), "{text}");
+    let again = crate::config::configured("", &text);
+    assert_eq!(again.general.apps, config.general.apps);
+    assert_eq!(again.binding_errors, Vec::<String>::new());
+}
+
 /// Painted, as for a terminal, a style is drawn in itself, a decoration style too, and nothing
 /// else is; unpainted, as for a file, nothing is.
 #[test]
@@ -305,7 +330,7 @@ fn the_list_of_settings_is_not_made_on_every_start() {
 fn show_config_says_what_is_wrong_with_the_config() {
     let config = crate::config::configured(
         "",
-        "[delta]\n\tapp = bad pipeline rg {query}\n\tapp = \"bad ctrl+o run open '{url}'\"\n\tbind = root.no-such-action ctrl+g\n",
+        "[delta \"app.bad\"]\n\tpipeline = rg {query}\n\tkey = \"ctrl+o run open '{url}'\"\n[delta]\n\tbind = root.no-such-action ctrl+g\n",
     );
     let wrong = show_config::wrong(&config).unwrap();
     assert!(wrong.contains("bad"), "{wrong}");
