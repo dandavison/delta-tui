@@ -168,7 +168,12 @@ pub enum Commands {
     },
     /// List the sessions of the agents in the setting `agent`, and a new one of each, as lines of
     /// JSON, for the pipeline app `sessions`, which chooses the one a message is sent to.
-    Sessions,
+    Sessions {
+        /// Print only the id of the session of Claude Code, Antigravity or Codex that this command
+        /// is run in, or fail if it is run in none.
+        #[clap(long)]
+        current: bool,
+    },
     /// Search with rg: `delta tui rg <pattern>` opens search with this command.
     #[command(disable_help_flag = true)]
     Rg {

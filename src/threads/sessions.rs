@@ -11,7 +11,8 @@ const DIR: usize = 36;
 
 /// Print a row for a new session of each of `agents`, by name with its command, then for each
 /// session they have, as a line of JSON: `session` is its id, or `new`, and `agent` the agent's
-/// name. Those in `dir` come first, and then the latest.
+/// name; `title`, `dir` and `open`, whether a program has it open, are for other programs. Those in
+/// `dir` come first, and then the latest.
 ///
 /// The rows for new sessions are printed at once, as agents take a while to list theirs.
 pub(crate) fn print(
@@ -86,6 +87,9 @@ pub(crate) fn print(
             "id": session.id,
             "session": session.id,
             "agent": agent,
+            "title": session.short_title(),
+            "dir": session.dir,
+            "open": session.open,
         });
         writeln!(out, "{row}")?;
     }
