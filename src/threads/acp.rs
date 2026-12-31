@@ -170,6 +170,16 @@ impl Listed {
     }
 }
 
+/// `dir`, cut to `width` from its start, as its end tells it from others.
+pub(crate) fn cut_dir(dir: &str, width: usize) -> String {
+    let length = dir.chars().count();
+    if length <= width {
+        return dir.to_owned();
+    }
+    let end: String = dir.chars().skip(length - width.saturating_sub(1)).collect();
+    format!("…{end}")
+}
+
 /// `text`, cut to `width`.
 pub(crate) fn cut(text: &str, width: usize) -> String {
     if text.chars().count() <= width {
@@ -186,8 +196,14 @@ const PAGES: usize = 8;
 /// list them.
 pub(crate) fn sessions(command: &str, dir: &Path) -> Result<Vec<Listed>, String> {
     let mut agent = Agent::start(command, dir).map_err(|e| e.to_string())?;
-    let listed = agent.client.list();
-    agent.finish(listed)
+    match agent.client.list() {
+        Ok(listed) => {
+            // Some take seconds to exit once their stdin closes, and nothing is lost here.
+            crate::diff_renderer::kill(agent.child);
+            Ok(listed)
+        }
+        failed => agent.finish(failed),
+    }
 }
 
 /// An agent's ACP command, running.

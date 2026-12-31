@@ -1,7 +1,7 @@
 //! `delta tui sessions`: the sessions of the agents the setting `agent` has, for the built-in
 //! pipeline app that chooses the one a message is sent to.
 
-use super::acp::{self, Listed, cut};
+use super::acp::{self, Listed, cut, cut_dir};
 use serde_json::json;
 use std::{collections::BTreeMap, io::Write, path::Path};
 
@@ -69,13 +69,13 @@ pub(crate) fn print(
     let names = names.max().unwrap_or(0);
     for (agent, session) in &sessions {
         let title = cut(&session.short_title(), titles);
-        let dir = cut(&session.short_dir(), dirs);
+        let dir = cut_dir(&session.short_dir(), dirs);
         let when = session
             .updated
             .map(|at| chrono_humanize::HumanTime::from(at).to_string());
-        let open = if session.open { "  open" } else { "" };
+        let open = if session.open { "open" } else { "" };
         let display = format!(
-            "{title:<titles$}  {agent:<names$}  {dir:<dirs$}  {:<15}{open}",
+            "{title:<titles$}  {agent:<names$}  {open:<4}  {dir:<dirs$}  {}",
             when.unwrap_or_default()
         );
         let row = json!({
