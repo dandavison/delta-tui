@@ -1421,28 +1421,96 @@ fn settings_no_longer_read_say_what_to_set() {
     }
 }
 
-/// A thread's first row has the title and the directory of its agent's session, once the agent has
-/// said what they are.
-#[test]
-fn a_thread_shows_what_its_agents_session_is_called() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_agents(&mut ctx, &["claude"], "LIST=1");
+/// Have the agents list the sessions `one`, which is open elsewhere, and `two`, which is not.
+fn with_listed_sessions(ctx: &TestContext) {
     fs::write(
         ctx.dir.join(".git/listed"),
-        r#"{\"sessionId\":\"abc-123\",\"cwd\":\"/work/parser\",\"title\":\"Fix the parser\"}"#
-            .replace('\\', ""),
+        r#"{"sessionId":"one","cwd":"/work/parser","title":"Fix the parser","_meta":{"delta-tui/open":true}},{"sessionId":"two","cwd":"/work/lexer","title":"Fix the lexer"}"#,
     )
     .unwrap();
-    choose(&ctx, "abc-123 claude");
+}
+
+/// The first reply from a session says what it is called and where it was started, and later ones
+/// say nothing until another session replies.
+#[test]
+fn a_reply_says_which_session_it_is_from_when_that_changes() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "LIST=1");
+    with_listed_sessions(&ctx);
+    choose(&ctx, "one claude");
     let mut app = async_app(&mut ctx);
-
     ctx.update(&mut app, keys("/new<enter>ihello@@"));
+    let replies = |ctx: &mut TestContext, app: &mut crate::app::App, count: usize| {
+        wait_until(ctx, app, |ctx, app| {
+            app.state.running_messages.is_empty()
+                && comments(ctx)
+                    .iter()
+                    .filter(|c| c["agent"].is_string())
+                    .count()
+                    == count
+        });
+    };
+    let shows = |screen: &str, title: &str| screen.matches(title).count();
+    replies(&mut ctx, &mut app, 1);
+    let from = "'Fix the parser' started in /work/parser";
+    wait_until(&mut ctx, &mut app, |ctx, _| screen_text(ctx).contains(from));
+    let screen = screen_text(&ctx);
+    let first = screen.lines().position(|line| line.contains(from));
+    let reply = screen.lines().position(|line| line.contains("claude ["));
+    assert_eq!(first, reply, "{screen}");
 
-    wait_until(&mut ctx, &mut app, |ctx, app| {
-        app.state.running_messages.is_empty()
-            && screen_text(ctx).contains("claude: 'Fix the parser' in /work/parser")
+    ctx.update(&mut app, keys("/hello<enter>@again<enter>"));
+    replies(&mut ctx, &mut app, 2);
+    assert_eq!(shows(&screen_text(&ctx), "Fix the parser"), 1);
+
+    choose(&ctx, "two agy");
+    ctx.update(&mut app, keys("/hello<enter>@@agy you?<enter>"));
+    replies(&mut ctx, &mut app, 3);
+    wait_until(&mut ctx, &mut app, |ctx, _| {
+        screen_text(ctx).contains("'Fix the lexer' started in /work/lexer")
     });
+}
+
+/// The box a reply is written in says which session it will go to, and the directory it works in:
+/// its own where it is open, and otherwise the one delta tui is in, where it is started.
+#[test]
+fn the_reply_box_says_where_the_message_will_go() {
+    for (session, to) in [
+        ("one", "to 'Fix the parser', open in /work/parser"),
+        ("two", "to 'Fix the lexer' in "),
+    ] {
+        let mut ctx = setup_clone!();
+        setup(&mut ctx);
+        with_agents(&mut ctx, &["claude"], "LIST=1");
+        with_listed_sessions(&ctx);
+        choose(&ctx, &format!("{session} claude"));
+        let mut app = async_app(&mut ctx);
+        ctx.update(&mut app, keys("/new<enter>ihello@@"));
+        wait_until(&mut ctx, &mut app, |ctx, app| {
+            app.state.running_messages.is_empty() && comments(ctx).len() == 2
+        });
+
+        ctx.update(&mut app, keys("/hello<enter>i"));
+
+        wait_until(&mut ctx, &mut app, |ctx, _| screen_text(ctx).contains(to));
+        let screen = screen_text(&ctx);
+        let line = screen.lines().find(|line| line.contains(to)).unwrap();
+        assert!(line.contains("Reply"), "{screen}");
+        assert!(!line.contains("/work/lexer"), "{screen}");
+    }
+}
+
+/// With no session in the thread, the box says nothing of where a message will go: it is asked.
+#[test]
+fn the_reply_box_of_a_thread_with_no_session_doesnt_say_where_it_goes() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>i"));
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("Reply (editing)"), "{screen}");
 }
 
 /// Agents are not asked again and again for the name of a session none of them has.
