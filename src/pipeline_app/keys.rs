@@ -502,12 +502,18 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
     }
 }
 
-/// Close the pipeline app with `value` chosen, for what opened it, or if it was opened alone, for
-/// delta tui to print as it quits. One a key opened over a screen has nothing to give it to.
+/// Give `value`, chosen in the pipeline app, to what waits for it, which closes the pipeline app;
+/// or if it was opened alone, quit, for delta tui to print it. One a key opened over a screen has
+/// nothing to give it to.
 fn give_chosen(app: &mut App, value: String) -> Res<()> {
     let alone = app.state.screens.len() == 1;
     let pipeline_app = pipeline_app_mut(app).unwrap();
-    if !alone && !pipeline_app.awaited {
+    if pipeline_app.awaited {
+        remember_typed(app)?;
+        app.state.chosen = Some(value);
+        return Ok(());
+    }
+    if !alone {
         let name = pipeline_app.name().to_owned();
         app.display_error(format!(
             "{name} is for choosing from another program: `delta tui --app {name}` prints what is \

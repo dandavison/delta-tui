@@ -1545,33 +1545,72 @@ impl App {
         Ok(())
     }
 
-    /// What the person chooses in `name`, one of their commands or pipeline apps, if anything.
-    pub(crate) fn choose_in(&mut self, term: &mut Term, name: &str) -> Res<Option<String>> {
-        match Named::of(&self.state.config, name) {
-            Named::Command => match crate::ops::command::filled(self, term, name)? {
-                Some(command) => self.run_to_choose(term, name, &command),
+    /// What the person chooses in `chooser`, as `choose-session` is written, if anything.
+    pub(crate) fn choose_in(&mut self, term: &mut Term, chooser: &str) -> Res<Option<String>> {
+        use crate::config::Chooser;
+        match crate::config::chooser(&self.state.config.general, chooser)
+            .map_err(Error::PipelineApp)?
+        {
+            Chooser::Command(name) => match crate::ops::command::filled(self, term, &name)? {
+                Some(command) => self.run_to_choose(term, &name, &command),
                 None => Ok(None),
             },
-            Named::App => self.asking(term, |app, term| app.choose_in_app(term, name)),
-            _ => Err(Error::PipelineApp(crate::config::not_a_chooser(name))),
+            Chooser::Apps(names) => self.asking(term, |app, term| app.choose_in_apps(term, &names)),
         }
     }
 
-    /// Open the pipeline app `name` over the screen in view, and wait until something is chosen in
-    /// it or it is closed. What is opened from it is used meanwhile as it always is.
-    fn choose_in_app(&mut self, term: &mut Term, name: &str) -> Res<Option<String>> {
+    /// Open the pipeline app that is first of `names` over the screen in view, then each other over
+    /// the one before, given what is chosen in it, and wait until something is chosen in the last or
+    /// the first is closed. Closing another goes back to the one before. What is opened from one is
+    /// used meanwhile as it always is.
+    fn choose_in_apps(&mut self, term: &mut Term, names: &[String]) -> Res<Option<String>> {
         let under = self.state.screens.len();
+        let result = self.choose_in_each(term, names, under);
+        // They stay open until something is chosen in the last, and an error leaves them open, with
+        // nothing waiting for what is chosen.
+        if self.state.screens.len() > under {
+            self.state.screens.truncate(under);
+            self.screen_mut().come_back()?;
+        }
+        self.stage_redraw();
+        result
+    }
+
+    /// Choose in each of `names`, pipeline apps, as [`Self::choose_in_apps`] says, over the lowest
+    /// `under` screens, leaving them open once something is chosen in the last.
+    fn choose_in_each(
+        &mut self,
+        term: &mut Term,
+        names: &[String],
+        under: usize,
+    ) -> Res<Option<String>> {
+        self.open_to_choose(term, &names[0], None)?;
+        loop {
+            self.run_while(term, TICK, |app| {
+                app.state.chosen.is_none() && app.state.screens.len() > under
+            })?;
+            let Some(chosen) = self.state.chosen.take() else {
+                return Ok(None);
+            };
+            // It was chosen in the app on top, the last opened that is not closed.
+            let Some(next) = names.get(self.state.screens.len() - under) else {
+                return Ok(Some(chosen));
+            };
+            if let Err(error) = self.open_to_choose(term, next, Some(&chosen)) {
+                self.display_error(error.to_string());
+            }
+        }
+    }
+
+    /// Open the pipeline app `name`, for what is chosen in it to be taken from
+    /// [`State::chosen`], given what was `chosen` in the app before it, if there is one.
+    fn open_to_choose(&mut self, term: &Term, name: &str, chosen: Option<&str>) -> Res<()> {
         let size = term.size().map_err(Error::Term)?;
-        let screen = crate::pipeline_app::screen_to_choose_in(self, size, name)
+        let screen = crate::pipeline_app::screen_to_choose_in(self, size, name, chosen)
             .map_err(Error::PipelineApp)?;
         self.state.screens.push(screen);
-        let result = self.run_while(term, TICK, |app| app.state.screens.len() > under);
-        // An error leaves it open, with nothing waiting for what is chosen.
-        self.state.screens.truncate(under);
         self.stage_redraw();
-        // Taken first: nothing else is to be given it.
-        let chosen = self.state.chosen.take();
-        result.map(|()| chosen)
+        Ok(())
     }
 
     /// Give the terminal to the shell command `command`, called `name`, for the person to choose

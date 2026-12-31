@@ -102,7 +102,8 @@ and features in `[delta "<name>"]` sections.
   Agent Client Protocol: `claude-agent-acp`, `agy acp`, `codex-acp` or `copilot --acp`, which the
   person installs. It starts from a copy of a session the person gives, or chooses in
   `choose-session`, the name of a pipeline app or a command that gives the session's id and its
-  agent's name.
+  agent's name, or of several pipeline apps to choose in one after another, as
+  `projects | sessions-in`.
 - `features = <name> ...` turns features on; in the TUI, `H` lists them, and `T` steps through
   delta's themes.
 

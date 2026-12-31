@@ -25,9 +25,15 @@ pub(crate) const PARTS: [&str; 6] = [
     "preview",
 ];
 
+/// The placeholder for what was chosen in the app before this one, where one is chosen in after
+/// another.
+const CHOSEN: &str = "chosen";
+
 #[derive(Clone, Debug)]
 pub(crate) struct PipelineAppConfig {
     pub(crate) name: String,
+    /// What was chosen in the app before this one, if there was one.
+    pub(crate) chosen: Option<String>,
     pub(crate) pipeline: String,
     pub(crate) items: Items,
     /// The word the pipeline app's line starts with in place of the pipeline's `{query}`, selected,
@@ -134,6 +140,8 @@ impl PipelineAppConfig {
         if let Some(error) = super::run::source_error(&pipeline) {
             return Err(format!("app {name}: {error}"));
         }
+        crate::template::placeholders_outside_quotes(&pipeline, |field| field == CHOSEN)
+            .map_err(|field| quoted(name, "pipeline", &field))?;
         let query = part("query").unwrap_or_default().to_owned();
         if !query.is_empty() && !pipeline.contains(QUERY) {
             return Err(format!(
@@ -196,6 +204,7 @@ impl PipelineAppConfig {
         }
         Ok(Self {
             name: name.to_owned(),
+            chosen: None,
             pipeline,
             items,
             query,
@@ -204,6 +213,29 @@ impl PipelineAppConfig {
             preview,
             keys,
         })
+    }
+
+    /// The app, listing for what was `chosen` in the app before it, or what is wrong: that it
+    /// needs that, and there was none.
+    pub(crate) fn given_chosen(mut self, chosen: Option<&str>) -> Result<Self, String> {
+        if crate::template::uses(&self.pipeline, CHOSEN) {
+            let chosen = chosen.ok_or_else(|| {
+                format!(
+                    "{} lists for what is chosen in another pipeline app: open it after one, as \
+                     in choose-session = <other app> | {}",
+                    self.name, self.name
+                )
+            })?;
+            self.pipeline = crate::template::fill_known(
+                &self.pipeline,
+                &[(CHOSEN, super::line::quote(chosen).into_owned())],
+            );
+            if let Some(error) = super::run::source_error(&self.pipeline) {
+                return Err(format!("app {}: {error}", self.name));
+            }
+        }
+        self.chosen = chosen.map(str::to_owned);
+        Ok(self)
     }
 
     /// What `key` does, if anything.

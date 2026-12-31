@@ -34,13 +34,14 @@ pub(crate) fn open_app(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
 }
 
 /// A screen in a terminal of `size` of the app `name`, for `choose` in it to give what is chosen to
-/// what opens it, or what is wrong.
+/// what opens it, or what is wrong. `chosen` is what was chosen in the app before it, if any.
 pub(crate) fn screen_to_choose_in(
     app: &App,
     size: (u16, u16),
     name: &str,
+    chosen: Option<&str>,
 ) -> Result<Screen, String> {
-    let mut screen = pipeline_app_screen(app, size, name, None)?;
+    let mut screen = screen_for(app, size, name, None, chosen)?;
     if let Some(pipeline_app) = &mut screen.pipeline_app {
         pipeline_app.awaited = true;
     }
@@ -65,10 +66,21 @@ pub(crate) fn pipeline_app_screen(
     name: &str,
     given: Option<Given>,
 ) -> Result<Screen, String> {
+    screen_for(app, size, name, given, None)
+}
+
+/// [`pipeline_app_screen`], of an app that lists for what was `chosen` in another, if given.
+fn screen_for(
+    app: &App,
+    size: (u16, u16),
+    name: &str,
+    given: Option<Given>,
+    chosen: Option<&str>,
+) -> Result<Screen, String> {
     let Some(parts) = app.state.config.general.apps.get(name) else {
         return Err(format!("There is no pipeline app called {name}"));
     };
-    let definition = config::PipelineAppConfig::parse(name, parts)?;
+    let definition = config::PipelineAppConfig::parse(name, parts)?.given_chosen(chosen)?;
     let root = app.state.workspace_root().map_err(|e| e.to_string())?;
     let reading = match definition.items {
         config::Items::Json => list::Reading::Json,
@@ -372,6 +384,7 @@ pub(crate) fn choose(
         })
         .collect();
     let definition = config::PipelineAppConfig {
+        chosen: None,
         name: prompt.to_owned(),
         pipeline: String::new(),
         items: config::Items::Json,

@@ -373,11 +373,12 @@ impl PipelineApp {
             .then(|| (self.history_kind(), text.to_owned()))
     }
 
-    /// The fields of the selected item: in the tree, a file's path as `text` and as `file`, with
+    /// The fields of the selected item, with what was chosen in the app before this one as
+    /// `chosen`: in the tree, a file's path as `text` and as `file`, with
     /// no line, and nothing for a directory. None while the list says why the line won't run in
     /// place of its rows.
     fn selected_fields(&self) -> Option<HashMap<String, String>> {
-        match &self.tree {
+        let mut fields = match &self.tree {
             None if self.refusal().is_some() => None,
             Some(tree) => tree
                 .selected_path()
@@ -391,7 +392,11 @@ impl PipelineApp {
                     .into()
                 }),
             None => self.list.selected_item().map(|item| item.fields.clone()),
+        }?;
+        if let Some(chosen) = &self.config.chosen {
+            fields.insert("chosen".to_owned(), chosen.clone());
         }
+        Some(fields)
     }
 
     /// What the selected item's preview is to show, if the app has a preview and an item is

@@ -195,7 +195,8 @@ pub struct GeneralConfig {
     #[serde(default)]
     pub agents: BTreeMap<String, String>,
     /// The pipeline app or command, by its name, in which the person chooses the session an agent
-    /// starts from, in place of typing its id: it gives the session's id and its agent's name.
+    /// starts from, in place of typing its id: it gives the session's id and its agent's name. Or
+    /// pipeline apps to choose in one after another, with `|` between them (see [`chooser`]).
     #[serde(default)]
     pub choose_session: Option<String>,
     /// A shell command that sends its stdin to an agent's session that is open elsewhere, as in a
@@ -1003,11 +1004,10 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
     );
     let picker_bindings = PickerBindings::from_config(bindings_config.picker, &mut binding_errors);
     binding_errors.extend(crate::pipeline_app::config::apps(&general.apps).1);
-    if let Some(name) = &general.choose_session
-        && !general.apps.contains_key(name)
-        && !general.commands.contains_key(name)
+    if let Some(value) = &general.choose_session
+        && let Err(wrong) = chooser(&general, value)
     {
-        binding_errors.push(not_a_chooser(name));
+        binding_errors.push(wrong);
     }
     // Command models are delta tui's own: none is read from the user's config.
     general.command_models = defaults
@@ -1026,9 +1026,36 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
     })
 }
 
-/// What is wrong with `choose-session` being `name`, which is no pipeline app or command.
-pub(crate) fn not_a_chooser(name: &str) -> String {
-    format!("choose-session is '{name}', which is not one of your pipeline apps or commands")
+/// What the person chooses something in.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Chooser {
+    /// A command of theirs, by its name.
+    Command(String),
+    /// Pipeline apps, by their names, one after another: each lists for what is chosen in the one
+    /// before, and what is chosen in the last is the choice.
+    Apps(Vec<String>),
+}
+
+/// What `choose-session` being `value` is, or what is wrong with it: a command, or pipeline apps
+/// with `|` between them.
+pub(crate) fn chooser(general: &GeneralConfig, value: &str) -> Result<Chooser, String> {
+    let names: Vec<&str> = value.split('|').map(str::trim).collect();
+    if let [name] = names[..]
+        && general.commands.contains_key(name)
+    {
+        return Ok(Chooser::Command(name.to_owned()));
+    }
+    match names.iter().find(|name| !general.apps.contains_key(**name)) {
+        Some(name) if names.len() == 1 => Err(format!(
+            "choose-session is '{name}', which is not one of your pipeline apps or commands"
+        )),
+        Some(name) => Err(format!(
+            "choose-session is '{value}', but '{name}' is not one of your pipeline apps"
+        )),
+        None => Ok(Chooser::Apps(
+            names.into_iter().map(str::to_owned).collect(),
+        )),
+    }
 }
 
 /// The feature keys set in one layer of the user's config, `none` included.
