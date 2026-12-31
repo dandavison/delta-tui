@@ -113,11 +113,14 @@ fn show_config_shows_the_commands_chosen_for_the_apps() {
     let chosen =
         crate::pipeline_app::config::chosen_pipelines(crate::pipeline_app::config::installed);
     for (app, pipeline) in chosen {
-        let line = format!("app = {app} pipeline {pipeline}");
-        assert!(
-            text.lines().any(|row| row.trim_matches('"') == line),
-            "{line}:\n{text}"
-        );
+        let (_, section) = text
+            .split_once(&format!("[delta \"app.{app}\"]\n"))
+            .unwrap_or_else(|| panic!("no {app}:\n{text}"));
+        let line = section
+            .lines()
+            .take_while(|line| !line.is_empty())
+            .find_map(|line| line.strip_prefix("pipeline = "));
+        assert_eq!(line.map(|line| line.trim_matches('"')), Some(&*pipeline));
     }
 }
 

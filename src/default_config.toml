@@ -275,7 +275,9 @@ confirm_discard = "line"
 # pipeline app's line is a live pipeline: its pipeline, then `| delta filter `. The line is edited
 # as plain text, and runs again as it is edited while it is the pipeline app's own pipeline, or a
 # pipeline of commands delta tui has command models of that only read; no other command runs. In
-# git config each part is `app = <name> <part> <value>`. The parts:
+# git config a pipeline app is a section, `[delta "app.<name>"]`, with `<part> = <value>` for each
+# part, and `key = <key> <what it does>` for each key; one of the same name as a pipeline app here
+# changes only what it sets. The parts:
 #   pipeline - a shell command, run in the project's root, whose output lines are the items,
 #              or `provider config`, a list delta tui gives: its settings, as JSON lines with
 #              the fields `name`, `description`, `default` and `value`. A `{query}` in a

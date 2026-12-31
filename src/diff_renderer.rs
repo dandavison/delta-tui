@@ -954,10 +954,13 @@ fn glob(entry: &str) -> Option<Regex> {
 
 /// The feature a `delta.<name>.<key>` config entry belongs to, and the key. A
 /// subsection name may itself contain dots, so it is everything between the
-/// section and the key.
+/// section and the key. A pipeline app's section is not a feature.
 fn feature_and_key(entry: &str) -> Option<(String, &str)> {
     let subsection_and_key = entry.strip_prefix("delta.")?;
     let (name, key) = subsection_and_key.rsplit_once('.')?;
+    if name.starts_with(crate::config_git::APP_SECTION) {
+        return None;
+    }
     Some((name.to_owned(), key))
 }
 

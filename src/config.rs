@@ -916,8 +916,9 @@ impl Config {
             ))));
         }
         let defaults = defaults();
-        let git = config_git::read(&renderer.options, dir, features, &defaults)?;
+        let (git, app_errors) = config_git::read(renderer, dir, features, &defaults)?;
         let mut config = build(self.file.clone(), Figment::from(Serialized::defaults(git)))?;
+        config.binding_errors.extend(app_errors);
         config_git::refuse_diffstat_in_file_style(&renderer.options, dir, features)?;
         let DiffRendererConfig {
             command,

@@ -1,4 +1,4 @@
-//! An app, a configured live pipeline, as config defines it: `app = <name> <part> <value>` in git
+//! An app, a configured live pipeline, as config defines it: a section `[delta "app.<name>"]` in git
 //! config, or a table of parts under `general.apps` in delta tui's default config, where the
 //! built-in apps are. The parts are described there.
 
@@ -16,7 +16,7 @@ pub(crate) type KeyCombo = Vec<(KeyModifiers, KeyCode)>;
 const OPS: [&str; 1] = ["replace"];
 
 /// The parts of an app that are not keys.
-const PARTS: [&str; 5] = ["pipeline", "items", "query", "debounce", "preview"];
+pub(crate) const PARTS: [&str; 5] = ["pipeline", "items", "query", "debounce", "preview"];
 
 #[derive(Clone, Debug)]
 pub(crate) struct PipelineAppConfig {
@@ -111,9 +111,7 @@ impl PipelineAppConfig {
     pub(crate) fn parse(name: &str, parts: &BTreeMap<String, String>) -> Result<Self, String> {
         let part = |part: &str| parts.get(part).map(|value| value.trim());
         let pipeline = part("pipeline")
-            .ok_or_else(|| {
-                format!("app {name} has no pipeline: add `app = {name} pipeline <command>`")
-            })?
+            .ok_or_else(|| format!("app {name} has no pipeline: add `pipeline = <command>` to it"))?
             .to_owned();
         let items = one_of(
             name,

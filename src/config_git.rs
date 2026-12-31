@@ -13,11 +13,14 @@
 //! A table of named entries is a list whose items start with the name:
 //! `command = html {command} | aha`, `view = diff git diff {commit}...` and
 //! `feature-key = side-by-side S`. Where two items have the same name, the one
-//! of `[delta]`, or of the feature later in force, wins. An app is a table
-//! of such tables: `app = notion pipeline notion-search --json {query}` sets the
-//! `source` of the app `notion`. A binding is
+//! of `[delta]`, or of the feature later in force, wins. A binding is
 //! `bind = root.quit q`, one key an item; a binding's keys are those of every
 //! item for it.
+//!
+//! A pipeline app is a section of its own, `[delta "app.notion"]`, with a key for
+//! each of its parts, `pipeline = notion-search {query}`, and one for each of its
+//! keys, `key = enter open {url}`. It is not a feature, so delta tui reads these
+//! sections itself (see [`apps`]), and no feature's name can start with `app.`.
 //!
 //! Git config values are untyped, so each takes the type of gitu's default for
 //! it: a boolean or integer is read as git reads one, and a style is written as
@@ -32,8 +35,9 @@ use figment::{
 
 use crate::{
     Res,
-    config::RendererOptions,
+    config::{DiffRendererConfig, RendererOptions},
     error::Error,
+    pipeline_app::config::PARTS,
     style::{Color, Modifier, Style},
 };
 
@@ -54,6 +58,15 @@ pub(crate) const IMAGE_COMMANDS: &str = "general.image_commands";
 
 /// Where apps are in gitu's config.
 pub(crate) const APPS: &str = "general.apps";
+
+/// What the name of an app's section in `[delta "..."]` starts with, before the app's name.
+pub(crate) const APP_SECTION: &str = "app.";
+
+/// What the pipeline apps are called where settings are listed, as each has a section, not a key.
+pub(crate) const APPS_NAME: &str = "app.<name>";
+
+/// The variable of an app's section that gives a key what it does.
+pub(crate) const APP_KEY: &str = "key";
 
 /// Where command models are in delta tui's default config. They are not read from the user's
 /// config, so they are not a setting.
@@ -95,7 +108,7 @@ pub(crate) enum Kind {
     List,
     /// A table of named entries: commands, views and feature keys.
     Table,
-    /// A table of named tables: apps, each a table of its parts.
+    /// The apps, each a table of its parts, in a section of its own.
     Apps,
     Bindings,
 }
@@ -139,7 +152,7 @@ fn general_settings(dict: &Dict, path: &mut Vec<String>, settings: &mut Vec<Sett
             (AGENT_PROMPTS, "agent-prompt", Kind::Table),
             (IMAGE_COMMANDS, "image-command", Kind::Table),
             (FEATURE_KEYS, FEATURE_KEY, Kind::Table),
-            (APPS, "app", Kind::Apps),
+            (APPS, APPS_NAME, Kind::Apps),
         ];
         if let Some((_, name, kind)) = tables.iter().find(|(table, ..)| *table == at) {
             settings.push(Setting {
@@ -205,21 +218,21 @@ pub(crate) fn names() -> Vec<String> {
         .collect()
 }
 
-/// gitu's settings in the renderer's git config in the repository at `dir`, with `features` in
-/// force as `DELTA_FEATURES` gives them, as gitu config. `defaults` gives each its type.
+/// gitu's settings in the git config of `renderer` in the repository at `dir`, with `features` in
+/// force as `DELTA_FEATURES` gives them, as gitu config, and what is wrong with the apps in it.
+/// `defaults` gives each its type.
 pub(crate) fn read(
-    options: &RendererOptions,
+    renderer: &DiffRendererConfig,
     dir: &Path,
     features: Option<&str>,
     defaults: &Figment,
-) -> Res<Dict> {
-    let settings = settings(defaults);
-    let (lists, singles): (Vec<&Setting>, Vec<&Setting>) = settings.iter().partition(|setting| {
-        matches!(
-            setting.kind,
-            Kind::List | Kind::Table | Kind::Apps | Kind::Bindings
-        )
-    });
+) -> Res<(Dict, Vec<String>)> {
+    let options = &renderer.options;
+    let mut settings = settings(defaults);
+    settings.retain(|setting| setting.kind != Kind::Apps);
+    let (lists, singles): (Vec<&Setting>, Vec<&Setting>) = settings
+        .iter()
+        .partition(|setting| matches!(setting.kind, Kind::List | Kind::Table | Kind::Bindings));
     let single_names: Vec<&str> = singles
         .iter()
         .map(|setting| setting.name.as_str())
@@ -255,16 +268,6 @@ pub(crate) fn read(
                     insert(&mut config, &path, Value::from(rest.to_owned()));
                 }
             }
-            Kind::Apps => {
-                for value in values {
-                    let (app, rest) = named(&value, &setting.name)?;
-                    let (part, part_value) = named(rest, &setting.name)?;
-                    let mut path = setting.path.clone();
-                    path.push(app.to_owned());
-                    path.push(part.to_owned());
-                    insert(&mut config, &path, Value::from(part_value.to_owned()));
-                }
-            }
             Kind::Bindings => {
                 for value in values {
                     let (action, key) = named(&value, &setting.name)
@@ -277,7 +280,71 @@ pub(crate) fn read(
             _ => insert(&mut config, &setting.path, Value::from(values)),
         }
     }
-    Ok(config)
+    let errors = match renderer.git_config.open(dir).flatten() {
+        Some(git_config) => apps(&git_config, &mut config)?,
+        None => vec![],
+    };
+    Ok((config, errors))
+}
+
+/// Add the apps in `git_config` to `config`, each part over what an earlier one set, and return
+/// what is wrong with them, as other errors in config are listed.
+fn apps(git_config: &git2::Config, config: &mut Dict) -> Res<Vec<String>> {
+    let mut errors = vec![];
+    let mut entries = git_config
+        .entries(Some("^delta\\.app(\\.|$)"))
+        .map_err(Error::ReadGitConfig)?;
+    while let Some(entry) = entries.next() {
+        let entry = entry.map_err(Error::ReadGitConfig)?;
+        let Ok(name) = entry.name() else {
+            continue;
+        };
+        // A key with no `=` has no value.
+        let value = match entry.has_value() {
+            true => entry.value().unwrap_or_default().trim(),
+            false => "",
+        };
+        if name == "delta.app" {
+            errors.push(format!(
+                "- app = {value}: a pipeline app goes in a section of its own, \
+                 [delta \"app.<name>\"], with a line for each part, such as pipeline = <command>, \
+                 and for each key, such as key = enter open {{file}}"
+            ));
+            continue;
+        }
+        // `delta.app.x` is `x` of the feature `app`.
+        let Some((app, part)) = name["delta.".len() + APP_SECTION.len()..].rsplit_once('.') else {
+            continue;
+        };
+        let (part, value) = match part {
+            APP_KEY => match named(value, APP_KEY) {
+                Ok(key) => key,
+                Err(_) => {
+                    errors.push(format!(
+                        "- app {app}: key = '{value}' is not a key and what it does, such as \
+                         key = enter open {{file}}"
+                    ));
+                    continue;
+                }
+            },
+            part if PARTS.contains(&part) => (part, value),
+            part => {
+                errors.push(match crate::key_parser::parse_config_keys(part) {
+                    Ok(("", keys)) if keys.len() == 1 => {
+                        format!("- app {app}: write {part} = {value} as key = {part} {value}")
+                    }
+                    _ => format!(
+                        "- app {app}: {part} is not one of {} or {APP_KEY}",
+                        PARTS.join(", ")
+                    ),
+                });
+                continue;
+            }
+        };
+        let path = ["general", "apps", app, part].map(str::to_owned);
+        insert(config, &path, Value::from(value.to_owned()));
+    }
+    Ok(errors)
 }
 
 /// An error if the word `diffstat` is in delta's `file-style`, in `[delta]` or in any feature in

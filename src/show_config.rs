@@ -11,6 +11,7 @@ use crate::{
     config_git::{self, Kind, parse_delta_style},
     config_migrate::quoted,
     error::Error,
+    pipeline_app::config::PARTS,
     screen::threads::{OPTION_NAMES, OPTIONS, option_default},
     term::styled,
 };
@@ -29,7 +30,8 @@ pub(crate) struct Shown {
     /// What it does.
     pub description: String,
     /// Its value, as git config gives it: an item for each of a list's items, and none for a
-    /// setting with no value.
+    /// setting with no value. For the pipeline apps, an item for each line of their sections:
+    /// `files.pipeline = fd`.
     pub values: Vec<String>,
     /// Its default, as `values` gives its value.
     pub default: Vec<String>,
@@ -57,12 +59,8 @@ pub(crate) fn settings(config: &Config, dir: &Path) -> Res<Vec<Shown>> {
     let parsed = parsed_defaults()?;
     let defaults = Figment::from(Serialized::defaults(&parsed));
     let renderer = &config.general.diff_renderer;
-    let git = Figment::from(Serialized::defaults(config_git::read(
-        &renderer.options,
-        dir,
-        None,
-        &defaults,
-    )?));
+    let (git, _) = config_git::read(renderer, dir, None, &defaults)?;
+    let git = Figment::from(Serialized::defaults(git));
     let values = defaults
         .clone()
         .merge(config.file.clone())
@@ -369,7 +367,13 @@ fn strings(value: Option<Value>, kind: Kind, name: &str) -> Res<Vec<String>> {
             .flat_map(|(app, parts)| match parts {
                 Value::Dict(_, parts) => parts
                     .iter()
-                    .filter_map(|(part, value)| Some(format!("{app} {part} {}", scalar(value)?)))
+                    .filter_map(|(part, value)| {
+                        let value = scalar(value)?;
+                        Some(match PARTS.contains(&part.as_str()) {
+                            true => format!("{app}.{part} = {value}"),
+                            false => format!("{app}.{} = {part} {value}", config_git::APP_KEY),
+                        })
+                    })
                     .collect(),
                 _ => vec![],
             })
@@ -465,9 +469,13 @@ fn bindings(menus: &Dict) -> Vec<String> {
 /// `settings` as git config's `[delta]` section: each setting under a comment saying what it
 /// does, a list as an entry for each item, a setting with no value commented out, and the
 /// default of one the user set to something else after it. With `paint`, a style is drawn in
-/// itself, as `delta --show-config` draws one. A value that is not a style says why.
+/// itself, as `delta --show-config` draws one. A value that is not a style says why. The pipeline
+/// apps come last, each in a section of its own.
 pub(crate) fn text(settings: &[Shown], paint: bool) -> String {
     let mut out = String::from("# delta tui settings\n\n[delta]\n");
+    let (apps, settings): (Vec<&Shown>, Vec<&Shown>) = settings
+        .iter()
+        .partition(|setting| setting.name == config_git::APPS_NAME);
     for setting in settings {
         out.push('\n');
         for line in setting.description.lines() {
@@ -498,6 +506,31 @@ pub(crate) fn text(settings: &[Shown], paint: bool) -> String {
                 default => default.join(", "),
             };
             out.push_str(&format!("# default: {default}\n"));
+        }
+    }
+    for setting in apps {
+        out.push('\n');
+        for line in setting.description.lines() {
+            out.push_str(format!("# {line}").trim_end());
+            out.push('\n');
+        }
+        let mut section = None;
+        for value in &setting.values {
+            let Some(((app, part), value)) = value
+                .split_once(" = ")
+                .and_then(|(name, value)| Some((name.rsplit_once('.')?, value)))
+            else {
+                continue;
+            };
+            if section != Some(app) {
+                let name = app.replace('\\', "\\\\").replace('"', "\\\"");
+                out.push_str(&format!(
+                    "\n[delta \"{}{name}\"]\n",
+                    config_git::APP_SECTION
+                ));
+                section = Some(app);
+            }
+            out.push_str(&format!("{part} = {}\n", quoted(value)));
         }
     }
     out

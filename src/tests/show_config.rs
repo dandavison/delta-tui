@@ -138,8 +138,12 @@ fn the_text_is_git_config_saying_what_each_setting_does() {
 #[test]
 fn the_text_has_each_pipeline_app_as_git_config_takes_it() {
     let ours = "[delta \"app.notes\"]\n    pipeline = notes '{query}' # \\\"x\\\"\n    pipeline = \"notes {query} \\\"a; b\\\"\"\n    key = ctrl+o run open {url}\n";
-    let config = crate::config::configured("", ours);
     let dir = temp_dir::TempDir::new().unwrap();
+    let path = dir.path().join("gitconfig");
+    fs::write(&path, ours).unwrap();
+    let mut config = crate::config::Config::default();
+    crate::config::told_about(&mut config, path);
+    let config = config.resolved(dir.path(), None).unwrap();
     let settings = show_config::settings(&config, dir.path()).unwrap();
     let apps = find(&settings, "app.<name>");
     assert!(apps.set);
