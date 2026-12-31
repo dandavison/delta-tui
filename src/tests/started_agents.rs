@@ -1404,14 +1404,14 @@ fn a_session_no_agent_has_is_asked_for_once() {
     ctx.update(&mut app, keys("/new<enter>ihello@@"));
     let lists = |ctx: &TestContext| methods(ctx).iter().filter(|m| *m == "session/list").count();
     wait_until(&mut ctx, &mut app, |ctx, app| {
-        app.state.running_messages.is_empty() && lists(ctx) >= 4
+        app.state.running_messages.is_empty() && lists(ctx) >= 2
     });
 
-    for _ in 0..20 {
+    for _ in 0..30 {
         ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
 
-    // Of each agent as the turn began, and again once it ended.
-    assert_eq!(lists(&ctx), 4);
+    // Of each agent as the turn began, if it was shown then, and once it ended.
+    assert!(lists(&ctx) <= 4, "{:?}", methods(&ctx));
 }
