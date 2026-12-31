@@ -1,13 +1,14 @@
-//! Sending a message to a session open in a terminal, as if typed there, and following its answer.
+//! Sending a message to a session that is open in another program, and following its answer.
 
 use super::{
-    claude::{Doing, Entry, Open},
+    agent::{Doing, Entry, Open, WayIn},
     input::draft,
-    terminal::Key,
+    terminal::{Pane, run},
 };
 use serde_json::{Value, json};
 use std::{
     fs::File,
+    process::Command,
     sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
@@ -39,38 +40,34 @@ impl Reason {
     }
 }
 
-/// Send `text` to `open`, giving `on_update` each of the agent's updates as ACP has them, until the
-/// turn that answers it ends, or it is `cancelled`, which stops the agent. Nothing is sent, and why
-/// is said, if the session is asking the person something, if they have typed something and not
-/// sent it, or if that can't be told.
+/// Send `text` to the session `open`, giving `on_update` each of the agent's updates as ACP has them,
+/// until the turn that answers it ends, or it is `cancelled`, which leaves the agent at it, as the
+/// person may be using the session. Nothing is sent, and why is said, if the session is asking the
+/// person something, if they have typed something and not sent it, or if that can't be told.
 ///
-/// A session that is working takes a message at its next step, and answers it in the turn it is in.
+/// A session that is working takes a message when it can: at its next step, to answer in the turn
+/// it is in, or once that has ended.
 pub(super) fn send(
     open: &Open,
     text: &str,
     cancelled: &AtomicBool,
     on_update: &mut dyn FnMut(Value),
 ) -> Result<Reason, String> {
-    let mut transcript = {
-        let _one_at_a_time = lock(open.id())?;
-        type_in(open, text)?
-    };
+    let mut transcript = open.transcript();
+    match &open.way_in {
+        WayIn::Typed(pane) => {
+            let _one_at_a_time = lock(&open.id)?;
+            type_in(open, pane, text)?;
+        }
+        WayIn::Command(words) => {
+            run(Command::new(&words[0]).args(&words[1..]).arg(text), "")?;
+        }
+    }
     let mut answer = Answer::new(text);
-    let mut tools = 0;
-    let mut note = |title: String, on_update: &mut dyn FnMut(Value)| {
-        tools += 1;
-        on_update(json!({
-            "sessionUpdate": "tool_call", "toolCallId": format!("delta-{tools}"), "title": title,
-        }));
-    };
+    let mut notes = 0;
     let mut noted = None;
     let mut resting_since = None;
-    let mut stopping = false;
-    loop {
-        if cancelled.load(Ordering::SeqCst) && !stopping {
-            open.pane.press(Key::Escape)?;
-            stopping = true;
-        }
+    while !cancelled.load(Ordering::SeqCst) {
         for entry in transcript.more() {
             if let Some(reason) = answer.take(entry, on_update) {
                 return Ok(reason);
@@ -78,17 +75,21 @@ pub(super) fn send(
         }
         let doing = open
             .doing()
-            .ok_or("it was closed before it answered. The message is in its history")?;
+            .ok_or("it was closed before it answered. The message may be in it")?;
         let title = match &doing {
             Doing::Waiting(what) => Some(format!("Waiting for you in its terminal: {what}")),
             Doing::Working if !answer.asked => {
-                Some("Sent. The agent takes it at its next step".to_owned())
+                Some("Sent. The agent takes it when it can".to_owned())
             }
             _ => None,
         };
         if title != noted {
-            if let Some(title) = title.clone() {
-                note(title, on_update);
+            if let Some(title) = &title {
+                notes += 1;
+                on_update(json!({
+                    "sessionUpdate": "tool_call", "toolCallId": format!("delta-{notes}"),
+                    "title": title,
+                }));
             }
             noted = title;
         }
@@ -97,10 +98,7 @@ pub(super) fn send(
         } else {
             let resting = resting_since.get_or_insert_with(Instant::now).elapsed();
             if answer.asked && resting > RESTS {
-                return Ok(match stopping {
-                    true => Reason::Cancelled,
-                    false => Reason::EndTurn,
-                });
+                return Ok(Reason::EndTurn);
             }
             if resting > TAKES_WITHIN {
                 return Err("it did not take the message. Look at its terminal".to_owned());
@@ -108,10 +106,11 @@ pub(super) fn send(
         }
         std::thread::sleep(EVERY);
     }
+    Ok(Reason::Cancelled)
 }
 
-/// Paste `text` into the input box of `open` and press enter, giving its transcript from there on.
-fn type_in(open: &Open, text: &str) -> Result<super::claude::Transcript, String> {
+/// Paste `text` into the input box of `open`, which is in `pane`, and press enter.
+fn type_in(open: &Open, pane: &Pane, text: &str) -> Result<(), String> {
     match open.doing() {
         None => return Err("it was closed".to_owned()),
         Some(Doing::Waiting(what)) => {
@@ -121,7 +120,7 @@ fn type_in(open: &Open, text: &str) -> Result<super::claude::Transcript, String>
         }
         Some(_) => {}
     }
-    let typed = || Ok::<_, String>(draft(&open.pane.screen()?));
+    let typed = || Ok::<_, String>(draft(&pane.screen()?));
     match typed()? {
         Some(typed) if typed.is_empty() => {}
         Some(typed) => {
@@ -136,8 +135,7 @@ fn type_in(open: &Open, text: &str) -> Result<super::claude::Transcript, String>
             );
         }
     }
-    let transcript = open.transcript();
-    open.pane.paste(text)?;
+    pane.paste(text)?;
     let until = |holds: &dyn Fn(&str) -> bool| {
         let start = Instant::now();
         while start.elapsed() < SHOWS_WITHIN {
@@ -153,13 +151,13 @@ fn type_in(open: &Open, text: &str) -> Result<super::claude::Transcript, String>
     if !until(&|typed| !typed.is_empty())? {
         return Err("it did not show what was pasted into it. Look at its terminal".to_owned());
     }
-    open.pane.press(Key::Enter)?;
+    pane.press_enter()?;
     if !until(&str::is_empty)? {
         return Err(
             "the message is in its input box, but was not sent. Send it in its terminal".to_owned(),
         );
     }
-    Ok(transcript)
+    Ok(())
 }
 
 /// Wait for any other delta that is typing in the session `id`, and keep others from it until this
@@ -169,7 +167,7 @@ fn lock(id: &str) -> Result<File, String> {
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
         .collect();
-    let path = std::env::temp_dir().join(format!("delta-session-{name}.lock"));
+    let path = std::env::temp_dir().join(format!("delta-typing-{name}.lock"));
     let failed = |e: std::io::Error| format!("couldn't lock {}: {e}", path.display());
     let file = File::create(&path).map_err(failed)?;
     file.lock().map_err(failed)?;

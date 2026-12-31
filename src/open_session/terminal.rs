@@ -13,20 +13,22 @@ pub(super) enum Pane {
     Rex { block: String },
 }
 
-#[derive(Clone, Copy)]
-pub(super) enum Key {
-    Enter,
-    Escape,
-}
-
 impl Pane {
     /// The pane the process `pid` runs in, if it is one of a terminal here.
     pub(super) fn of(pid: u32) -> Option<Self> {
         let environment = environment(pid)?;
-        // A process keeps the variables of every terminal it is within, as tmux within Rex, so the
-        // pane has to be on the process's own terminal device.
-        let device = output(Command::new("ps").args(["-o", "tty=", "-p", &pid.to_string()]))?;
-        Self::among(&environment, |pane| pane.is_on(device.trim(), pid))
+        // A process keeps the variables of every terminal it is within, as tmux within Rex, and of
+        // the program that started it, as delta tui, so the pane has to be on the process's own
+        // terminal device, and the process what is in the foreground there.
+        let of_process = ["-o", "tty=,pgid=,tpgid=", "-p", &pid.to_string()];
+        let said = output(Command::new("ps").args(of_process))?;
+        let [device, group, foreground] = said.split_whitespace().collect::<Vec<_>>()[..] else {
+            return None;
+        };
+        if group != foreground {
+            return None;
+        }
+        Self::among(&environment, |pane| pane.is_on(device, pid))
     }
 
     /// The first pane `environment` has that is the one.
@@ -111,54 +113,53 @@ impl Pane {
         Ok(())
     }
 
-    pub(super) fn press(&self, key: Key) -> Result<(), String> {
+    pub(super) fn press_enter(&self) -> Result<(), String> {
         match self {
-            Self::Tmux { pane, .. } => {
-                let key = match key {
-                    Key::Enter => "Enter",
-                    Key::Escape => "Escape",
-                };
-                self.run(&["send-keys", "-t", pane, key], "")?;
-            }
+            Self::Tmux { pane, .. } => self.run(&["send-keys", "-t", pane, "Enter"], "")?,
             Self::Rex { block } => {
-                let key = match key {
-                    Key::Enter => "enter",
-                    Key::Escape => "escape",
-                };
-                self.run(&["send-key", "-s", block, "-b", block, key], "")?;
+                self.run(&["send-key", "-s", block, "-b", block, "enter"], "")?
             }
-        }
+        };
         Ok(())
     }
 
     /// What the terminal's command prints, given `args` and `input`.
     fn run(&self, args: &[&str], input: &str) -> Result<String, String> {
-        let mut command = self.command();
-        let name = command.get_program().to_string_lossy().into_owned();
-        let failed = |why: String| format!("{name} failed: {why}");
-        let mut child = command
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| failed(e.to_string()))?;
-        // It may exit without reading its input, and says so itself.
-        let _ = child
-            .stdin
-            .take()
-            .expect("stdin is piped")
-            .write_all(input.as_bytes());
-        let ran = child
-            .wait_with_output()
-            .map_err(|e| failed(e.to_string()))?;
-        if !ran.status.success() {
-            return Err(failed(
-                String::from_utf8_lossy(&ran.stderr).trim().to_owned(),
-            ));
-        }
-        Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
+        run(self.command().args(args), input)
     }
+}
+
+/// What `command` prints, given `input`, or why it failed.
+pub(super) fn run(command: &mut Command, input: &str) -> Result<String, String> {
+    let name = command.get_program().to_string_lossy().into_owned();
+    let failed = |why: String| format!("{name} failed: {why}");
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| failed(e.to_string()))?;
+    // It may exit without reading its input, and says so itself.
+    let _ = child
+        .stdin
+        .take()
+        .expect("stdin is piped")
+        .write_all(input.as_bytes());
+    let ran = child
+        .wait_with_output()
+        .map_err(|e| failed(e.to_string()))?;
+    if !ran.status.success() {
+        let said = String::from_utf8_lossy(&ran.stderr);
+        // Its last line, as some log warnings first.
+        return Err(failed(
+            said.trim()
+                .lines()
+                .next_back()
+                .unwrap_or_default()
+                .to_owned(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&ran.stdout).into_owned())
 }
 
 /// `text` without control characters but newlines and tabs: an escape sequence in it could end the

@@ -254,7 +254,7 @@ impl Client {
                 let resumed = self
                     .request(method, place(Some(id)), ignore)
                     .map_err(|e| e.because(&format!("it couldn't continue {which}. {instead}")))?;
-                in_terminal = resumed["_meta"][crate::open_session::IN_TERMINAL] == true;
+                in_terminal = resumed["_meta"][crate::open_session::OPEN] == true;
                 id.clone()
             }
         };

@@ -1,24 +1,26 @@
-//! `delta tui acp <agent> -- <command>`: an agent that speaks the Agent Client Protocol (ACP), which
-//! answers in a session where it is. A session open in a terminal is sent the message there, as if
-//! typed, and the answer is read from its transcript, so that one program alone writes the session.
-//! For any other session it is `<command>`, the agent's own ACP command, whose messages it passes
-//! on as they are.
+//! `delta tui acp <agent>`: an agent that speaks the Agent Client Protocol (ACP), which answers in a
+//! session where it is. A session that is open in a terminal is sent the message there, and the
+//! answer is read from its transcript, so that one program alone writes the session. For any other
+//! session it is the agent's own ACP command, whose messages it passes on as they are.
 //!
-//! It asks where a session is as each message comes, so whoever runs it need not know.
+//! It finds out where a session is each time it is resumed, so whoever runs it need not know. It
+//! does not ask again after that, as the agent's own command then has the session open itself.
 //!
-//! Every agent keeps its sessions in its own way ([`claude`]), and a terminal is asked only to show
-//! its screen, paste, and press a key ([`terminal`]).
+//! What is particular to an agent is in [`agent::Sessions`], and to a terminal in [`terminal`].
 
+mod agent;
+mod antigravity;
 mod claude;
+mod codex;
 mod input;
 mod send;
 mod terminal;
 
 use crate::{Res, error::Error};
-use claude::Claude;
+use agent::{Open, Sessions};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     io::{BufRead, BufReader, Write},
     process::{ChildStdin, Command, Stdio},
     sync::{
@@ -27,61 +29,116 @@ use std::{
     },
 };
 
-/// What the answer to resuming or loading a session has in its `_meta` if the session is open in a
-/// terminal, which shows a message as the person's own words: it is to be given only what they
-/// would type there.
-pub(crate) const IN_TERMINAL: &str = "delta-tui/in-terminal";
+/// What is in the `_meta` of the answer to resuming or loading a session if it is open in another
+/// program, which shows a message as the person's own words: it is to be given only what they
+/// would type there. In a list of sessions, each that is open has it.
+pub(crate) const OPEN: &str = "delta-tui/open";
 
 /// The agents whose sessions can be found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum Agent {
+    /// Claude Code, by claude-agent-acp
     Claude,
+    /// Antigravity CLI, by agy acp
+    Agy,
+    /// Codex, by codex-acp
+    Codex,
 }
 
-/// Where a session is.
-enum Place {
-    /// In a terminal it can be sent messages in.
-    Terminal(claude::Open),
-    /// In use by a program that can't be sent any: why, for the person to read.
-    Unreachable(String),
-    /// In no program.
-    Nowhere,
+impl Agent {
+    /// The words of its own ACP command.
+    fn command(self) -> &'static [&'static str] {
+        match self {
+            Self::Claude => &["claude-agent-acp"],
+            Self::Agy => &["agy", "acp"],
+            Self::Codex => &["codex-acp"],
+        }
+    }
+
+    fn sessions(self) -> Result<Arc<dyn Sessions>, String> {
+        Ok(match self {
+            Self::Claude => Arc::new(claude::Claude::from_env()?),
+            Self::Agy => Arc::new(antigravity::Antigravity::from_env()?),
+            Self::Codex => Arc::new(codex::Codex::from_env()?),
+        })
+    }
 }
 
-/// Be `agent`, with `command` the words of its own ACP command, until stdin closes.
+/// Be `agent`, with `command` the words of its own ACP command if they are not the usual ones, until
+/// stdin closes.
 pub(crate) fn run(agent: Agent, command: &[String]) -> Res<i32> {
-    let Agent::Claude = agent;
-    let claude = Claude::from_env().map_err(Error::Threads)?;
-    let [program, args @ ..] = command else {
-        unreachable!("clap requires a command");
+    let sessions = agent.sessions().map_err(Error::Threads)?;
+    let usual = || agent.command().iter().map(|word| (*word).to_owned());
+    let words: Vec<String> = match command {
+        [] => usual().collect(),
+        words => words.to_vec(),
     };
-    let mut child = Command::new(program)
-        .args(args)
+    let mut child = Command::new(&words[0])
+        .args(&words[1..])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|e| Error::Threads(format!("Couldn't run {program}: {e}")))?;
+        .map_err(|e| {
+            let program = &words[0];
+            Error::Threads(match e.kind() {
+                std::io::ErrorKind::NotFound => format!("{program} is not installed"),
+                _ => format!("Couldn't run {program}: {e}"),
+            })
+        })?;
     let stdout = child.stdout.take().expect("stdout is piped");
-    let passing_on = std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            write_line(&line);
-        }
-    });
+    let lists = Lists::default();
+    let passing_back = {
+        let (lists, sessions) = (Arc::clone(&lists), Arc::clone(&sessions));
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                match mark_open(&line, &lists, &*sessions) {
+                    Some(marked) => write_line(&marked),
+                    None => write_line(&line),
+                }
+            }
+        })
+    };
     let mut adapter = Adapter {
-        claude: Arc::new(claude),
+        sessions,
         own: child.stdin.take(),
+        elsewhere: HashSet::new(),
         answering: Arc::default(),
+        lists,
     };
     for line in std::io::stdin().lock().lines().map_while(Result::ok) {
         if !adapter.handle(&line) {
-            // It has exited, and what it said of why is on stderr.
+            // The agent's own command has exited, and has said why on stderr.
             break;
         }
     }
     drop(adapter);
     let status = child.wait();
-    let _ = passing_on.join();
+    let _ = passing_back.join();
     Ok(status.ok().and_then(|status| status.code()).unwrap_or(1))
+}
+
+/// The ids, as JSON, of the requests for a list of sessions that have not been answered.
+type Lists = Arc<Mutex<HashSet<String>>>;
+
+/// The answer `line` with the sessions that are open marked so, if it is to one of `lists`.
+fn mark_open(line: &str, lists: &Lists, sessions: &dyn Sessions) -> Option<String> {
+    if lists.lock().unwrap().is_empty() {
+        return None;
+    }
+    let mut message: Value = serde_json::from_str(line).ok()?;
+    if !message["method"].is_null() || !lists.lock().unwrap().remove(&message["id"].to_string()) {
+        return None;
+    }
+    let open = sessions.open();
+    for session in message["result"]["sessions"].as_array_mut()? {
+        if session["sessionId"]
+            .as_str()
+            .is_some_and(|id| open.contains_key(id))
+        {
+            session["_meta"][OPEN] = true.into();
+        }
+    }
+    Some(message.to_string())
 }
 
 /// Write a message on stdout, whole, whichever thread it is from.
@@ -99,88 +156,112 @@ fn answer(id: &Value, result: Result<Value, String>) {
     write_line(&message.to_string());
 }
 
-/// A message being answered in a terminal.
-struct Answering {
-    cancelled: Arc<AtomicBool>,
-}
-
 struct Adapter {
-    claude: Arc<Claude>,
+    sessions: Arc<dyn Sessions>,
     /// The stdin of the agent's own ACP command.
     own: Option<ChildStdin>,
-    /// The messages being answered in terminals, by session.
-    answering: Arc<Mutex<HashMap<String, Answering>>>,
+    /// The sessions resumed that are open in another program.
+    elsewhere: HashSet<String>,
+    /// Whether to stop waiting for each message being answered elsewhere, by session.
+    answering: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    lists: Lists,
 }
 
 impl Adapter {
-    /// Do what the message `line` asks, here if it is about a session that is open, or else by
-    /// passing it on. Returns whether the agent's own command could still be passed it.
+    /// Do what the message `line` asks, here if it is about a session that is open elsewhere, or
+    /// else by passing it on. Returns whether the agent's own command could still be passed it.
     fn handle(&mut self, line: &str) -> bool {
         let message: Value = serde_json::from_str(line).unwrap_or_default();
-        let session = message["params"]["sessionId"].as_str();
-        let (Some(method), Some(session)) = (message["method"].as_str(), session) else {
-            return self.pass_on(line);
-        };
         let id = &message["id"];
-        match method {
-            "session/resume" | "session/load" => match self.claude.place_of(session) {
-                Place::Terminal(_) => answer(id, Ok(json!({"_meta": {IN_TERMINAL: true}}))),
-                Place::Unreachable(why) => answer(id, Err(why)),
-                Place::Nowhere => return self.pass_on(line),
-            },
-            // Asked again, as it may have been opened since it was resumed. One that can't be reached
-            // now is what the agent's own command has it open in.
-            "session/prompt" => match self.claude.place_of(session) {
-                Place::Terminal(open) => self.send(open, id.clone(), session, &message["params"]),
-                _ => return self.pass_on(line),
-            },
-            "session/cancel" => {
-                let answering = self.answering.lock().unwrap();
-                match answering.get(session) {
-                    Some(message) => message.cancelled.store(true, Ordering::SeqCst),
-                    None => {
-                        drop(answering);
-                        return self.pass_on(line);
-                    }
-                }
+        let session = message["params"]["sessionId"].as_str().unwrap_or_default();
+        match message["method"].as_str() {
+            Some("session/list") => {
+                self.lists.lock().unwrap().insert(id.to_string());
             }
-            _ => return self.pass_on(line),
+            Some("session/resume" | "session/load") => match self.open(session) {
+                Ok(None) => {
+                    self.elsewhere.remove(session);
+                }
+                Ok(Some(_)) => {
+                    self.elsewhere.insert(session.to_owned());
+                    answer(id, Ok(json!({"_meta": {OPEN: true}})));
+                    return true;
+                }
+                Err(why) => {
+                    answer(id, Err(why));
+                    return true;
+                }
+            },
+            Some("session/prompt") if self.elsewhere.contains(session) => {
+                self.send(id.clone(), session, &message["params"]);
+                return true;
+            }
+            Some("session/cancel") if self.elsewhere.contains(session) => {
+                if let Some(cancelled) = self.answering.lock().unwrap().get(session) {
+                    cancelled.store(true, Ordering::SeqCst);
+                }
+                return true;
+            }
+            Some(method) if self.elsewhere.contains(session) => {
+                if !id.is_null() {
+                    let why = format!("{method} can't be done to a session open elsewhere");
+                    answer(id, Err(why));
+                }
+                return true;
+            }
+            _ => {}
         }
-        true
-    }
-
-    fn pass_on(&mut self, line: &str) -> bool {
         self.own
             .as_mut()
             .is_some_and(|own| writeln!(own, "{line}").and_then(|()| own.flush()).is_ok())
     }
 
-    /// Send the message `params` has to the session `open`, on another thread, answering the request
-    /// `id` once it has been answered.
-    fn send(&self, open: claude::Open, id: Value, session: &str, params: &Value) {
-        let text: Vec<&str> = params["prompt"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|block| block["text"].as_str())
-            .collect();
+    /// The session `id`, if a program has it open, or why it can't be sent messages there.
+    fn open(&self, id: &str) -> Result<Option<Open<'_>>, String> {
+        let Some(process) = self.sessions.open().remove(id) else {
+            return Ok(None);
+        };
+        let way_in = self.sessions.way_in(id, &process).ok_or(
+            "it is open in a program that delta can't send messages to. Close it there first",
+        )?;
+        Ok(Some(Open {
+            sessions: &*self.sessions,
+            id: id.to_owned(),
+            process,
+            way_in,
+        }))
+    }
+
+    /// Send the message `params` has to the session `session` where it is open, on another thread,
+    /// answering the request `id` once it has been answered.
+    fn send(&self, id: Value, session: &str, params: &Value) {
+        let (process, way_in) = match self.open(session) {
+            Ok(Some(open)) => (open.process, open.way_in),
+            Ok(None) => return answer(&id, Err("it was closed. Send the message again".into())),
+            Err(why) => return answer(&id, Err(why)),
+        };
+        let blocks = params["prompt"].as_array().into_iter().flatten();
+        let text: Vec<&str> = blocks.filter_map(|block| block["text"].as_str()).collect();
         let text = text.join("\n\n");
-        let cancelled = Arc::new(AtomicBool::new(false));
         let session = session.to_owned();
-        self.answering.lock().unwrap().insert(
-            session.clone(),
-            Answering {
-                cancelled: Arc::clone(&cancelled),
-            },
-        );
-        let answering = Arc::clone(&self.answering);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        self.answering
+            .lock()
+            .unwrap()
+            .insert(session.clone(), Arc::clone(&cancelled));
+        let (sessions, answering) = (Arc::clone(&self.sessions), Arc::clone(&self.answering));
         std::thread::spawn(move || {
+            let open = Open {
+                sessions: &*sessions,
+                id: session.clone(),
+                process,
+                way_in,
+            };
             let ended = send::send(&open, &text, &cancelled, &mut |update| {
                 let params = json!({"sessionId": session, "update": update});
-                write_line(
-                    &json!({"jsonrpc": "2.0", "method": "session/update", "params": params})
-                        .to_string(),
-                );
+                let update =
+                    json!({"jsonrpc": "2.0", "method": "session/update", "params": params});
+                write_line(&update.to_string());
             });
             answering.lock().unwrap().remove(&session);
             answer(
@@ -188,5 +269,50 @@ impl Adapter {
                 ended.map(|reason| json!({"stopReason": reason.as_str()})),
             );
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{agent::*, *};
+    use std::path::PathBuf;
+
+    /// Sessions of which `abc` is open.
+    struct Fake;
+
+    impl Sessions for Fake {
+        fn open(&self) -> HashMap<String, Process> {
+            let process = Process {
+                pid: 1,
+                file: PathBuf::new(),
+            };
+            [("abc".to_owned(), process)].into()
+        }
+        fn way_in(&self, _: &str, _: &Process) -> Option<WayIn> {
+            None
+        }
+        fn doing(&self, _: &str, _: &Process) -> Doing {
+            Doing::Nothing
+        }
+        fn transcript(&self, _: &str) -> Option<PathBuf> {
+            None
+        }
+        fn entries(&self, _: &Value) -> Vec<Entry> {
+            vec![]
+        }
+    }
+
+    #[test]
+    fn the_sessions_that_are_open_are_marked_in_a_list_of_them() {
+        let lists = Lists::default();
+        let line = r#"{"id":7,"result":{"sessions":[{"sessionId":"abc"},{"sessionId":"def"}]}}"#;
+        assert_eq!(mark_open(line, &lists, &Fake), None);
+        lists.lock().unwrap().insert("7".to_owned());
+        assert_eq!(mark_open(r#"{"id":8,"result":{}}"#, &lists, &Fake), None);
+        let marked: Value = serde_json::from_str(&mark_open(line, &lists, &Fake).unwrap()).unwrap();
+        let sessions = &marked["result"]["sessions"];
+        assert_eq!(sessions[0]["_meta"][OPEN], true);
+        assert_eq!(sessions[1]["_meta"], Value::Null);
+        assert_eq!(mark_open(line, &lists, &Fake), None, "marked twice");
     }
 }
