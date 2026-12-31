@@ -45,8 +45,10 @@ fn has_tmux() -> bool {
 
 /// Send `message` to a session with `typed` in its input box, giving the updates and how it ended,
 /// and what its transcript then says the person asked.
+/// `scrolled` is whether the person is scrolling back in its pane.
 fn send_to_session(
     typed: &str,
+    scrolled: bool,
     message: &str,
 ) -> (Vec<Value>, Result<&'static str, String>, Vec<String>) {
     let dir = temp_dir::TempDir::new().unwrap();
@@ -80,6 +82,9 @@ fn send_to_session(
         process,
         way_in,
     };
+    if scrolled {
+        assert!(tmux.command().arg("copy-mode").status().unwrap().success());
+    }
     let mut updates = vec![];
     let ended = send(&open, message, &AtomicBool::new(false), &mut |update| {
         updates.push(update)
@@ -102,14 +107,16 @@ fn a_message_is_sent_to_a_session_in_tmux_and_answered() {
     if !has_tmux() {
         return;
     }
-    let (updates, ended, asked) = send_to_session("", "Is $HOME right; or \"not\"?");
-    assert_eq!(ended, Ok("end_turn"));
-    assert_eq!(asked, ["Is $HOME right; or \"not\"?"]);
-    let texts: Vec<&str> = updates
-        .iter()
-        .filter_map(|update| update["content"]["text"].as_str())
-        .collect();
-    assert_eq!(texts, ["It is fine."]);
+    for scrolled in [false, true] {
+        let (updates, ended, asked) = send_to_session("", scrolled, "Is $HOME right; or \"not\"?");
+        assert_eq!(ended, Ok("end_turn"), "{scrolled}");
+        assert_eq!(asked, ["Is $HOME right; or \"not\"?"]);
+        let texts: Vec<&str> = updates
+            .iter()
+            .filter_map(|update| update["content"]["text"].as_str())
+            .collect();
+        assert_eq!(texts, ["It is fine."]);
+    }
 }
 
 #[test]
@@ -117,7 +124,7 @@ fn nothing_is_sent_to_a_session_in_tmux_with_something_typed_in_it() {
     if !has_tmux() {
         return;
     }
-    let (updates, ended, asked) = send_to_session("half a thought", "Is it right?");
+    let (updates, ended, asked) = send_to_session("half a thought", false, "Is it right?");
     let why = ended.unwrap_err();
     assert!(why.contains("'half a thought'"), "{why}");
     assert_eq!(updates, Vec::<Value>::new());

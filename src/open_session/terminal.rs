@@ -99,12 +99,7 @@ impl Pane {
     pub(super) fn paste(&self, text: &str) -> Result<(), String> {
         let text = printable(text);
         match self {
-            Self::Tmux { pane, .. } => {
-                let buffer = format!("delta-{}", std::process::id());
-                self.run(&["load-buffer", "-b", &buffer, "-"], &text)?;
-                let paste = ["paste-buffer", "-p", "-r", "-d", "-b", &buffer, "-t", pane];
-                self.run(&paste, "")?;
-            }
+            Self::Tmux { pane, .. } => self.tmux_paste(pane, &["-p", "-r"], &text)?,
             Self::Rex { block } => {
                 let text = format!("\x1b[200~{}\x1b[201~", text.replace('\n', "\r"));
                 self.run(&["send", "-s", block, "-b", block], &text)?;
@@ -115,11 +110,21 @@ impl Pane {
 
     pub(super) fn press_enter(&self) -> Result<(), String> {
         match self {
-            Self::Tmux { pane, .. } => self.run(&["send-keys", "-t", pane, "Enter"], "")?,
+            // Not with `send-keys`, which in a pane the person is scrolling back in moves there.
+            Self::Tmux { pane, .. } => self.tmux_paste(pane, &["-r"], "\r")?,
             Self::Rex { block } => {
-                self.run(&["send-key", "-s", block, "-b", block, "enter"], "")?
+                self.run(&["send-key", "-s", block, "-b", block, "enter"], "")?;
             }
-        };
+        }
+        Ok(())
+    }
+
+    /// Paste `text` into tmux's `pane` with `options`.
+    fn tmux_paste(&self, pane: &str, options: &[&str], text: &str) -> Result<(), String> {
+        let buffer = format!("delta-{}", std::process::id());
+        self.run(&["load-buffer", "-b", &buffer, "-"], text)?;
+        let paste = ["paste-buffer", "-d", "-b", &buffer, "-t", pane];
+        self.run(&[&paste, options].concat(), "")?;
         Ok(())
     }
 
