@@ -210,6 +210,50 @@ views = {}
 #       agent-prompt = walkthrough @~/prompts/walkthrough.md
 agent_prompts = {}
 
+# Coding agents, by name, that delta tui starts to answer a message (`@`, or `@@`
+# in the comment box) when no agent is listening for it, or when the message
+# mentions the agent, as `@claude`. The command is a shell command, run in the
+# repository's root, that speaks the Agent Client Protocol (ACP) on its stdin and
+# stdout. delta tui asks for the id of a session of the agent's to start from,
+# which it copies, leaving the session as it is; with none given, the agent starts
+# a new one. Later messages in the thread continue the copy. The agent runs for
+# one answer at a time, and `ctrl+c` stops it. What it may do is up to its own
+# settings: what it asks permission for is refused. Not used if
+# `send_message_command` is set. In git config:
+#   [delta]
+#       agent = claude claude-agent-acp
+#       agent = agy agy acp
+#       agent = codex codex-acp
+#       agent = copilot copilot --acp
+#       agent = cloud ssh my-server claude-agent-acp
+# An agent on another machine works in a checkout there at the same path as here.
+agents = {}
+
+# Where you choose a session when delta tui starts an agent, in place of being asked
+# for the session's id: the name of a pipeline app, which opens over the screen, or
+# of a command from `commands`, such as one that runs fzf, which is given the
+# terminal. A pipeline app can be followed by others, as `projects | sessions-in`: they
+# open one after another, each listing for what is chosen in the one before, and
+# closing one goes back to that. It can be followed by a command, as
+# `projects | session-of`, which turns what is chosen, its `{chosen}`, into what it
+# prints, with nothing more to choose. What is chosen, by a pipeline app's `choose` or printed by a command, is
+# the session's id, or `new`, then its agent's name, as `agent` gives it, which says
+# which agent to start; then `live` to send the message to the session itself, with
+# `live_session_command`, rather than to a copy. If nothing is chosen, nothing is
+# sent. Without this setting, and with several agents, the message has to mention
+# one. e.g., with `command = pick-session my-sessions | fzf` in git config, where
+# `my-sessions` is a script of your own that prints `<id> <agent>` for each session:
+#   choose_session = "pick-session"
+
+# A shell command that sends a message to a session chosen as `live`: one that is
+# open elsewhere, as in a terminal, rather than a copy of it. It is run as
+# `send_message_command` is, with the message on stdin, and its output is read as
+# that command's is. `{agent}` and `{session}` are filled in, quoted for the shell,
+# with the agent's name and the session's id. Later messages in the thread go to the
+# same session. `ctrl+c` stops the command, not the agent. e.g., with a script of
+# your own:
+#   live_session_command = "my-send-to-session {agent} {session}"
+
 # Shell commands, by a fenced code block's language, that turn the block into an
 # image drawn in its place in a markdown file's view or a comment, when
 # `inline_images` is on and `toggle_image` is pressed on the block, or on the
@@ -252,15 +296,14 @@ image_commands = {}
 # and `{"type":"reply","body":"..."}`, with optional `"agent"`) update the
 # thread in-band; non-empty plain-text stdout on exit 0 is posted as the reply.
 # Pressing `ctrl+c` sends `SIGTERM` to cancel the running command. e.g.:
-#   send_message_command = "agent sessions dispatch --commit \"$DELTA_COMMIT\""
+#   send_message_command = "my-agent --commit \"$DELTA_COMMIT\""
 
 # A shell command run in the background whenever the user opens a file in the
 # file view from within delta tui, as a pipeline app's enter and `.` do. Neither a
 # pipeline app's preview nor `delta tui <file>`, which scripts and agents run, runs it. `{location}` is filled in, shell-quoted, with the file's absolute
 # path, followed by `:<line>` when the file opens at a line, so it must not be
-# inside the command's own quotes. e.g. to record
-# visits in wormhole:
-#   visit_command = "wormhole visit {location}"
+# inside the command's own quotes. e.g. to keep a list of the files opened:
+#   visit_command = "echo {location} >> ~/.visited-files"
 
 # When to prompt for discard confirmation. Options:
 # "line"  - always prompt even for individual lines (default),
@@ -300,6 +343,9 @@ confirm_discard = "line"
 #              list is made again), and any other fields.
 #   query    - the word the line starts with in place of `{query}`, selected, so that what is
 #              typed first replaces it; none by default.
+#   empty-query - `nothing` (the default), or `run`: while `{query}` is empty, the command is run
+#              with an empty word. The line starts with `''` in its place, so that what is typed
+#              is one word, however many are typed.
 #   debounce - how long typing must stop before the line runs again, e.g. `300ms`.
 #   preview  - `file <path> [<line>]`, `markdown <command>`, or `rows <command>`, whose output
 #              is shown as it is, colors included.
@@ -307,13 +353,17 @@ confirm_discard = "line"
 #              `open <path> [<line>]` opens the file view, `edit <path> [<line>]` the editor,
 #              `alt-edit <path> [<line>]` the alt editor, `review <number or URL>` checks a
 #              GitHub PR out and opens its review, `run <command>` runs a shell command, and
-#              `op replace` replaces the matches of an rg command in the files of the rows
+#              `choose <value>` closes the pipeline app and gives the value to what opened it,
+#              which is `choose_session`, or a shell, where `delta tui --app <name>` prints it;
+#              a value without a field needs no item;
+#              and `op replace` replaces the matches of an rg command in the files of the rows
 #              listed with what is typed. enter does its action once the list is the line's
 #              output, and otherwise runs the line. left and right move the text cursor, so a
 #              pipeline app cannot bind them.
 # `{name}` is filled in with the selected item's field of that name, quoted for the shell, so in
 # a command it must be outside quotes. An argument written `$(<command>)` is what the command
-# prints.
+# prints. Where one pipeline app is chosen in after another (`choose_session`), `{chosen}` is what
+# was chosen in the one before, or what a command between them made of it, in the pipeline and wherever a field is.
 # files and search are one kind of line started differently: files listing every file, to
 # filter; search searching with a query, starting as `.`, every line.
 

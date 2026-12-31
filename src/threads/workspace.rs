@@ -241,7 +241,7 @@ impl WorkspaceThreads {
         let (path, target) = location(&root);
         let about = About::Workspace {
             root: root.clone(),
-            in_git_repo: repo.is_some(),
+            common_dir: repo.map(|r| r.commondir().to_owned()),
             branch: repo.and_then(|r| crate::pr::local::current_branch(r).ok()),
         };
         Ok(Self {
@@ -766,16 +766,26 @@ impl WorkspaceThreads {
         command: Option<&str>,
         label: Option<&str>,
     ) -> Res<()> {
-        use super::messages::{MessageStreamEvent, send_message_command_error};
-        let started = self.messages.send(body, thread, None, command, label, || {
-            self.threads_markdown(thread)
-        })?;
+        use super::messages::{MessageStreamEvent, Route};
+        let route = match command {
+            Some(command) => Route::Command(command.to_owned()),
+            None => Route::Agents(
+                self.messages
+                    .recipients(body, thread, &Default::default())?,
+            ),
+        };
+        let started = self
+            .messages
+            .send(body, thread, None, None, route, label, || {
+                self.threads_markdown(thread)
+            })?;
         for s in started {
             for ev in s.spawned.events {
-                if let MessageStreamEvent::Exited { status, stderr, .. } = ev
-                    && !status.success()
+                if let MessageStreamEvent::Exited {
+                    failed: Some(why), ..
+                } = ev
                 {
-                    return Err(send_message_command_error(status, &stderr));
+                    return Err(Error::Threads(why));
                 }
             }
         }

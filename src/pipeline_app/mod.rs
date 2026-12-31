@@ -32,11 +32,24 @@ pub(crate) mod run;
 pub(crate) mod tree;
 mod typed_path;
 
-pub(crate) use keys::{handle_key, handle_mouse, paste};
+pub(crate) use config::CHOSEN;
+pub(crate) use keys::{handle_key, handle_mouse, paste, printed};
 use line::{Line, Parsed};
 use list::{Kind, List};
 use open::Chooser;
-pub(crate) use open::{Choice, Chosen, Given, choose, open_app, pipeline_app_screen};
+
+/// `command` with each `{name}` in it filled in from `fields`, quoted for the shell, or the name
+/// of one that `fields` lacks.
+pub(crate) fn fill(
+    command: &str,
+    fields: &std::collections::HashMap<String, String>,
+) -> Result<String, String> {
+    config::fill(command, fields, true)
+}
+
+pub(crate) use open::{
+    Choice, Chosen, Given, choose, open_app, pipeline_app_screen, screen_to_choose_in,
+};
 pub(crate) use preview::View;
 use preview::{Preview, Wanted};
 use run::Job;
@@ -60,6 +73,8 @@ pub(crate) struct PipelineApp {
     /// What the config says this pipeline app is.
     pub(crate) config: config::PipelineAppConfig,
     source: Source,
+    /// Whether what opened this pipeline app waits for what is chosen in it (`choose`).
+    awaited: bool,
     /// The background of the selected row, if any: that of the line `cat-command` highlights.
     selected_background: Option<crate::style::Color>,
     pub(crate) line: Line,
@@ -130,6 +145,7 @@ impl PipelineApp {
     pub(crate) fn new(config: config::PipelineAppConfig, start: Start) -> Self {
         let mut pipeline_app = Self {
             source: start.source,
+            awaited: false,
             selected_background: None,
             first_line: start.line.text().to_owned(),
             parsed: Err(run::Refusal::Line(String::new())),
@@ -208,7 +224,12 @@ impl PipelineApp {
                 .is_some_and(|job| job.exec != run::Exec::Nothing);
             return;
         }
-        match run::live(parsed, &self.config.pipeline, &self.models) {
+        match run::live(
+            parsed,
+            &self.config.pipeline,
+            self.config.runs_empty,
+            &self.models,
+        ) {
             Ok(job) => {
                 // A line that runs nothing, as an empty one or an app's with nothing in place of
                 // its query, is not shown as running.
@@ -306,8 +327,13 @@ impl PipelineApp {
         if parsed.command == line::STDIN && self.listed.as_deref() == Some(line::STDIN) {
             return Ok(());
         }
-        let job = run::live(&parsed, &self.config.pipeline, &self.models)
-            .map_err(|refusal| refusal.message())?;
+        let job = run::live(
+            &parsed,
+            &self.config.pipeline,
+            self.config.runs_empty,
+            &self.models,
+        )
+        .map_err(|refusal| refusal.message())?;
         self.live = true;
         if let Some(job) = job {
             self.start(job);
@@ -348,11 +374,12 @@ impl PipelineApp {
             .then(|| (self.history_kind(), text.to_owned()))
     }
 
-    /// The fields of the selected item: in the tree, a file's path as `text` and as `file`, with
+    /// The fields of the selected item, with what was chosen in the app before this one as
+    /// `chosen`: in the tree, a file's path as `text` and as `file`, with
     /// no line, and nothing for a directory. None while the list says why the line won't run in
     /// place of its rows.
     fn selected_fields(&self) -> Option<HashMap<String, String>> {
-        match &self.tree {
+        let mut fields = match &self.tree {
             None if self.refusal().is_some() => None,
             Some(tree) => tree
                 .selected_path()
@@ -366,7 +393,11 @@ impl PipelineApp {
                     .into()
                 }),
             None => self.list.selected_item().map(|item| item.fields.clone()),
+        }?;
+        if let Some(chosen) = &self.config.chosen {
+            fields.insert("chosen".to_owned(), chosen.clone());
         }
+        Some(fields)
     }
 
     /// What the selected item's preview is to show, if the app has a preview and an item is

@@ -33,6 +33,21 @@ pub(crate) fn open_app(app: &mut App, term: &mut Term, name: &str) -> Res<()> {
     Ok(())
 }
 
+/// A screen in a terminal of `size` of the app `name`, for `choose` in it to give what is chosen to
+/// what opens it, or what is wrong. `chosen` is what was chosen in the app before it, if any.
+pub(crate) fn screen_to_choose_in(
+    app: &App,
+    size: (u16, u16),
+    name: &str,
+    chosen: Option<&str>,
+) -> Result<Screen, String> {
+    let mut screen = screen_for(app, size, name, None, chosen)?;
+    if let Some(pipeline_app) = &mut screen.pipeline_app {
+        pipeline_app.awaited = true;
+    }
+    Ok(screen)
+}
+
 /// What a pipeline app lists in place of its app's source.
 pub(crate) enum Given {
     /// A command, as typed on the command line, run in `dir`, a directory within the project's
@@ -43,17 +58,29 @@ pub(crate) enum Given {
 }
 
 /// A screen of the app `name` in a terminal of `size`, its source run in the project's
-/// root, or what is wrong. What is `given` is listed instead of the app's source.
+/// root, or what is wrong. What is `given` is listed instead of the app's
+/// source.
 pub(crate) fn pipeline_app_screen(
     app: &App,
     size: (u16, u16),
     name: &str,
     given: Option<Given>,
 ) -> Result<Screen, String> {
+    screen_for(app, size, name, given, None)
+}
+
+/// [`pipeline_app_screen`], of an app that lists for what was `chosen` in another, if given.
+fn screen_for(
+    app: &App,
+    size: (u16, u16),
+    name: &str,
+    given: Option<Given>,
+    chosen: Option<&str>,
+) -> Result<Screen, String> {
     let Some(parts) = app.state.config.general.apps.get(name) else {
         return Err(format!("There is no pipeline app called {name}"));
     };
-    let definition = config::PipelineAppConfig::parse(name, parts)?;
+    let definition = config::PipelineAppConfig::parse(name, parts)?.given_chosen(chosen)?;
     let root = app.state.workspace_root().map_err(|e| e.to_string())?;
     let reading = match definition.items {
         config::Items::Json => list::Reading::Json,
@@ -100,8 +127,13 @@ pub(crate) fn pipeline_app_screen(
             let parsed =
                 line::parse(line.text()).map_err(|why| format!("{name}: {}", why.message()))?;
             // The app's own command, which runs without enter as its user chose it.
-            let job = run::live(&parsed, &definition.pipeline, &models)
-                .map_err(|refusal| format!("{name}: {}", refusal.message()))?;
+            let job = run::live(
+                &parsed,
+                &definition.pipeline,
+                definition.runs_empty,
+                &models,
+            )
+            .map_err(|refusal| format!("{name}: {}", refusal.message()))?;
             let runs = list::Runs {
                 root: root.clone(),
                 dir: String::new(),
@@ -129,8 +161,13 @@ pub(crate) fn pipeline_app_screen(
                 _ => with_filter(&command, exact),
             };
             let parsed = line::parse(line.text()).map_err(|why| why.message())?;
-            let job = run::live(&parsed, &definition.pipeline, &models)
-                .map_err(|refusal| refusal.message())?;
+            let job = run::live(
+                &parsed,
+                &definition.pipeline,
+                definition.runs_empty,
+                &models,
+            )
+            .map_err(|refusal| refusal.message())?;
             let runs = list::Runs {
                 root: root.clone(),
                 dir,
@@ -347,10 +384,12 @@ pub(crate) fn choose(
         })
         .collect();
     let definition = config::PipelineAppConfig {
+        chosen: None,
         name: prompt.to_owned(),
         pipeline: String::new(),
         items: config::Items::Json,
         query: String::new(),
+        runs_empty: false,
         debounce: Duration::ZERO,
         preview: None,
         keys: vec![],

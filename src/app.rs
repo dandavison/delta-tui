@@ -28,6 +28,7 @@ use crate::cli;
 use crate::cmd_log::CmdLog;
 use crate::cmd_log::CmdLogEntry;
 use crate::config::Config;
+use crate::config::{Chooser, Step};
 use crate::error::Error;
 use crate::feature_key::{FeatureKey, Named};
 use crate::file_watcher::FileWatcher;
@@ -114,7 +115,10 @@ pub(crate) struct State {
     pub github: Arc<dyn crate::pr::github::GitHub>,
     /// GitHub being asked for a PR on screen (see [`App::ask_github`]).
     asking_github: Option<crate::ops::pr::AskingGitHub>,
-    /// Asynchronous `send-message-command` processes currently streaming progress/replies.
+    /// What was chosen in a pipeline app, until what waits for it takes it: what opened the app,
+    /// or if it was opened alone, delta tui, which prints it as it quits.
+    pub(crate) chosen: Option<String>,
+    /// Running `send-message-command` processes, and agents delta tui started, streaming progress/replies.
     pub(crate) running_messages: Vec<crate::ops::pr::RunningMessage>,
     /// Whether the next key is to be described rather than run (see `describe-key`).
     pub(crate) describing_key: bool,
@@ -443,6 +447,7 @@ impl App {
                 inhibit_close_menu: false,
                 github,
                 asking_github: None,
+                chosen: None,
                 running_messages: Vec::new(),
                 describing_key: false,
             },
@@ -509,7 +514,17 @@ impl App {
     }
 
     pub fn run(&mut self, term: &mut Term, max_tick_delay: Duration) -> Res<()> {
-        while !self.state.quit {
+        self.run_while(term, max_tick_delay, |_| true)
+    }
+
+    /// Handle events until the TUI quits, its terminal goes, or `goes_on` no longer holds.
+    fn run_while(
+        &mut self,
+        term: &mut Term,
+        max_tick_delay: Duration,
+        goes_on: impl Fn(&Self) -> bool,
+    ) -> Res<()> {
+        while !self.state.quit && goes_on(self) {
             let event = if term.poll_event(self.poll_timeout(max_tick_delay, Instant::now()))? {
                 Some(term.read_event()?)
             } else if term.hung_up() {
@@ -557,6 +572,12 @@ impl App {
             ),
             None => (false, false),
         };
+        let threads_changed = threads_changed
+            || is_tick
+                && self
+                    .screen()
+                    .threads()
+                    .is_some_and(|t| t.a_listener_has_gone());
         if repo_changed {
             let busy = term.busy(
                 &Op::Refresh.doing(),
@@ -1163,7 +1184,26 @@ impl App {
         crate::ops::pr::apply_answer(self, asked, answer)
     }
 
-    /// Track newly spawned `send-message-command` processes, draining them synchronously when
+    /// An agent whose answer to a message sent from here has not come, if there is one. Not one
+    /// `send-message-command` sent to, which is left to finish.
+    pub(crate) fn answering(&self) -> Option<&str> {
+        self.state
+            .running_messages
+            .iter()
+            .map(|running| &running.message)
+            .find(|message| message.by_delta && !message.replied)
+            .map(|message| message.agent.as_deref().unwrap_or("an agent"))
+    }
+
+    /// Stop the agents delta tui started, as it quits.
+    pub(crate) fn stop_agents(&mut self) -> Res<()> {
+        for running in std::mem::take(&mut self.state.running_messages) {
+            running.threads.of.messages().stop(&running.message)?;
+        }
+        Ok(())
+    }
+
+    /// Track newly started `send-message-command` processes and agents, draining them synchronously when
     /// async commands are disabled (unit tests).
     pub(crate) fn start_running_messages(
         &mut self,
@@ -1504,6 +1544,140 @@ impl App {
         }
 
         Ok(())
+    }
+
+    /// What the person chooses in `chooser`, as `choose-session` is written, if anything.
+    pub(crate) fn choose_in(&mut self, term: &mut Term, chooser: &str) -> Res<Option<String>> {
+        match crate::config::chooser(&self.state.config.general, chooser)
+            .map_err(Error::PipelineApp)?
+        {
+            Chooser::Command(name) => match crate::ops::command::filled(self, term, &name)? {
+                Some(command) => self.run_to_choose(term, &name, &command),
+                None => Ok(None),
+            },
+            Chooser::Steps(steps) => {
+                self.asking(term, |app, term| app.choose_in_steps(term, &steps))
+            }
+        }
+    }
+
+    /// Open the pipeline app that is first of `steps` over the screen in view, then each other over
+    /// the one before, given what is chosen in it, once the commands between have run on it. Wait
+    /// until something comes of the last step, or the first app is closed: closing another goes back
+    /// to the one before. What is opened from one is used meanwhile as it always is.
+    fn choose_in_steps(&mut self, term: &mut Term, steps: &[Step]) -> Res<Option<String>> {
+        let under = self.state.screens.len();
+        let result = self.choose_in_each(term, steps, under);
+        // The apps stay open until the last step is done, and an error leaves them open, with
+        // nothing waiting for what is chosen.
+        if self.state.screens.len() > under {
+            self.state.screens.truncate(under);
+            self.screen_mut().come_back()?;
+        }
+        self.stage_redraw();
+        result
+    }
+
+    /// Go through `steps`, as [`Self::choose_in_steps`] says, over the lowest `under` screens,
+    /// leaving the apps open once something comes of the last.
+    fn choose_in_each(
+        &mut self,
+        term: &mut Term,
+        steps: &[Step],
+        under: usize,
+    ) -> Res<Option<String>> {
+        // Of each app open, lowest first, the steps after it.
+        let mut after = match self.go_on(term, steps, None)? {
+            Next::App(rest) => vec![rest],
+            Next::Done(value) => return Ok(Some(value)),
+        };
+        loop {
+            self.redraw_now(term)?;
+            self.run_while(term, TICK, |app| {
+                app.state.chosen.is_none() && app.state.screens.len() > under
+            })?;
+            let Some(chosen) = self.state.chosen.take() else {
+                return Ok(None);
+            };
+            // It was chosen in the app on top, the last opened that is not closed.
+            after.truncate(self.state.screens.len() - under);
+            let rest = *after.last().expect("an app is open");
+            match self.go_on(term, rest, Some(chosen)) {
+                Ok(Next::Done(value)) => return Ok(Some(value)),
+                Ok(Next::App(rest)) => after.push(rest),
+                Err(error) => self.display_error(error.to_string()),
+            }
+        }
+    }
+
+    /// Take the first of `steps`, given what was `chosen`, if anything has been, and those after it,
+    /// as far as opening a pipeline app.
+    fn go_on<'a>(
+        &mut self,
+        term: &mut Term,
+        steps: &'a [Step],
+        chosen: Option<String>,
+    ) -> Res<Next<'a>> {
+        let mut value = chosen;
+        for (i, step) in steps.iter().enumerate() {
+            match step {
+                Step::App(name) => {
+                    self.open_to_choose(term, name, value.as_deref())?;
+                    return Ok(Next::App(&steps[i + 1..]));
+                }
+                Step::Command(name) => {
+                    let given = value.as_deref().unwrap_or_default();
+                    value = Some(crate::ops::command::turn(self, term, name, given)?);
+                }
+            }
+        }
+        Ok(Next::Done(value.unwrap_or_default()))
+    }
+
+    /// Open the pipeline app `name`, for what is chosen in it to be taken from
+    /// [`State::chosen`], given what was `chosen` in the app before it, if there is one.
+    fn open_to_choose(&mut self, term: &Term, name: &str, chosen: Option<&str>) -> Res<()> {
+        let size = term.size().map_err(Error::Term)?;
+        let screen = crate::pipeline_app::screen_to_choose_in(self, size, name, chosen)
+            .map_err(Error::PipelineApp)?;
+        self.state.screens.push(screen);
+        self.stage_redraw();
+        Ok(())
+    }
+
+    /// Give the terminal to the shell command `command`, called `name`, for the person to choose
+    /// something in, and give what it prints: none if it prints nothing, or exits with the status
+    /// 130, as fzf does when it is left. Its stderr is the terminal, as fzf draws there.
+    fn run_to_choose(&mut self, term: &mut Term, name: &str, command: &str) -> Res<Option<String>> {
+        self.asking(term, |app, term| {
+            if app.state.pending_cmd.is_some() {
+                return Err(Error::CmdAlreadyRunning);
+            }
+            let mut cmd = Command::new("sh");
+            cmd.arg("-c")
+                .arg(command)
+                .current_dir(app.state.workspace_root()?)
+                .stdin(term.foreground_input().map_err(Error::Term)?)
+                .stdout(Stdio::piped());
+            term.reset_term_stay_on_alt_screeen().map_err(Error::Term)?;
+            let output = cmd
+                .spawn()
+                .map_err(Error::SpawnCmd)
+                .and_then(|child| child.wait_with_output().map_err(Error::CouldntAwaitCmd));
+            term.setup_term().map_err(Error::Term)?;
+            term.clear().map_err(Error::Term)?;
+            app.stage_redraw();
+            let output = output?;
+            let printed = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+            if !output.status.success() && output.status.code() != Some(130) {
+                // Its stderr went to the terminal, which has been drawn over.
+                return Err(Error::Threads(format!(
+                    "{name} failed ({}). Run it in your shell to see why",
+                    output.status
+                )));
+            }
+            Ok((output.status.success() && !printed.is_empty()).then_some(printed))
+        })
     }
 
     pub fn hide_menu(&mut self) {
@@ -2079,6 +2253,17 @@ const RESIZE_RENDER_DELAY: Duration = Duration::from_millis(50);
 
 /// How long a transient flash message (such as a feature toggle) stays visible before clearing.
 const FLASH_DURATION: Duration = Duration::from_millis(500);
+
+/// How far going through the steps of a [`Chooser`] has got.
+enum Next<'a> {
+    /// A pipeline app is open, with these steps after it.
+    App(&'a [Step]),
+    /// The last step is done, and this came of it.
+    Done(String),
+}
+
+/// The longest the event loop waits for an event before it updates anyway.
+pub(crate) const TICK: Duration = Duration::from_millis(100);
 
 /// How often the event loop looks for a pipeline app's preview while one is being rendered.
 const PIPELINE_APP_POLL: Duration = Duration::from_millis(10);

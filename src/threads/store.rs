@@ -121,8 +121,9 @@ pub(crate) struct StoredMessage {
     /// The thread the message is about, if it is about one rather than the whole target.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<String>,
-    /// The specific agent this message is directed to (from `@name` in `body`), or none if any
-    /// listener may claim it.
+    /// The agent the message is for: the one it was sent to, or, once `listen` has printed it, the
+    /// one it was printed to. None if the first agent to listen takes it, or one that gave no name
+    /// has taken it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub to: Option<String>,
     /// For a PR message, the commits the PR's diff was of when sent (empty for workspace messages).

@@ -97,6 +97,14 @@ and features in `[delta "<name>"]` sections.
 - `command = <name> <shell command>` runs a shell command of the person's own from a key, with
   `{commit}`, `{file}`, `{branch}`, `{line}` and `{command}` filled in from the row under the
   cursor, quoted for the shell. `view = <name> <git command>` opens a git command as a view.
+- `agent = <name> <shell command>` is a coding agent delta tui starts itself to answer a message
+  when none is listening, or when the message mentions it, as `@claude`. The command speaks the
+  Agent Client Protocol: `claude-agent-acp`, `agy acp`, `codex-acp` or `copilot --acp`, which the
+  person installs. It starts from a copy of a session the person gives, or chooses in
+  `choose-session`, the name of a pipeline app or a command that gives the session's id and its
+  agent's name, or several pipeline apps to choose in one after another, as
+  `projects | sessions-in`, or a pipeline app and a command that turns what is chosen in it,
+  `{chosen}`, into the session.
 - `features = <name> ...` turns features on; in the TUI, `H` lists them, and `T` steps through
   delta's themes.
 
@@ -370,7 +378,10 @@ answer shows in the bottom bar, so keep it short.
 
 Then run `delta tui threads listen` again. A message sent while you work
 is kept, and the next listen prints it at once. Each message is printed only once, so run one
-listen at a time for each branch.
+listen at a time for each branch. If the name is in use, `listen` fails: unless it is your own
+earlier listen, listen again with another name, such as `<your-name>-2`, and use that name in
+every command. The person sees that you are working from when `listen` prints a message until you
+reply, and after ten minutes without a reply or progress from you, when you were last seen.
 
 Run these commands, and make and commit the changes messages ask for, in the worktree where the
 branch is checked out, which may not be the one you were started in: `git worktree list` shows

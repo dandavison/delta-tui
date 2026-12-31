@@ -1758,7 +1758,7 @@ fn an_agent_shows_progress_on_a_message_about_the_whole_workspace() {
 
     let printed = review_cli(&ctx.dir, &["listen", "--workspace", "--agent", "claude"]);
     assert!(
-        printed.contains("delta tui threads progress --workspace --agent <your-name> <<"),
+        printed.contains("delta tui threads progress --workspace --agent claude <<"),
         "{printed}"
     );
     assert!(
@@ -1798,7 +1798,7 @@ fn an_agents_answer_to_a_message_about_the_whole_workspace_shows_at_the_bottom()
     ctx.update(&mut app, keys(".notes<enter>@say hello<enter>j"));
     let printed = review_cli(&ctx.dir, &["listen", "--workspace", "--agent", "claude"]);
     assert!(
-        printed.contains("delta tui threads reply --workspace --agent <your-name> <<"),
+        printed.contains("delta tui threads reply --workspace --agent claude <<"),
         "{printed}"
     );
 

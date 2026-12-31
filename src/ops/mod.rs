@@ -470,7 +470,7 @@ impl Op {
                 "Send an agent a message about the thread or the review"
             }
             Op::CancelAgent => {
-                "Cancel a running send-message-command for the thread or review"
+                "Cancel the agent delta tui started, or send-message-command, for the thread or review"
             }
             Op::RebaseAbort => "Abort the rebase",
             Op::RebaseContinue => "Continue the rebase",

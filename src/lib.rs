@@ -51,11 +51,10 @@ use items::Item;
 use ops::Action;
 use std::{
     env,
-    io::{self, IsTerminal},
+    io::{self, IsTerminal, Write},
     path::Path,
     rc::Rc,
     sync::Arc,
-    time::Duration,
 };
 use term::Term;
 
@@ -191,6 +190,11 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
         )?;
         return Ok(0);
     }
+    // An app opened alone may be run for what is chosen in it, as fzf is.
+    let captured = match args.app.is_some() && !io::stdout().is_terminal() {
+        true => Some(term::draw_on_terminal()?),
+        false => None,
+    };
     needs_terminal(io::stdout().is_terminal())?;
     // Before anything slower, and before reading the input: the git process on
     // the other end of a pipe exits as soon as its output fits in the pipe, and
@@ -252,7 +256,15 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
         piped,
     )?;
 
-    run_with_app(&mut app, args, paging, term)
+    let status = run_with_app(&mut app, args, paging, term)?;
+    match (app.state.chosen.take(), captured) {
+        (Some(chosen), Some(mut out)) => writeln!(out, "{chosen}").map_err(Error::Term)?,
+        (Some(chosen), None) => println!("{chosen}"),
+        // As fzf exits when it is left.
+        (None, Some(_)) => return Ok(130),
+        (None, None) => {}
+    }
+    Ok(status)
 }
 
 pub(crate) fn run_with_app(
@@ -336,7 +348,10 @@ fn run_app(app: &mut app::App, args: &cli::Args, term: &mut Term) -> Res<i32> {
         return Ok(app.state.exit_code);
     }
 
-    app.run(term, Duration::from_millis(100))?;
+    let ran = app.run(term, app::TICK);
+    let stopped = app.stop_agents();
+    ran?;
+    stopped?;
 
     Ok(app.state.exit_code)
 }

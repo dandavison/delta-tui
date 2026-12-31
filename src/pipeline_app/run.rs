@@ -100,10 +100,11 @@ impl Refusal {
 
 /// The job `parsed`'s command is, if a pipeline app may run it, where `source` is the app's source
 /// and `models` the command models written as data: none if the line has no command; or why
-/// it may not.
+/// it may not. The app's own command runs with an empty query only if `runs_empty`.
 pub(crate) fn live(
     parsed: &Parsed,
     source: &str,
+    runs_empty: bool,
     models: &CommandModels,
 ) -> Result<Option<Job>, Refusal> {
     if parsed.command.is_empty() {
@@ -112,7 +113,7 @@ pub(crate) fn live(
     if let Some(why) = &parsed.unfinished {
         return Err(Refusal::Unfinished(why.clone()));
     }
-    if let Some(job) = app_job(parsed, source, models) {
+    if let Some(job) = app_job(parsed, source, runs_empty, models) {
         return job.map(Some);
     }
     let stages = stages(&parsed.tokens)?;
@@ -199,9 +200,14 @@ fn is_query(token: &Token, source: &[char]) -> bool {
 
 /// The job of the app's command `source` if `parsed`'s command is it, with one word in place of
 /// its `{query}`: one that lists nothing if that word is empty or missing, as then there is
-/// nothing to search for; or why it may not run, if the command the word is in has a model and
+/// nothing to search for, unless it `runs_empty`; or why it may not run, if the command the word is in has a model and
 /// fails the check with it. None if `parsed`'s command is something else.
-fn app_job(parsed: &Parsed, source: &str, models: &CommandModels) -> Option<Result<Job, Refusal>> {
+fn app_job(
+    parsed: &Parsed,
+    source: &str,
+    runs_empty: bool,
+    models: &CommandModels,
+) -> Option<Result<Job, Refusal>> {
     let template = line::lex(source).ok()?;
     let source_chars: Vec<char> = source.chars().collect();
     let command = &parsed.tokens;
@@ -230,6 +236,7 @@ fn app_job(parsed: &Parsed, source: &str, models: &CommandModels) -> Option<Resu
             }
             match given {
                 Some(query) if !query.is_empty() => Some((at, query)),
+                _ if runs_empty => Some((at, String::new())),
                 _ => {
                     return Some(Ok(Job {
                         text: parsed.command.clone(),
@@ -387,7 +394,7 @@ mod tests {
     use super::*;
 
     fn live_job(line: &str, source: &str) -> Result<Option<Job>, Refusal> {
-        live(&line::parse(line).unwrap(), source, &shipped())
+        live(&line::parse(line).unwrap(), source, false, &shipped())
     }
 
     /// The command models delta tui ships.

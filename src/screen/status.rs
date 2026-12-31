@@ -26,7 +26,7 @@ enum SectionID {
     Stashes,
     RecentCommits,
     Pr,
-    ListeningAgents,
+    ConnectedAgents,
     BranchStatus,
     UnstagedChanges,
     StagedChanges,
@@ -43,7 +43,7 @@ impl Hash for SectionID {
             SectionID::Stashes => "stashes",
             SectionID::RecentCommits => "recent_commits",
             SectionID::Pr => "pr",
-            SectionID::ListeningAgents => "listening_agents",
+            SectionID::ConnectedAgents => "connected_agents",
             SectionID::BranchStatus => "branch_status",
             SectionID::UnstagedChanges => "unstaged_changes",
             SectionID::StagedChanges => "staged_changes",
@@ -111,7 +111,7 @@ pub(crate) fn create(repo: Rc<Repository>, params: RenderParams) -> Res<Screen> 
                 status.branch_status.local.as_deref(),
                 &config,
             ))
-            .chain(listener_items(&repo, status.branch_status.local.as_deref()))
+            .chain(agent_items(&repo, status.branch_status.local.as_deref()))
             .chain(if untracked.is_empty() {
                 vec![]
             } else {
@@ -228,17 +228,17 @@ fn pr_items(repo: &Repository, branch: Option<&str>, config: &Config) -> Vec<Ite
     vec![items::blank_line(), item]
 }
 
-/// Active `delta tui review listen` agents on `branch`, shown as a foldable section in the status
-/// view with more detail than the PR summary line fits.
-fn listener_items(repo: &Repository, branch: Option<&str>) -> Vec<Item> {
+/// The agents connected to `branch`, shown as a foldable section in the status view with more
+/// detail than the PR summary line fits.
+fn agent_items(repo: &Repository, branch: Option<&str>) -> Vec<Item> {
     let Some(branch) = branch else {
         return vec![];
     };
-    let listeners = match crate::pr::local::active_listeners(repo.commondir(), branch, None) {
-        Ok(listeners) if listeners.is_empty() => return vec![],
-        Ok(listeners) => listeners,
+    let agents = match crate::pr::local::branch_agents(repo, branch) {
+        Ok(agents) if agents.is_empty() => return vec![],
+        Ok(agents) => agents,
         Err(e) => {
-            let error = format!("Listening agents: {e}");
+            let error = format!("Connected agents: {e}");
             return vec![
                 items::blank_line(),
                 Item {
@@ -253,25 +253,25 @@ fn listener_items(repo: &Repository, branch: Option<&str>) -> Vec<Item> {
     let mut out = vec![
         items::blank_line(),
         Item {
-            id: hash(SectionID::ListeningAgents),
+            id: hash(SectionID::ConnectedAgents),
             depth: 0,
-            data: ItemData::Header(SectionHeader::ListeningAgents),
+            data: ItemData::Header(SectionHeader::ConnectedAgents),
             ..Default::default()
         },
     ];
-    for listener in listeners {
-        let rendered = listener_spans(&listener);
+    for agent in agents {
+        let rendered = agent_spans(&agent, branch);
         out.push(Item {
             id: hash((
-                "listener",
-                listener.pid,
-                &listener.agent,
-                &listener.session,
-                &listener.base,
+                "agent",
+                &agent.name,
+                &agent.session,
+                &agent.base,
+                agent.since,
             )),
             depth: 1,
-            data: ItemData::AgentListener {
-                session: listener.session.clone(),
+            data: ItemData::ConnectedAgent {
+                session: agent.session.clone(),
             },
             rendered: Some(Rc::new(rendered.into())),
             ..Default::default()
@@ -280,7 +280,10 @@ fn listener_items(repo: &Repository, branch: Option<&str>) -> Vec<Item> {
     out
 }
 
-fn listener_spans(listener: &crate::pr::local::Listener) -> Vec<(String, crate::style::Style)> {
+fn agent_spans(
+    agent: &crate::threads::agents::Connected,
+    branch: &str,
+) -> Vec<(String, crate::style::Style)> {
     use crate::style::{Color, Style};
 
     let cyan = Style {
@@ -292,19 +295,21 @@ fn listener_spans(listener: &crate::pr::local::Listener) -> Vec<(String, crate::
         ..Style::new()
     };
 
-    let name = listener.agent.as_deref().unwrap_or("agent").to_owned();
-    let scope = match listener.base.as_deref() {
+    let scope = match agent.base.as_deref() {
         None => None,
-        Some(base) if base == listener.head => Some("files".to_owned()),
+        Some(base) if base == branch => Some("files".to_owned()),
         Some(base) => Some(format!("Review into {base}")),
     };
-    let age = chrono_humanize::HumanTime::from(listener.started_at).to_string();
+    let age = chrono_humanize::HumanTime::from(agent.since).to_string();
 
-    let mut parts = vec![(name, cyan)];
+    let mut parts = vec![
+        (agent.name().to_owned(), cyan),
+        (agent.doing().to_owned(), Style::new()),
+    ];
     if let Some(scope) = scope {
         parts.push((scope, Style::new()));
     }
-    if let Some(session) = &listener.session {
+    if let Some(session) = &agent.session {
         parts.push((format!("session {session}"), Style::new()));
     }
     parts.push((age, muted));

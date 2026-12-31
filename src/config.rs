@@ -190,6 +190,19 @@ pub struct GeneralConfig {
     /// line.
     #[serde(default)]
     pub visit_command: Option<String>,
+    /// Agents delta tui starts, by name, each a shell command that speaks the Agent Client
+    /// Protocol on its stdin and stdout (see [`crate::threads::acp`]).
+    #[serde(default)]
+    pub agents: BTreeMap<String, String>,
+    /// The pipeline app or command, by its name, in which the person chooses the session an agent
+    /// starts from, in place of typing its id: it gives the session's id and its agent's name. Or
+    /// a pipeline app, and what comes after it, with `|` between them (see [`chooser`]).
+    #[serde(default)]
+    pub choose_session: Option<String>,
+    /// A shell command that sends its stdin to an agent's session that is open elsewhere, as in a
+    /// terminal, and writes its progress and reply as `send_message_command` does.
+    #[serde(default)]
+    pub live_session_command: Option<String>,
     /// Named prompts for agents, offered by `@@` and bindable via `feature-key`. A value starting
     /// with `@` reads the prompt from that file path at send time.
     #[serde(default)]
@@ -991,6 +1004,11 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
     );
     let picker_bindings = PickerBindings::from_config(bindings_config.picker, &mut binding_errors);
     binding_errors.extend(crate::pipeline_app::config::apps(&general.apps).1);
+    if let Some(value) = &general.choose_session
+        && let Err(wrong) = chooser(&general, value)
+    {
+        binding_errors.push(wrong);
+    }
     // Command models are delta tui's own: none is read from the user's config.
     general.command_models = defaults
         .extract_inner(crate::config_git::COMMAND_MODELS)
@@ -1006,6 +1024,56 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
         binding_errors,
         file,
     })
+}
+
+/// What the person chooses something in.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Chooser {
+    /// A command of theirs, by its name, given the terminal.
+    Command(String),
+    /// Steps, one after another, the first a pipeline app. Each is given what comes of the one
+    /// before, and what comes of the last is the choice.
+    Steps(Vec<Step>),
+}
+
+/// A step of a [`Chooser`], by its name.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Step {
+    /// A pipeline app, which something is chosen in.
+    App(String),
+    /// A command, which turns what it is given into what it prints, with nothing to see.
+    Command(String),
+}
+
+/// What `choose-session` being `value` is, or what is wrong with it: a command, or a pipeline app
+/// followed by any number of pipeline apps and commands, with `|` between them.
+pub(crate) fn chooser(general: &GeneralConfig, value: &str) -> Result<Chooser, String> {
+    let names: Vec<&str> = value.split('|').map(str::trim).collect();
+    let alone = names.len() == 1;
+    let mut steps = vec![];
+    for name in names {
+        steps.push(if general.commands.contains_key(name) {
+            Step::Command(name.to_owned())
+        } else if general.apps.contains_key(name) {
+            Step::App(name.to_owned())
+        } else if alone {
+            return Err(format!(
+                "choose-session is '{name}', which is not one of your pipeline apps or commands"
+            ));
+        } else {
+            return Err(format!(
+                "choose-session is '{value}', but '{name}' is not one of your pipeline apps or \
+                 commands"
+            ));
+        });
+    }
+    match &steps[0] {
+        Step::Command(name) if alone => Ok(Chooser::Command(name.clone())),
+        Step::Command(name) => Err(format!(
+            "choose-session is '{value}', but '{name}' is a command: put a pipeline app first"
+        )),
+        Step::App(_) => Ok(Chooser::Steps(steps)),
+    }
 }
 
 /// The feature keys set in one layer of the user's config, `none` included.
@@ -1459,6 +1527,23 @@ mod tests {
                     "walkthrough".to_string(),
                     "@~/prompts/walkthrough.md".to_string()
                 ),
+            ]
+        );
+    }
+
+    #[test]
+    fn git_config_sets_agents_by_name() {
+        let config = configured(
+            "",
+            "[delta]\n\
+             \tagent = claude claude-agent-acp\n\
+             \tagent = agy agy acp\n",
+        );
+        assert_eq!(
+            config.general.agents.into_iter().collect::<Vec<_>>(),
+            [
+                ("agy".to_string(), "agy acp".to_string()),
+                ("claude".to_string(), "claude-agent-acp".to_string()),
             ]
         );
     }

@@ -1094,3 +1094,102 @@ fn moving_from_a_slow_preview_to_a_cached_one_shows_the_cached_one() {
         pipeline_app.preview_text()
     );
 }
+
+/// An app that chooses, and what it lists with an empty query, `empty-query` being `run`.
+fn choosing_app(ctx: &mut TestContext) {
+    let script = "printf '{\"display\":\"%s first\",\"id\":\"one\"}\\n{\"display\":\"%s second\",\"id\":\"two\"}\\n' \"$1\" \"$1\"";
+    fs::write(ctx.dir.join(".git/list.sh"), script).unwrap();
+    ctx.config().general.apps.insert(
+        "things".to_owned(),
+        [
+            ("pipeline", "sh .git/list.sh {query}"),
+            ("items", "json"),
+            ("empty-query", "run"),
+            ("enter", "choose {id} of-things"),
+            ("alt+n", "choose new"),
+        ]
+        .map(|(part, value)| (part.to_owned(), value.to_owned()))
+        .into(),
+    );
+}
+
+fn choosing_app_alone(ctx: &mut TestContext) -> App {
+    let dir = ctx.dir.clone();
+    let args = command_line_in(&dir, &["--app", "things"]);
+    ctx.init_app_with_args(dir, args)
+}
+
+/// A key that chooses, in an app opened alone, quits with what it chose, for delta tui to print.
+#[test]
+fn an_app_opened_alone_quits_with_what_is_chosen() {
+    let mut ctx = setup_clone!();
+    choosing_app(&mut ctx);
+    let mut app = choosing_app_alone(&mut ctx);
+    ctx.wait_for(&mut app, |screen| screen.contains("second"));
+
+    ctx.update(&mut app, keys("<down><enter>"));
+
+    assert!(app.state.quit);
+    assert_eq!(app.state.chosen.as_deref(), Some("two of-things"));
+}
+
+/// A value with no field in it is chosen whatever is listed.
+#[test]
+fn a_value_that_is_the_same_for_every_item_can_be_chosen() {
+    let mut ctx = setup_clone!();
+    choosing_app(&mut ctx);
+    let mut app = choosing_app_alone(&mut ctx);
+
+    ctx.update(&mut app, keys("<alt+n>"));
+
+    assert_eq!(app.state.chosen.as_deref(), Some("new"));
+}
+
+#[test]
+fn an_app_closed_without_choosing_chooses_nothing() {
+    let mut ctx = setup_clone!();
+    choosing_app(&mut ctx);
+    let mut app = choosing_app_alone(&mut ctx);
+
+    ctx.update(&mut app, keys("<esc>"));
+
+    assert!(app.state.quit);
+    assert_eq!(app.state.chosen, None);
+}
+
+/// With `empty-query run`, what is typed replaces an empty word in quotes, so that it is one word
+/// however many are typed.
+#[test]
+fn an_app_can_run_with_an_empty_query() {
+    let mut ctx = setup_clone!();
+    choosing_app(&mut ctx);
+    let mut app = choosing_app_alone(&mut ctx);
+    ctx.wait_for(&mut app, |screen| screen.contains(" second"));
+
+    ctx.update(&mut app, keys("two words"));
+
+    ctx.wait_for(&mut app, |screen| screen.contains("two words second"));
+}
+
+/// Within delta tui, nothing is waiting for a choice.
+#[test]
+fn choosing_in_an_app_opened_over_a_screen_says_what_it_is_for() {
+    let mut ctx = setup_clone!();
+    choosing_app(&mut ctx);
+    ctx.config().general.diff_renderer.feature_keys.insert(
+        "things".to_owned(),
+        crate::feature_key::FeatureKey {
+            modifiers: crossterm::event::KeyModifiers::CONTROL,
+            code: crossterm::event::KeyCode::Char('g'),
+        },
+    );
+    let mut app = ctx.init_app();
+    ctx.update(&mut app, keys("<ctrl+g>"));
+    ctx.wait_for(&mut app, |screen| screen.contains("second"));
+
+    ctx.update(&mut app, keys("<enter>"));
+
+    let screen = ctx.redact_buffer();
+    assert!(screen.contains("delta tui --app things"), "{screen}");
+    assert!(!app.state.quit);
+}

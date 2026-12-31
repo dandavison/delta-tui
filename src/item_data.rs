@@ -73,7 +73,7 @@ pub(crate) enum ItemData {
         line: u32,
     },
     /// An active `delta tui review listen` process shown in the status view.
-    AgentListener {
+    ConnectedAgent {
         session: Option<String>,
     },
     /// The upstream of the current branch, and how far ahead of and behind it
@@ -145,7 +145,7 @@ impl ItemData {
             ItemData::Header(_) | ItemData::MarkdownBody => "Section",
             ItemData::PrSummary => "Review",
             ItemData::PrBodyHeader => "PR description",
-            ItemData::AgentListener { .. } => "Agent",
+            ItemData::ConnectedAgent { .. } => "Agent",
             ItemData::BranchStatus(..) => "Branch",
             ItemData::Error(_) => "Error",
             ItemData::ReviewThread { .. }
@@ -298,7 +298,7 @@ pub(crate) enum SectionHeader {
     /// The current branch's PR, as what the status view says of it.
     Pr(String),
     /// Active `delta tui review listen` agents on the current branch.
-    ListeningAgents,
+    ConnectedAgents,
     /// A walkthrough chapter or step header.
     Walkthrough {
         chapter_id: String,

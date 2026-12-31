@@ -16,16 +16,31 @@ pub(crate) type KeyCombo = Vec<(KeyModifiers, KeyCode)>;
 const OPS: [&str; 1] = ["replace"];
 
 /// The parts of an app that are not keys.
-pub(crate) const PARTS: [&str; 5] = ["pipeline", "items", "query", "debounce", "preview"];
+pub(crate) const PARTS: [&str; 6] = [
+    "pipeline",
+    "items",
+    "query",
+    "empty-query",
+    "debounce",
+    "preview",
+];
+
+/// The placeholder for what was chosen in the app before this one, where one is chosen in after
+/// another.
+pub(crate) const CHOSEN: &str = "chosen";
 
 #[derive(Clone, Debug)]
 pub(crate) struct PipelineAppConfig {
     pub(crate) name: String,
+    /// What was chosen in the app before this one, if there was one.
+    pub(crate) chosen: Option<String>,
     pub(crate) pipeline: String,
     pub(crate) items: Items,
     /// The word the pipeline app's line starts with in place of the pipeline's `{query}`, selected,
     /// so that what is typed first replaces it.
     pub(crate) query: String,
+    /// Whether the pipeline runs while its `{query}` is empty.
+    pub(crate) runs_empty: bool,
     pub(crate) debounce: Duration,
     pub(crate) preview: Option<Preview>,
     /// What each key does with the selected item.
@@ -61,12 +76,13 @@ pub(crate) struct Action {
 }
 
 /// Each target, as an app's key writes it.
-const TARGETS: [(&str, Target); 6] = [
+const TARGETS: [(&str, Target); 7] = [
     ("open", Target::Open),
     ("edit", Target::Edit),
     ("alt-edit", Target::AltEdit),
     ("run", Target::Run),
     ("review", Target::Review),
+    ("choose", Target::Choose),
     ("op", Target::Op),
 ];
 
@@ -82,6 +98,8 @@ pub(crate) enum Target {
     Run,
     /// A GitHub PR's review, by its number or URL, checking it out first.
     Review,
+    /// Quitting with a value, for delta tui to print, in an app opened alone.
+    Choose,
     /// One of delta tui's own operations: `replace`, which replaces every match of an rg
     /// command.
     Op,
@@ -122,12 +140,20 @@ impl PipelineAppConfig {
         if let Some(error) = super::run::source_error(&pipeline) {
             return Err(format!("app {name}: {error}"));
         }
+        crate::template::placeholders_outside_quotes(&pipeline, |field| field == CHOSEN)
+            .map_err(|field| quoted(name, "pipeline", &field))?;
         let query = part("query").unwrap_or_default().to_owned();
         if !query.is_empty() && !pipeline.contains(QUERY) {
             return Err(format!(
                 "app {name}: query is '{query}', but its source has no {{query}} to fill in: add one, or remove the query"
             ));
         }
+        let runs_empty = one_of(
+            name,
+            parts,
+            "empty-query",
+            &[("nothing", false), ("run", true)],
+        )?;
         let debounce = match part("debounce") {
             None => Duration::ZERO,
             Some(value) => parse_duration(value).ok_or_else(|| {
@@ -168,7 +194,7 @@ impl PipelineAppConfig {
             }
             let action = parse_action(key, value.trim()).ok_or_else(|| {
                 format!(
-                    "app {name}: {key} is '{value}', which is not open, edit, alt-edit, review or run and what to open, edit, review or run, or op replace"
+                    "app {name}: {key} is '{value}', which is not open, edit, alt-edit, review, run or choose and what to open, edit, review, run or choose, or op replace"
                 )
             })?;
             let (Argument::Template(command) | Argument::Command(command)) = &action.argument;
@@ -178,13 +204,38 @@ impl PipelineAppConfig {
         }
         Ok(Self {
             name: name.to_owned(),
+            chosen: None,
             pipeline,
             items,
             query,
+            runs_empty,
             debounce,
             preview,
             keys,
         })
+    }
+
+    /// The app, listing for what was `chosen` in the app before it, or what is wrong: that it
+    /// needs that, and there was none.
+    pub(crate) fn given_chosen(mut self, chosen: Option<&str>) -> Result<Self, String> {
+        if crate::template::uses(&self.pipeline, CHOSEN) {
+            let chosen = chosen.ok_or_else(|| {
+                format!(
+                    "{} lists for what is chosen in another pipeline app: open it after one, as \
+                     in choose-session = <other app> | {}",
+                    self.name, self.name
+                )
+            })?;
+            self.pipeline = crate::template::fill_known(
+                &self.pipeline,
+                &[(CHOSEN, super::line::quote(chosen).into_owned())],
+            );
+            if let Some(error) = super::run::source_error(&self.pipeline) {
+                return Err(format!("app {}: {error}", self.name));
+            }
+        }
+        self.chosen = chosen.map(str::to_owned);
+        Ok(self)
     }
 
     /// What `key` does, if anything.

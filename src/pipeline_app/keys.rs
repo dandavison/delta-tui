@@ -418,6 +418,13 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
     if action.target == Target::Op {
         return replace_matches(app, term);
     }
+    // A value that is the same for every item needs none.
+    if action.target == Target::Choose
+        && let Argument::Template(value) = &action.argument
+        && !value.contains('{')
+    {
+        return give_chosen(app, value.clone());
+    }
     if !wait_listed(app, term) {
         return Ok(());
     }
@@ -481,8 +488,41 @@ fn act(app: &mut App, term: &mut Term, action: Action) -> Res<()> {
             crate::ops::branch::checkout_github_pr(app, term, &selector)?;
             crate::ops::pr::open_current(app, term, selector.parse().ok())
         }
+        Target::Choose => {
+            let value = match &action.argument {
+                Argument::Command(_) => argument,
+                // Its field was quoted, as for a shell.
+                Argument::Template(_) => {
+                    shell_words::split(&argument).unwrap_or_default().join(" ")
+                }
+            };
+            give_chosen(app, value)
+        }
         Target::Op => unreachable!("done before an item is chosen"),
     }
+}
+
+/// Give `value`, chosen in the pipeline app, to what waits for it, which closes the pipeline app;
+/// or if it was opened alone, quit, for delta tui to print it. One a key opened over a screen has
+/// nothing to give it to.
+fn give_chosen(app: &mut App, value: String) -> Res<()> {
+    let alone = app.state.screens.len() == 1;
+    let pipeline_app = pipeline_app_mut(app).unwrap();
+    if pipeline_app.awaited {
+        remember_typed(app)?;
+        app.state.chosen = Some(value);
+        return Ok(());
+    }
+    if !alone {
+        let name = pipeline_app.name().to_owned();
+        app.display_error(format!(
+            "{name} is for choosing from another program: `delta tui --app {name}` prints what is \
+             chosen"
+        ));
+        return Ok(());
+    }
+    app.state.chosen = Some(value);
+    close(app)
 }
 
 /// What `action`'s argument is for the item of the app `app` with `fields`: its template filled
@@ -513,12 +553,13 @@ fn doing(action: &Action) -> String {
         Target::Open => "open file".to_owned(),
         Target::Edit | Target::AltEdit => "edit file".to_owned(),
         Target::Review => "open review".to_owned(),
+        Target::Choose => "choose this".to_owned(),
         Target::Run | Target::Op => format!("run {}", action.key),
     }
 }
 
 /// What `command`, run in `root` for the app `app`, prints, or what went wrong.
-fn printed(command: &str, root: &Path, app: &str) -> Result<String, String> {
+pub(crate) fn printed(command: &str, root: &Path, app: &str) -> Result<String, String> {
     let mut sh = Command::new("sh");
     sh.arg("-c").arg(command).current_dir(root);
     let output =

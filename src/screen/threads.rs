@@ -219,6 +219,12 @@ impl OpenThreads {
             &options,
             &decoration(&options, pulse),
             pulse.is_some(),
+            crate::threads::agent_notes(
+                thread,
+                &self.working.borrow(),
+                &self.connected.borrow(),
+                now,
+            ),
             in_thread,
             &mut md,
             false,
@@ -315,6 +321,9 @@ fn with_threads(
         .get()
         .unwrap_or_else(|| chrono::Local::now().fixed_offset());
     let pulses = pulses(&threads, &pr.working.borrow(), now, options.pulse_timeout);
+    let agent_notes = |thread: &Thread| {
+        crate::threads::agent_notes(thread, &pr.working.borrow(), &pr.connected.borrow(), now)
+    };
     let pr_pulsing = pr.working.borrow().iter().any(|m| {
         m.thread.is_none()
             && m.delivered
@@ -730,6 +739,7 @@ fn with_threads(
                     options,
                     &decoration(thread),
                     pulses.contains_key(&thread.id),
+                    agent_notes(thread),
                     in_thread,
                     &mut md,
                     false,
@@ -739,7 +749,13 @@ fn with_threads(
                 .as_mut()
                 .filter(|e| matches!(e.target, EditorTarget::PrBody { line: None }))
             {
-                out.extend(nest(editor_rows(editor, 1, inner_panel, options)));
+                out.extend(nest(editor_rows(
+                    editor,
+                    1,
+                    inner_panel,
+                    &connected_notes(pr),
+                    options,
+                )));
             }
             if let Some(body) = pr_body {
                 let rendered_rows: Vec<(u32, Row)> = if let Some(parsed) =
@@ -806,6 +822,7 @@ fn with_threads(
                                     options,
                                     &decoration(thread),
                                     pulses.contains_key(&thread.id),
+                                    agent_notes(thread),
                                     in_thread,
                                     &mut md,
                                     false,
@@ -815,7 +832,7 @@ fn with_threads(
                         if let Some(editor) = editor.as_mut().filter(|e| {
                             matches!(e.target, EditorTarget::PrBody { line: Some(n) } if n == line_no)
                         }) {
-                            out.extend(nest(editor_rows(editor, 2, inner_panel, options)));
+                            out.extend(nest(editor_rows(editor, 2, inner_panel, &connected_notes(pr), options)));
                         }
                     }
                 }
@@ -839,6 +856,7 @@ fn with_threads(
                             options,
                             &decoration(thread),
                             pulses.contains_key(&thread.id),
+                            agent_notes(thread),
                             in_thread,
                             &mut md,
                             false,
@@ -871,6 +889,7 @@ fn with_threads(
                 options,
                 &decoration(thread),
                 pulses.contains_key(&thread.id),
+                agent_notes(thread),
                 in_thread,
                 &mut md,
                 false,
@@ -880,7 +899,7 @@ fn with_threads(
             .as_mut()
             .filter(|e| matches!(e.target, EditorTarget::Review))
         {
-            out.extend(editor_rows(editor, 0, panel, options));
+            out.extend(editor_rows(editor, 0, panel, &connected_notes(pr), options));
         }
         out.push(Item {
             unselectable: true,
@@ -942,6 +961,7 @@ fn with_threads(
                 options,
                 &decoration(thread),
                 pulses.contains_key(&thread.id),
+                agent_notes(thread),
                 in_thread,
                 &mut md,
                 true,
@@ -997,6 +1017,7 @@ fn with_threads(
                 options,
                 &decoration(thread),
                 pulses.contains_key(&thread.id),
+                agent_notes(thread),
                 in_thread,
                 &mut md,
                 false,
@@ -1009,6 +1030,7 @@ fn with_threads(
                 editor,
                 depth,
                 layout.panel(side, split),
+                &connected_notes(pr),
                 options,
             ));
         }
@@ -1550,6 +1572,7 @@ fn thread_rows(
     options: &CommentOptions,
     decoration: &DecorationStyle,
     pulsing: bool,
+    agents: Vec<String>,
     mut editor: Option<&mut CommentEditor>,
     md: &mut MarkdownContext<'_>,
     unattached_commit: bool,
@@ -1594,6 +1617,7 @@ fn thread_rows(
     if thread.deleted_on_github {
         notes.push("thread deleted on GitHub".to_owned());
     }
+    notes.extend(agents);
     // The comment being edited, whose place in the box the editor takes.
     let edited = match editor.as_ref().map(|editor| &editor.target) {
         Some(EditorTarget::Edit { comment_id, .. }) => Some(comment_id.clone()),
@@ -1624,7 +1648,7 @@ fn thread_rows(
                     blank(),
                 ));
             }
-            items.extend(editor_body(editor, &frame, row_depth(headed), options));
+            items.extend(editor_body(editor, &frame, row_depth(headed), &[], options));
             first = false;
             continue;
         }
@@ -1728,7 +1752,7 @@ fn thread_rows(
             row_depth(headed),
             blank(),
         ));
-        items.extend(editor_body(editor, &frame, row_depth(headed), options));
+        items.extend(editor_body(editor, &frame, row_depth(headed), &[], options));
     }
     // Beside the first row rather than under it, so that it stays while the thread is folded,
     // as the decoration above it does.
@@ -1772,6 +1796,9 @@ pub(crate) fn thread_view(
         .get()
         .unwrap_or_else(|| chrono::Local::now().fixed_offset());
     let pulses = pulses(&threads, &pr.working.borrow(), now, options.pulse_timeout);
+    let agent_notes = |thread: &Thread| {
+        crate::threads::agent_notes(thread, &pr.working.borrow(), &pr.connected.borrow(), now)
+    };
     let version = pr.pr().and_then(|p| p.version.get());
     for thread in threads.iter() {
         let text = thread_text(thread).to_lowercase();
@@ -1803,6 +1830,7 @@ pub(crate) fn thread_view(
             options,
             &options.decoration,
             pulses.contains_key(&thread.id),
+            agent_notes(thread),
             None,
             &mut md,
             false,
@@ -1999,6 +2027,15 @@ fn line_in(repo: &Repository, commit: git2::Oid, path: &str, n: u32) -> Option<S
         .map(str::to_owned)
 }
 
+/// What the box a new thread is written in says of each agent connected.
+fn connected_notes(pr: &OpenThreads) -> Vec<String> {
+    pr.connected
+        .borrow()
+        .iter()
+        .map(|agent| format!("{}: {}", agent.name(), agent.doing()))
+        .collect()
+}
+
 /// How long a thread takes to pulse to comment-pulse-style and back.
 const PULSE_PERIOD_SECONDS: f64 = 2.0;
 
@@ -2129,18 +2166,20 @@ fn mix(from: Style, to: Style, amount: f64) -> Style {
 }
 
 /// The rows of `editor`, a comment being written, in `panel`, in the editor's styles: what it is,
-/// then its text, with the cursor drawn in it while it has focus. Records in `editor` the columns
+/// and `agents`, those connected, for a new thread, then its text, with the cursor drawn in it
+/// while it has focus. Records in `editor` the columns
 /// its text is wrapped to.
 fn editor_rows(
     editor: &mut CommentEditor,
     depth: usize,
     panel: Panel,
+    agents: &[String],
     options: &CommentOptions,
 ) -> Vec<Item> {
     let frame = Frame::new(panel, &options.editor_decoration);
     let mut items = vec![];
     items.extend(frame.top(hash("review_draft_top"), depth));
-    items.extend(editor_body(editor, &frame, depth, options));
+    items.extend(editor_body(editor, &frame, depth, agents, options));
     items.extend(frame.bottom(hash("review_draft_bottom"), depth));
     items
 }
@@ -2151,6 +2190,7 @@ fn editor_body(
     editor: &mut CommentEditor,
     frame: &Frame,
     depth: usize,
+    agents: &[String],
     options: &CommentOptions,
 ) -> Vec<Item> {
     let width = frame.text_width;
@@ -2200,7 +2240,10 @@ fn editor_body(
         (what, text.patch(options.author)),
         (" ".to_owned(), text),
         (
-            "(editing)".to_owned(),
+            format!(
+                "({})",
+                [&["editing".to_owned()], agents].concat().join(", ")
+            ),
             text.patch(options.editor_decoration.style),
         ),
     ];

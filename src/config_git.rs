@@ -53,6 +53,9 @@ pub(crate) const VIEWS: &str = "general.views";
 /// Where canned agent prompts are in gitu's config.
 pub(crate) const AGENT_PROMPTS: &str = "general.agent_prompts";
 
+/// Where the agents delta tui starts are in gitu's config.
+pub(crate) const AGENTS: &str = "general.agents";
+
 /// Where image commands are in gitu's config.
 pub(crate) const IMAGE_COMMANDS: &str = "general.image_commands";
 
@@ -79,10 +82,12 @@ pub(crate) const FEATURE_KEY: &str = "feature-key";
 pub(crate) const THEME: &str = "diff-renderer-theme";
 
 /// The settings that have no value by default, so are not in gitu's defaults.
-pub(crate) const UNSET_BY_DEFAULT: [&str; 5] = [
+pub(crate) const UNSET_BY_DEFAULT: [&str; 7] = [
     "general.alt_editor",
+    "general.choose_session",
     "general.diff_renderer.theme",
     "general.editor",
+    "general.live_session_command",
     "general.send_message_command",
     "general.visit_command",
 ];
@@ -149,6 +154,7 @@ fn general_settings(dict: &Dict, path: &mut Vec<String>, settings: &mut Vec<Sett
         let tables = [
             (COMMANDS, "command", Kind::Table),
             (VIEWS, "view", Kind::Table),
+            (AGENTS, "agent", Kind::Table),
             (AGENT_PROMPTS, "agent-prompt", Kind::Table),
             (IMAGE_COMMANDS, "image-command", Kind::Table),
             (FEATURE_KEYS, FEATURE_KEY, Kind::Table),

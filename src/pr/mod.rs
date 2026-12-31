@@ -282,7 +282,7 @@ pub(crate) mod cli {
                 CliTarget::Workspace(ws) => ws.threads_markdown(only)?,
                 CliTarget::Pr(pr) => pr.threads_markdown(message.version, only)?,
             };
-            Ok(self.messages().message_markdown(message, &threads, false))
+            Ok(self.messages().message_markdown(message, &threads))
         }
     }
 
@@ -437,6 +437,9 @@ pub(crate) mod cli {
                                 "Workspace files have no old side".to_owned(),
                             ));
                         }
+                        if *message {
+                            ws.messages().check_can_ask(&body, None)?;
+                        }
                         let written = if let Some((oid, patch_id, subject)) = commit_meta {
                             ws.add_commit_comment(&oid, &patch_id, &subject, &body)?
                         } else {
@@ -460,6 +463,9 @@ pub(crate) mod cli {
                     }
                     CliTarget::Pr(pr) => {
                         let pr = with_bucket(*pr, *local || (*message && !*draft), *draft);
+                        if *message {
+                            pr.messages().check_can_ask(&body, None)?;
+                        }
                         if *pr_body {
                             if *draft {
                                 return Err(Error::LocalPr(
@@ -555,6 +561,9 @@ pub(crate) mod cli {
                     }
                     return target.messages().answer(&body, agent.as_deref());
                 };
+                if *message {
+                    target.messages().check_can_ask(&body, Some(thread))?;
+                }
                 let written = match target {
                     CliTarget::Workspace(ws) => {
                         if *draft {
