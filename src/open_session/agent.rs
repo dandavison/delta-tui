@@ -40,8 +40,8 @@ pub(super) struct Process {
 pub(super) enum WayIn {
     /// As if typed in its terminal.
     Typed(Pane),
-    /// By a command of the agent's own, its words, with the message after them.
-    Command(Vec<String>),
+    /// By a command of the agent's own, its words, with the message as the value of an option.
+    Command(Vec<String>, &'static str),
 }
 
 /// What a session is doing.

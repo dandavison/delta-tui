@@ -38,6 +38,12 @@ impl Claude {
         let dir = directory(Some("CLAUDE_CONFIG_DIR"), ".claude")?;
         Ok(Self { dir })
     }
+
+    /// With `dir` its config directory.
+    #[cfg(all(test, unix))]
+    pub(super) fn at(dir: PathBuf) -> Self {
+        Self { dir }
+    }
 }
 
 impl Sessions for Claude {

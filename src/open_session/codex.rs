@@ -28,8 +28,11 @@ impl Sessions for Codex {
     }
 
     fn way_in(&self, id: &str, _: &Process) -> Option<WayIn> {
-        let queue = ["codex", "queue", "--thread", id, "--message"];
-        Some(WayIn::Command(queue.map(str::to_owned).to_vec()))
+        let queue = ["codex", "queue", "--thread", id];
+        Some(WayIn::Command(
+            queue.map(str::to_owned).to_vec(),
+            "--message",
+        ))
     }
 
     /// It keeps no word of it, and none is needed: it takes what is queued when it can.

@@ -58,9 +58,9 @@ jobs:
         echo ~/.local/bin >> "$GITHUB_PATH"
         ~/.local/bin/difft --version
     # rg and fd, which the files and search pipeline apps run by default when they are
-    # installed. Ubuntu's fd is `fdfind`.
+    # installed. Ubuntu's fd is `fdfind`. tmux, for sending messages to sessions open in it.
     - run: |
-        sudo apt-get install -y ripgrep fd-find
+        sudo apt-get install -y ripgrep fd-find tmux
         mkdir -p ~/.local/bin
         ln -s "$(command -v fdfind)" ~/.local/bin/fd
     # Under a virtual X display, so that there is a clipboard to copy to.

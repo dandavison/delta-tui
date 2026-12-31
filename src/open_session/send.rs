@@ -59,8 +59,9 @@ pub(super) fn send(
             let _one_at_a_time = lock(&open.id)?;
             type_in(open, pane, text)?;
         }
-        WayIn::Command(words) => {
-            run(Command::new(&words[0]).args(&words[1..]).arg(text), "")?;
+        WayIn::Command(words, option) => {
+            let message = format!("{option}={text}");
+            run(Command::new(&words[0]).args(&words[1..]).arg(message), "")?;
         }
     }
     let mut answer = Answer::new(text);

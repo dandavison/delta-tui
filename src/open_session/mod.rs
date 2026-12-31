@@ -15,6 +15,8 @@ mod codex;
 mod input;
 mod send;
 mod terminal;
+#[cfg(all(test, unix))]
+mod tmux_tests;
 
 use crate::{Res, error::Error};
 use agent::{Open, Sessions};
