@@ -39,7 +39,7 @@ impl Connected {
         let doing = format!("{}: {}", self.name(), self.doing());
         // It listens in the directory its session is in.
         match session_names::name(self.name(), self.session.as_deref()) {
-            Some(name) => format!("{doing}, {} in {}", name.title, name.dir),
+            Some(name) => format!("{doing}, {}, {}", name.title, name.dir),
             None => doing,
         }
     }

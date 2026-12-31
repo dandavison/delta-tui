@@ -1454,7 +1454,7 @@ fn a_reply_says_which_session_it_is_from_when_that_changes() {
     };
     let shows = |screen: &str, title: &str| screen.matches(title).count();
     replies(&mut ctx, &mut app, 1);
-    let from = "claude [now] ('Fix the parser' started in /work/parser, local-only)";
+    let from = "claude [now] ('Fix the parser', /work/parser, local-only)";
     wait_until(&mut ctx, &mut app, |ctx, _| screen_text(ctx).contains(from));
 
     ctx.update(&mut app, keys("/hello<enter>@again<enter>"));
@@ -1467,7 +1467,7 @@ fn a_reply_says_which_session_it_is_from_when_that_changes() {
     // The third is below what the screen shows.
     ctx.update(&mut app, keys("G"));
     wait_until(&mut ctx, &mut app, |ctx, _| {
-        screen_text(ctx).contains("'Fix the lexer' started in /work/lexer")
+        screen_text(ctx).contains("'Fix the lexer', /work/lexer")
     });
 }
 

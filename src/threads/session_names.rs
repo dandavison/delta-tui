@@ -26,7 +26,7 @@ thread_local! {
 }
 
 /// The widest a title and a directory are shown.
-const TITLE: usize = 40;
+const TITLE: usize = 80;
 const DIR: usize = 36;
 
 /// What is known of a session, to show.

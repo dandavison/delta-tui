@@ -384,7 +384,7 @@ pub(crate) fn agent_notes(
     notes
 }
 
-/// What the session the comment at `at` of `thread` is from is called, and where it was started, if
+/// What the session the comment at `at` of `thread` is from is called, and its directory, if
 /// the agent's comment before it is not from the same one.
 pub(crate) fn session_note(thread: &Thread, at: usize) -> Option<String> {
     let comment = &thread.comments[at];
@@ -404,7 +404,7 @@ pub(crate) fn session_note(thread: &Thread, at: usize) -> Option<String> {
         return None;
     }
     let name = session_names::name(agent, comment.session.as_deref())?;
-    Some(format!("{} started in {}", name.title, name.dir))
+    Some(format!("{}, {}", name.title, name.dir))
 }
 
 /// Whether `comment` is by an agent the message could be for.
