@@ -5,6 +5,7 @@ pub(crate) mod acp;
 pub(crate) mod agents;
 pub(crate) mod db;
 pub(crate) mod messages;
+pub(crate) mod send;
 pub(crate) mod session_names;
 pub(crate) mod sessions;
 pub(crate) mod store;

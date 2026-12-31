@@ -1574,3 +1574,58 @@ fn typing_an_agents_name_selects_a_new_session_of_its() {
         ["initialize", "session/new", "session/prompt"]
     );
 }
+
+/// What `delta tui send` prints for a message to `session`, or a new one, and whether it is answered.
+fn sent_by_command(ctx: &mut TestContext, session: Option<&str>) -> (Vec<serde_json::Value>, bool) {
+    let agents = ctx.config().general.agents.clone();
+    let mut out = vec![];
+    let answered = crate::threads::send::run(
+        &agents,
+        "claude",
+        session.map(str::to_owned),
+        &ctx.dir,
+        "is it right?".to_owned(),
+        &mut out,
+    )
+    .unwrap();
+    let lines = String::from_utf8(out).unwrap();
+    let printed = lines
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    (printed, answered)
+}
+
+/// Other programs send messages to sessions as delta tui does, and are told what comes of it.
+#[test]
+fn another_program_can_send_a_message_to_a_session() {
+    let mut ctx = setup_clone!();
+    with_agents(&mut ctx, &["claude"], "");
+    for (session, id) in [(None, "new-1"), (Some("abc"), "abc")] {
+        let (printed, answered) = sent_by_command(&mut ctx, session);
+        assert!(answered);
+        assert_eq!(
+            printed[0],
+            serde_json::json!({"type": "session", "session": id})
+        );
+        assert_eq!(printed[1]["type"], "progress");
+        assert_eq!(
+            printed.last(),
+            Some(&serde_json::json!({"type": "reply", "body": "It is fine."}))
+        );
+    }
+    assert_eq!(prompts(&ctx), ["is it right?", "is it right?"]);
+}
+
+#[test]
+fn another_program_is_told_why_a_message_wasnt_answered() {
+    let mut ctx = setup_clone!();
+    with_agents(&mut ctx, &["claude"], "DO=gone");
+    let (printed, answered) = sent_by_command(&mut ctx, Some("abc"));
+    assert!(!answered);
+    assert_eq!(
+        printed,
+        [serde_json::json!({"type": "failed",
+            "body": "Couldn't ask claude: No such session. Choose another session"})]
+    );
+}

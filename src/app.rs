@@ -422,7 +422,8 @@ impl App {
                 cli::Commands::Threads { .. }
                 | cli::Commands::Review { .. }
                 | cli::Commands::Acp { .. }
-                | cli::Commands::Sessions { .. },
+                | cli::Commands::Sessions { .. }
+                | cli::Commands::Send { .. },
             ) => {
                 unreachable!("delta_tui::run runs these without the TUI")
             }

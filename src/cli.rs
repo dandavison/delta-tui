@@ -174,6 +174,20 @@ pub enum Commands {
         #[clap(long)]
         current: bool,
     },
+    /// Send the message on stdin to a session of an agent in the setting `agent`, as delta tui does,
+    /// and print what comes of it, for other programs.
+    ///
+    /// It prints lines of JSON as they come, each with a `type`: `session`, with the `session` it
+    /// is in; `waiting`, while the session answers another message; `progress`, with all the agent
+    /// is saying now as `body`; and last `reply` or `failed`, with it or why as `body`. It fails if
+    /// there is no reply. An agent that isn't open elsewhere works in the current directory.
+    Send {
+        /// The agent's name.
+        agent: String,
+        /// The id of the session, or a new one if none is given.
+        #[clap(long)]
+        session: Option<String>,
+    },
     /// Search with rg: `delta tui rg <pattern>` opens search with this command.
     #[command(disable_help_flag = true)]
     Rg {

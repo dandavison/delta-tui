@@ -204,6 +204,14 @@ pub fn run(config: Arc<Config>, args: &cli::Args, term: &mut Term) -> Res<i32> {
         threads::sessions::print(&agents, &dir, &mut io::stdout()).map_err(Error::Term)?;
         return Ok(0);
     }
+    if let Some(cli::Commands::Send { agent, session }) = &args.command {
+        let dir = std::env::current_dir().map_err(Error::Term)?;
+        let agents = config.resolved(&dir, None)?.general.agents;
+        let message = io::read_to_string(io::stdin()).map_err(Error::ReadPipedInput)?;
+        let out = &mut io::stdout();
+        let answered = threads::send::run(&agents, agent, session.clone(), &dir, message, out)?;
+        return Ok(i32::from(!answered));
+    }
     if let Some(cli::Commands::Acp { agent, command }) = &args.command {
         return open_session::run(*agent, command);
     }
