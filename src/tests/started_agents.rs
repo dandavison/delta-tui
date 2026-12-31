@@ -413,7 +413,10 @@ fn an_agent_shows_its_progress_and_takes_one_message_at_a_time() {
     assert!(screen_text(&ctx).contains("claude: working"));
     ctx.update(&mut app, keys("/hello<enter>@more<enter>"));
     let screen = screen_text(&ctx);
-    assert!(screen.contains("claude is still working"), "{screen}");
+    assert!(
+        screen.contains("claude is still working. Wait for"),
+        "{screen}"
+    );
 
     fs::write(ctx.dir.join(".git/release"), "").unwrap();
     wait_until(&mut ctx, &mut app, |ctx, app| {

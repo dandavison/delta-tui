@@ -1266,8 +1266,8 @@ fn message_route(
         {
             if !message.replied {
                 return Err(Error::Threads(format!(
-                    "Couldn't send the message: {name} is still working on the last one. Wait for \
-                     its answer, or stop it with ctrl+c"
+                    "Couldn't send the message: {name} is still working. Wait for its \
+                     answer, or stop it with ctrl+c"
                 )));
             }
             // It is exiting, which it is given a few seconds to do.
