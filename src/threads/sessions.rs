@@ -22,6 +22,9 @@ pub(crate) fn print(
     for agent in agents.keys() {
         let row = json!({
             "display": format!("New {agent} session"),
+            // So that the agent's name alone selects it, and not a session with the name in its
+            // title, which the message would then be sent to.
+            "match": format!("{agent} new session"),
             "id": format!("new {agent}"),
             "session": "new",
             "agent": agent,
