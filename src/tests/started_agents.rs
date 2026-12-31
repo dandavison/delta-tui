@@ -1478,7 +1478,7 @@ fn the_reply_box_says_where_the_message_will_go() {
     for (session, to) in [
         (
             "one",
-            "Reply (editing, to open session in /work/parser: 'Fix the parser')",
+            "Reply (editing, to session open in /work/parser: 'Fix the parser')",
         ),
         ("two", "Reply (editing, to session in "),
     ] {

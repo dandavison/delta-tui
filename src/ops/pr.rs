@@ -1316,7 +1316,7 @@ pub(crate) fn say_where_reply_goes(app: &App, threads: &OpenThreads) {
             let here = || crate::threads::session_names::short_dir(threads.dir());
             Some(match known {
                 Some(known) if known.open => {
-                    format!("to open session in {}: {}", known.dir, known.title)
+                    format!("to session open in {}: {}", known.dir, known.title)
                 }
                 Some(known) => format!("to session in {}: {}", here(), known.title),
                 None => format!("to {name}"),
