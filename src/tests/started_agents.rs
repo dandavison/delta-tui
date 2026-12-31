@@ -1453,12 +1453,8 @@ fn a_reply_says_which_session_it_is_from_when_that_changes() {
     };
     let shows = |screen: &str, title: &str| screen.matches(title).count();
     replies(&mut ctx, &mut app, 1);
-    let from = "'Fix the parser' started in /work/parser";
+    let from = "claude [now] ('Fix the parser' started in /work/parser, local-only)";
     wait_until(&mut ctx, &mut app, |ctx, _| screen_text(ctx).contains(from));
-    let screen = screen_text(&ctx);
-    let first = screen.lines().position(|line| line.contains(from));
-    let reply = screen.lines().position(|line| line.contains("claude ["));
-    assert_eq!(first, reply, "{screen}");
 
     ctx.update(&mut app, keys("/hello<enter>@again<enter>"));
     replies(&mut ctx, &mut app, 2);
@@ -1467,6 +1463,8 @@ fn a_reply_says_which_session_it_is_from_when_that_changes() {
     choose(&ctx, "two agy");
     ctx.update(&mut app, keys("/hello<enter>@@agy you?<enter>"));
     replies(&mut ctx, &mut app, 3);
+    // The third is below what the screen shows.
+    ctx.update(&mut app, keys("G"));
     wait_until(&mut ctx, &mut app, |ctx, _| {
         screen_text(ctx).contains("'Fix the lexer' started in /work/lexer")
     });
@@ -1477,8 +1475,11 @@ fn a_reply_says_which_session_it_is_from_when_that_changes() {
 #[test]
 fn the_reply_box_says_where_the_message_will_go() {
     for (session, to) in [
-        ("one", "to 'Fix the parser', open in /work/parser"),
-        ("two", "to 'Fix the lexer' in "),
+        (
+            "one",
+            "Reply (editing, to open session in /work/parser: 'Fix the parser')",
+        ),
+        ("two", "Reply (editing, to session in "),
     ] {
         let mut ctx = setup_clone!();
         setup(&mut ctx);
@@ -1495,9 +1496,12 @@ fn the_reply_box_says_where_the_message_will_go() {
 
         wait_until(&mut ctx, &mut app, |ctx, _| screen_text(ctx).contains(to));
         let screen = screen_text(&ctx);
-        let line = screen.lines().find(|line| line.contains(to)).unwrap();
-        assert!(line.contains("Reply"), "{screen}");
-        assert!(!line.contains("/work/lexer"), "{screen}");
+        if session == "two" {
+            // The end of the test repository's directory, and not the session's own.
+            let box_text = screen.split("Reply (editing").nth(1).unwrap();
+            assert!(box_text.contains("/local"), "{screen}");
+            assert!(!box_text.contains("/work/lexer"), "{screen}");
+        }
     }
 }
 

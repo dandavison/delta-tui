@@ -633,6 +633,9 @@ impl App {
                 let asking = crate::ops::pr::ask_github(self, pr, None, None);
                 self.ask_github(asking)?;
             }
+            if let Some(threads) = self.screen().threads().cloned() {
+                crate::ops::pr::say_where_reply_goes(self, &threads);
+            }
             for screen in &mut self.state.screens {
                 if screen.threads().is_some() {
                     screen.redecorate();
@@ -666,6 +669,9 @@ impl App {
                 .map(|threads| threads.dir().to_owned())
             && crate::threads::session_names::update(&self.state.config.general.agents, &dir)
         {
+            if let Some(threads) = self.screen().threads().cloned() {
+                crate::ops::pr::say_where_reply_goes(self, &threads);
+            }
             let rebuilt = self.screen_mut().refresh();
             self.handle_result(rebuilt)?;
             self.stage_redraw();

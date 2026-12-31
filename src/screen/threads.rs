@@ -1653,6 +1653,7 @@ fn thread_rows(
             continue;
         }
         let mut notes = if headed { vec![] } else { notes.clone() };
+        notes.extend(crate::threads::session_note(thread, comment_i));
         if comment.pending {
             notes.push("pending".to_owned());
         } else if comment.draft {
@@ -2236,14 +2237,16 @@ fn editor_body(
         }
         EditorTarget::Edit { .. } => "Edit comment".to_owned(),
     };
+    let mut notes = vec!["editing".to_owned()];
+    notes.extend(editor.to.clone());
+    notes.extend(agents.iter().cloned());
+    // Cut to its row, the brackets and the space before them aside.
+    let room = width.saturating_sub(what.width() + 3);
     let header = vec![
         (what, text.patch(options.author)),
         (" ".to_owned(), text),
         (
-            format!(
-                "({})",
-                [&["editing".to_owned()], agents].concat().join(", ")
-            ),
+            format!("({})", crate::threads::acp::cut(&notes.join(", "), room)),
             text.patch(options.editor_decoration.style),
         ),
     ];

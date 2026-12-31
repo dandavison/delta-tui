@@ -36,8 +36,12 @@ impl Connected {
 
     /// What it is doing, and what its session is called, if that is known.
     pub fn note(&self) -> String {
-        let called = session_names::name(self.name(), self.session.as_deref());
-        note(self.name(), Some(self.doing()), called)
+        let doing = format!("{}: {}", self.name(), self.doing());
+        // It listens in the directory its session is in.
+        match session_names::name(self.name(), self.session.as_deref()) {
+            Some(name) => format!("{doing}, {} in {}", name.title, name.dir),
+            None => doing,
+        }
     }
 
     pub fn doing(&self) -> &'static str {
@@ -46,16 +50,6 @@ impl Connected {
         } else {
             "working"
         }
-    }
-}
-
-/// What is said of the agent `name`: what it is `doing`, and what its session is `called`.
-pub(crate) fn note(name: &str, doing: Option<&str>, called: Option<String>) -> String {
-    match (doing, called) {
-        (Some(doing), Some(called)) => format!("{name}: {doing}, {called}"),
-        (Some(said), None) => format!("{name}: {said}"),
-        (None, Some(called)) => format!("{name}: {called}"),
-        (None, None) => name.to_owned(),
     }
 }
 

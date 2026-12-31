@@ -1269,6 +1269,64 @@ fn recipients(
     Ok(Some(resolved))
 }
 
+/// Ask again what is known of the session of the thread being replied in.
+fn ask_session_again(threads: &OpenThreads) {
+    if let Some(EditorTarget::Reply { thread_id }) = threads
+        .editor
+        .borrow()
+        .as_ref()
+        .map(|editor| &editor.target)
+    {
+        let session = threads.session(thread_id);
+        if session.is_some() {
+            crate::threads::session_names::ask_again(session.as_deref());
+        }
+    }
+}
+
+/// Have the box a reply is written in, if one is open, say where a message sent with it goes: the
+/// session, and the directory it works in, which is its own if it is open in another program, and
+/// otherwise the one it is started in to answer.
+pub(crate) fn say_where_reply_goes(app: &App, threads: &OpenThreads) {
+    let mut editor = threads.editor.borrow_mut();
+    let Some(editor) = editor.as_mut() else {
+        return;
+    };
+    let EditorTarget::Reply { thread_id } = &editor.target else {
+        return;
+    };
+    let agents = &app.state.config.general.agents;
+    let recipients = threads.of.messages().recipients(
+        crate::threads::messages::RESPOND,
+        Some(thread_id),
+        agents,
+    );
+    editor.to = match recipients.as_deref() {
+        Ok([Recipient::Listener(Some(name))]) => Some(format!("to {name}")),
+        Ok(
+            [
+                Recipient::Started {
+                    name,
+                    session: Some(session),
+                    ..
+                },
+            ],
+        ) => {
+            let known = crate::threads::session_names::name(name, session.recorded().as_deref());
+            let here = || crate::threads::session_names::short_dir(threads.dir());
+            Some(match known {
+                Some(known) if known.open => {
+                    format!("to open session in {}: {}", known.dir, known.title)
+                }
+                Some(known) => format!("to session in {}: {}", here(), known.title),
+                None => format!("to {name}"),
+            })
+        }
+        // It is asked, or refused, when it is sent.
+        _ => None,
+    };
+}
+
 /// The one of `agents` that is at work on a message in `thread`, in its session, though it has not
 /// written in the thread yet.
 fn at_work_in(
@@ -2050,6 +2108,7 @@ pub(crate) fn write_comment(target: &ItemData, with_line_text: bool) -> Option<A
             text,
             original,
             width: 0,
+            to: None,
             origin: app.screen().get_selected_item().id,
         });
         show_editor(app);
@@ -2085,6 +2144,7 @@ pub(crate) fn edit_comment(target: &ItemData) -> Option<Action> {
             text,
             original: comment.body.clone(),
             width: 0,
+            to: None,
             origin: app.screen().get_selected_item().id,
         });
         show_editor(app);
@@ -2541,6 +2601,11 @@ pub(crate) fn paste_into_editor(app: &mut App, text: &str) {
 /// Draw the comment box again, with the screen's cursor on the row its text cursor is in while
 /// it has focus, so that it stays in view as it grows.
 fn show_editor(app: &mut App) {
+    if let Some(threads) = app.screen().threads().cloned() {
+        // Whether it is open can have changed since it was last asked.
+        ask_session_again(&threads);
+        say_where_reply_goes(app, &threads);
+    }
     let screen = app.screen_mut();
     screen.redecorate();
     let Some(pr) = screen.threads().cloned() else {

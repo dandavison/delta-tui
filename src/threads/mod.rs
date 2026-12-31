@@ -334,8 +334,7 @@ fn progress_on<'a>(thread: &'a Thread, message: &Working) -> Option<&'a Comment>
 
 /// What the top of `thread` says at `now` of each agent with a message about it, from the messages
 /// in `working`: that the agent has not taken it, is working, or when it was last seen. With no
-/// message open, the agent that last wrote in it, if that is listening. And the session of each, if
-/// it is known.
+/// message open, the agent that last wrote in it, if that is listening.
 pub(crate) fn agent_notes(
     thread: &Thread,
     working: &[Working],
@@ -353,13 +352,6 @@ pub(crate) fn agent_notes(
         }
         seen.push(&message.to);
         let name = message.to.as_deref();
-        let wrote = thread
-            .comments
-            .iter()
-            .rev()
-            .find(|comment| comment.agent.is_some() && comment.agent == message.to)
-            .and_then(|comment| comment.session.as_deref());
-        let called = || session_names::name(name?, wrote);
         notes.push(if message.delivered {
             let name = name.unwrap_or(agents::UNNAMED);
             let active =
@@ -370,9 +362,9 @@ pub(crate) fn agent_notes(
                 let ago = chrono_humanize::HumanTime::from(active - now);
                 format!("last seen {ago}")
             };
-            agents::note(name, Some(&doing), called())
+            format!("{name}: {doing}")
         } else if let Some(name) = name {
-            agents::note(name, Some("waiting"), called())
+            format!("{name}: waiting")
         } else if connected.iter().any(|agent| agent.listening) {
             "waiting".to_owned()
         } else {
@@ -381,20 +373,37 @@ pub(crate) fn agent_notes(
     }
     if notes.is_empty()
         && !thread.resolved
-        && let Some(last) = thread.comments.iter().rev().find(|c| c.agent.is_some())
-        && let Some(name) = &last.agent
-    {
-        let listening = connected
+        && let Some(name) = thread.comments.iter().rev().find_map(|c| c.agent.as_ref())
+        && connected
             .iter()
-            .find(|agent| agent.listening && agent.name.as_ref() == Some(name));
-        let session = listening.map_or(&last.session, |agent| &agent.session);
-        let called = session_names::name(name, session.as_deref());
-        let doing = listening.map(|_| "listening");
-        if doing.is_some() || called.is_some() {
-            notes.push(agents::note(name, doing, called));
-        }
+            .any(|agent| agent.listening && agent.name.as_ref() == Some(name))
+    {
+        notes.push(format!("{name}: listening"));
     }
     notes
+}
+
+/// What the session the comment at `at` of `thread` is from is called, and where it was started, if
+/// the agent's comment before it is not from the same one.
+pub(crate) fn session_note(thread: &Thread, at: usize) -> Option<String> {
+    let comment = &thread.comments[at];
+    let agent = comment.agent.as_deref()?;
+    let id = |comment: &Comment| {
+        comment
+            .session
+            .as_deref()
+            .and_then(acp::id_recorded)
+            .map(str::to_owned)
+    };
+    let before = thread.comments[..at]
+        .iter()
+        .rev()
+        .find(|c| c.agent.is_some());
+    if before.is_some_and(|before| id(before) == id(comment)) {
+        return None;
+    }
+    let name = session_names::name(agent, comment.session.as_deref())?;
+    Some(format!("{} started in {}", name.title, name.dir))
 }
 
 /// Whether `comment` is by an agent the message could be for.
@@ -445,6 +454,8 @@ pub(crate) struct CommentEditor {
     pub original: String,
     /// The columns its text was last wrapped to, which moving up and down goes by.
     pub width: usize,
+    /// For a reply, where a message sent with it goes, if that is known before it is sent.
+    pub to: Option<String>,
     /// The row the box was opened from, which closing it without saving goes back to.
     pub origin: crate::items::ItemId,
 }

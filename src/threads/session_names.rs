@@ -29,9 +29,19 @@ thread_local! {
 const TITLE: usize = 40;
 const DIR: usize = 36;
 
-/// What the session `recorded` in a comment or a listener of `agent`'s is called, and where it was
-/// started, if known. If not, it is asked for at the next [`update`].
-pub(crate) fn name(agent: &str, recorded: Option<&str>) -> Option<String> {
+/// What is known of a session, to show.
+pub(crate) struct Name {
+    /// In quotes.
+    pub title: String,
+    /// The directory it was started in.
+    pub dir: String,
+    /// Whether another program had it open when it was asked for.
+    pub open: bool,
+}
+
+/// The session `recorded` in a comment or a listener of `agent`'s, if known. If not, it is asked for
+/// at the next [`update`].
+pub(crate) fn name(agent: &str, recorded: Option<&str>) -> Option<Name> {
     let id = acp::id_recorded(recorded?)?;
     NAMES.with_borrow_mut(|names| {
         if !names.asked.contains(id) {
@@ -39,9 +49,18 @@ pub(crate) fn name(agent: &str, recorded: Option<&str>) -> Option<String> {
         }
         names.known.get(id).map(|session| {
             let title = acp::cut(&session.short_title(), TITLE);
-            format!("'{title}' in {}", acp::cut_dir(&session.short_dir(), DIR))
+            Name {
+                title: format!("'{title}'"),
+                dir: short_dir(Path::new(&session.dir)),
+                open: session.open,
+            }
         })
     })
+}
+
+/// `dir` as it is shown with a session.
+pub(crate) fn short_dir(dir: &Path) -> String {
+    acp::cut_dir(&acp::from_home(dir), DIR)
 }
 
 /// Take the names that have arrived, returning whether any have, and ask for those wanted: the

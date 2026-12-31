@@ -312,7 +312,8 @@ fn agent_spans(
     if let Some(session) = &agent.session {
         let said = match crate::threads::acp::id_recorded(session) {
             None => Some(format!("session {session}")),
-            Some(_) => crate::threads::session_names::name(agent.name(), Some(session)),
+            Some(_) => crate::threads::session_names::name(agent.name(), Some(session))
+                .map(|name| format!("{} in {}", name.title, name.dir)),
         };
         parts.extend(said.map(|said| (said, Style::new())));
     }
