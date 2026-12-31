@@ -76,7 +76,7 @@ pub(super) fn send(
         }
         let doing = open
             .doing()
-            .ok_or("it was closed before it answered. The message may be in it")?;
+            .ok_or("its session was closed before it answered")?;
         let title = match &doing {
             Doing::Waiting(what) => Some(format!("Waiting for you in its terminal: {what}")),
             Doing::Working if !answer.asked => {
@@ -102,7 +102,7 @@ pub(super) fn send(
                 return Ok(Reason::EndTurn);
             }
             if resting > TAKES_WITHIN {
-                return Err("it did not take the message. Look at its terminal".to_owned());
+                return Err("its session didn't take the message. Look in its terminal".to_owned());
             }
         }
         std::thread::sleep(EVERY);
@@ -113,10 +113,10 @@ pub(super) fn send(
 /// Paste `text` into the input box of `open`, which is in `pane`, and press enter.
 fn type_in(open: &Open, pane: &Pane, text: &str) -> Result<(), String> {
     match open.doing() {
-        None => return Err("it was closed".to_owned()),
+        None => return Err("its session was closed. Send the message again".to_owned()),
         Some(Doing::Waiting(what)) => {
             return Err(format!(
-                "it is waiting for you in its terminal ({what}). Answer it there first"
+                "its session is waiting for you ({what}). Answer it there"
             ));
         }
         Some(_) => {}
@@ -127,13 +127,11 @@ fn type_in(open: &Open, pane: &Pane, text: &str) -> Result<(), String> {
         Some(typed) => {
             let start: String = typed.chars().take(60).collect();
             return Err(format!(
-                "you have typed something there and not sent it: '{start}'. Send or clear it first"
+                "its session has unsent text in it: '{start}'. Send or clear it there"
             ));
         }
         None => {
-            return Err(
-                "its input box isn't on its screen. Go to it, and close what is over it".to_owned(),
-            );
+            return Err("its session isn't showing its input box. Look in its terminal".to_owned());
         }
     }
     pane.paste(text)?;
@@ -150,12 +148,12 @@ fn type_in(open: &Open, pane: &Pane, text: &str) -> Result<(), String> {
     // Enter is pressed only on what is seen to be there: a question that came up meanwhile would
     // take it as an answer.
     if !until(&|typed| !typed.is_empty())? {
-        return Err("it did not show what was pasted into it. Look at its terminal".to_owned());
+        return Err("its session didn't show the message. Look in its terminal".to_owned());
     }
     pane.press_enter()?;
     if !until(&str::is_empty)? {
         return Err(
-            "the message is in its input box, but was not sent. Send it in its terminal".to_owned(),
+            "its session has the message in its input box, unsent. Press enter there".to_owned(),
         );
     }
     Ok(())

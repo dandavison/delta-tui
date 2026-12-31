@@ -33,7 +33,8 @@ use std::{
 
 /// What is in the `_meta` of the answer to resuming or loading a session if it is open in another
 /// program, which shows a message as the person's own words: it is to be given only what they
-/// would type there. In a list of sessions, each that is open has it.
+/// would type there. In a list of sessions, each that is open has it, and in the `data` of an
+/// error, that it is about a session open in another program.
 pub(crate) const OPEN: &str = "delta-tui/open";
 
 /// The agents whose sessions can be found.
@@ -83,7 +84,7 @@ pub(crate) fn run(agent: Agent, command: &[String]) -> Res<i32> {
         .map_err(|e| {
             let program = &words[0];
             Error::Threads(match e.kind() {
-                std::io::ErrorKind::NotFound => format!("{program} is not installed"),
+                std::io::ErrorKind::NotFound => format!("{program} isn't installed"),
                 _ => format!("Couldn't run {program}: {e}"),
             })
         })?;
@@ -153,7 +154,10 @@ fn answer(id: &Value, result: Result<Value, String>) {
     let mut message = json!({"jsonrpc": "2.0", "id": id});
     match result {
         Ok(result) => message["result"] = result,
-        Err(why) => message["error"] = json!({"code": -32000, "message": why}),
+        Err(why) => {
+            // delta tui shows it as it is, as it says what to do.
+            message["error"] = json!({"code": -32000, "message": why, "data": {OPEN: true}});
+        }
     }
     write_line(&message.to_string());
 }
@@ -206,7 +210,7 @@ impl Adapter {
             }
             Some(method) if self.elsewhere.contains(session) => {
                 if !id.is_null() {
-                    let why = format!("{method} can't be done to a session open elsewhere");
+                    let why = format!("{method} can't be used on a session open in a terminal");
                     answer(id, Err(why));
                 }
                 return true;
@@ -223,9 +227,10 @@ impl Adapter {
         let Some(process) = self.sessions.open().remove(id) else {
             return Ok(None);
         };
-        let way_in = self.sessions.way_in(id, &process).ok_or(
-            "it is open in a program that delta can't send messages to. Close it there first",
-        )?;
+        let way_in = self
+            .sessions
+            .way_in(id, &process)
+            .ok_or("its session is open in a program that delta can't type in. Close it there")?;
         Ok(Some(Open {
             sessions: &*self.sessions,
             id: id.to_owned(),
@@ -239,7 +244,12 @@ impl Adapter {
     fn send(&self, id: Value, session: &str, params: &Value) {
         let (process, way_in) = match self.open(session) {
             Ok(Some(open)) => (open.process, open.way_in),
-            Ok(None) => return answer(&id, Err("it was closed. Send the message again".into())),
+            Ok(None) => {
+                return answer(
+                    &id,
+                    Err("its session was closed. Send the message again".into()),
+                );
+            }
             Err(why) => return answer(&id, Err(why)),
         };
         let blocks = params["prompt"].as_array().into_iter().flatten();

@@ -216,7 +216,7 @@ fn an_agent_that_cant_continue_a_session_says_so() {
     ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
 
     let screen = screen_text(&ctx);
-    assert!(screen.contains("can't continue a session"), "{screen}");
+    assert!(screen.contains("can't continue sessions"), "{screen}");
     assert!(!screen.contains("new thread"), "{screen}");
     assert_eq!(methods(&ctx), ["initialize"]);
     assert_eq!(comments(&ctx).len(), 1);
@@ -234,9 +234,10 @@ fn a_session_given_that_cant_be_continued_can_be_given_again() {
     ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
 
     let screen = screen_text(&ctx);
-    assert!(screen.contains("No such session"), "{screen}");
-    assert!(screen.contains("abc-123"), "{screen}");
-    assert!(!screen.contains("new thread"), "{screen}");
+    assert!(
+        screen.contains("No such session. Choose another session"),
+        "{screen}"
+    );
     assert_eq!(comments(&ctx).len(), 1);
 
     ctx.update(&mut app, keys("/hello<enter>@again<enter>"));
@@ -326,7 +327,7 @@ fn permission_the_agent_asks_for_is_refused() {
 #[test]
 fn an_agent_that_fails_says_why() {
     for (vars, why) in [
-        ("DO=login", "Couldn't run claude: Log in first"),
+        ("DO=login", "Couldn't ask claude: Log in first"),
         ("DO=crash", "out of memory"),
         ("VERSION=9", "version 9"),
         ("no-such-command;", "claude"),
@@ -345,7 +346,7 @@ fn an_agent_that_fails_says_why() {
         ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
 
         let screen = screen_text(&ctx);
-        assert!(screen.contains("Couldn't run claude"), "{vars}: {screen}");
+        assert!(screen.contains("Couldn't ask claude"), "{vars}: {screen}");
         assert!(screen.contains(why), "{vars}: {screen}");
         assert!(!screen.contains("claude: working"), "{vars}: {screen}");
         assert_eq!(comments(&ctx).len(), 1, "{vars}");

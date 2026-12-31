@@ -91,7 +91,7 @@ const EXIT_WITHIN: Duration = Duration::from_secs(5);
 /// Start `turn`.
 pub(crate) fn start(turn: Turn) -> Result<StartedAgent, String> {
     let mut agent = Agent::start(&turn.command, &turn.dir)
-        .map_err(|e| format!("Couldn't run {}: {e}", turn.name))?;
+        .map_err(|e| format!("Couldn't ask {}: {e}", turn.name))?;
     let pid = agent.child.id();
     let (events, received) = std::sync::mpsc::channel();
     let cancelled = Arc::new(AtomicBool::new(false));
@@ -109,7 +109,7 @@ pub(crate) fn start(turn: Turn) -> Result<StartedAgent, String> {
         let failed = agent
             .finish(ended)
             .err()
-            .map(|why| format!("Couldn't run {name}: {why}"));
+            .map(|why| format!("Couldn't ask {name}: {why}"));
         // The session is free once the agent has exited.
         drop(held);
         let _ = events.send(AgentEvent::Exited { failed });
@@ -188,15 +188,17 @@ impl Agent {
         drop(self.client);
         let status = wait(self.child);
         ended.map_err(|failure| match failure {
-            Failure::Said(why) => why,
+            Failure::Said(why) | Failure::SaidWithAction(why) => why,
             Failure::Exited => {
                 // Its last line, as adapters log to stderr too.
                 let stderr = self.stderr.join().unwrap_or_default();
                 let said = stderr.trim().lines().next_back().unwrap_or_default();
-                let status = status.map_or("killed".to_owned(), |status| status.to_string());
-                match said {
-                    "" => format!("it exited without answering ({status})"),
-                    said => format!("{said} ({status})"),
+                match said.strip_prefix("Error: ").unwrap_or(said) {
+                    "" => match status {
+                        Some(status) => format!("it exited without answering ({status})"),
+                        None => "it stopped answering".to_owned(),
+                    },
+                    said => said.to_owned(),
                 }
             }
         })
@@ -310,6 +312,8 @@ enum Failure {
     Exited,
     /// What went wrong.
     Said(String),
+    /// What went wrong and what to do, from `delta tui acp`.
+    SaidWithAction(String),
 }
 
 /// delta tui's end of the conversation with an agent.
@@ -336,7 +340,7 @@ impl Client {
         )?;
         if agent["protocolVersion"] != 1 {
             return Err(Failure::Said(format!(
-                "it speaks version {} of the Agent Client Protocol, and delta tui speaks version 1",
+                "it speaks version {} of the Agent Client Protocol, and delta version 1",
                 agent["protocolVersion"]
             )));
         }
@@ -397,9 +401,9 @@ impl Client {
         let session = match &turn.session {
             Session::New => id_of(&self.request("session/new", place(None), ignore)?)?,
             Session::Chosen(id) | Session::Continued(id) => {
-                let (which, instead) = match turn.session {
-                    Session::Chosen(_) => (format!("the session {id}"), "Choose another"),
-                    _ => ("this thread's session".to_owned(), "Start a new thread"),
+                let instead = match turn.session {
+                    Session::Chosen(_) => "Choose another session",
+                    _ => "Start a new thread",
                 };
                 let method = if can("resume") {
                     "session/resume"
@@ -408,17 +412,17 @@ impl Client {
                     "session/load"
                 } else {
                     let instead = match turn.session {
-                        Session::Chosen(_) => "Choose a new one",
+                        Session::Chosen(_) => "Choose a new session",
                         _ => instead,
                     };
                     return Err(Failure::Said(format!(
-                        "it can't continue a session. {instead}"
+                        "it can't continue sessions. {instead}"
                     )));
                 };
                 held.file = Some(hold(id, held.place.as_ref(), cancelled, events)?);
                 let resumed = self
                     .request(method, place(Some(id)), ignore)
-                    .map_err(|e| e.because(&format!("it couldn't continue {which}. {instead}")))?;
+                    .map_err(|e| e.or(instead))?;
                 open = resumed["_meta"][crate::open_session::OPEN] == true;
                 if open {
                     *held = Held {
@@ -515,7 +519,13 @@ impl Client {
                     if message["error"].is_null() {
                         return Ok(message["result"].take());
                     }
-                    return Err(Failure::Said(error_text(&message["error"])));
+                    let why = error_text(&message["error"]);
+                    return Err(
+                        match message["error"]["data"][crate::open_session::OPEN] == true {
+                            true => Failure::SaidWithAction(why),
+                            false => Failure::Said(why),
+                        },
+                    );
                 }
                 None => {}
             }
@@ -552,11 +562,13 @@ impl Client {
 }
 
 impl Failure {
-    /// The failure, with what it kept delta tui from doing.
-    fn because(self, what: &str) -> Self {
+    /// The failure, with what to do `instead`, unless it says what to do itself.
+    fn or(self, instead: &str) -> Self {
         match self {
-            Failure::Said(why) => Failure::Said(format!("{what} ({why})")),
-            Failure::Exited => self,
+            Failure::Said(why) => {
+                Failure::Said(format!("{}. {instead}", why.trim_end_matches('.')))
+            }
+            Failure::SaidWithAction(_) | Failure::Exited => self,
         }
     }
 }

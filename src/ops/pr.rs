@@ -1289,7 +1289,7 @@ fn at_work_in(
             session: Some(session),
         })),
         None => Err(Error::Threads(format!(
-            "Couldn't send the message: {name} is still starting. Send it again in a moment"
+            "Couldn't send: {name} is still starting. Try again in a moment"
         ))),
     }
 }
@@ -1297,29 +1297,28 @@ fn at_work_in(
 /// The agent to start, of `agents`, as `answer` says: a session's id or `new`, then the agent's
 /// name, which is needed only if there are several.
 fn session_chosen(answer: &str, agents: &BTreeMap<String, String>) -> Res<Recipient> {
-    let error = |why: String| Err(Error::Threads(format!("Couldn't start an agent: {why}")));
+    let error = |why: String| Err(Error::Threads(format!("Couldn't send: {why}")));
     let words: Vec<&str> = answer.split_whitespace().collect();
     let session = match words[..] {
         [NEW_SESSION] | [NEW_SESSION, _] => Session::New,
         [id] | [id, _] => Session::Chosen(id.to_owned()),
         _ => return error(format!("'{answer}' is not a session")),
     };
-    let id = words[0];
     let name = match words.get(1) {
         Some(name) => *name,
         None if agents.len() == 1 => agents.keys().next().expect("there is one"),
         None => {
             return error(
-                "choose-session has to give the agent's name after the session's id".to_owned(),
+                "choose-session has to print the agent's name after the session's id".to_owned(),
             );
         }
     };
     let Some(command) = agents.get(name) else {
         let names: Vec<&str> = agents.keys().map(String::as_str).collect();
         return error(match names[..] {
-            [only] => format!("session {id} is {name}'s, and the message is for {only}"),
+            [only] => format!("the session is {name}'s, and the message is for {only}"),
             _ => format!(
-                "session {id} is {name}'s, and {name} isn't one of {}",
+                "the session is {name}'s, and {name} isn't one of {}",
                 names.join(", ")
             ),
         });
