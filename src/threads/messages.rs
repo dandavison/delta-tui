@@ -302,18 +302,11 @@ impl Messages {
         label: Option<&str>,
         threads_markdown: impl FnOnce() -> Res<String>,
     ) -> Res<Vec<StartedMessage>> {
-        let copies: Vec<(Option<String>, Option<(String, Session)>)> = recipients
-            .into_iter()
-            .map(|recipient| match recipient {
-                Recipient::Listener(to) => Ok((to, None)),
-                Recipient::OneOf(agents) => Err(which_agent(agents.keys().map(String::as_str))),
-                Recipient::Started {
-                    name,
-                    command,
-                    session,
-                } => Ok((Some(name), Some((command, session.unwrap_or(Session::New))))),
-            })
-            .collect::<Res<_>>()?;
+        for recipient in &recipients {
+            if let Recipient::OneOf(agents) = recipient {
+                return Err(which_agent(agents.keys().map(String::as_str)));
+            }
+        }
         if let Some(id) = thread
             && !self.read()?.threads.iter().any(|t| t.id == id)
         {
@@ -321,14 +314,28 @@ impl Messages {
                 "Couldn't send the message: no thread {id}"
             )));
         }
-        let threads = match copies.iter().any(|(_, start)| start.is_some()) {
+        let threads = match recipients
+            .iter()
+            .any(|recipient| matches!(recipient, Recipient::Started { .. }))
+        {
             true => threads_markdown()?,
             false => String::new(),
         };
         let now = chrono::Local::now().fixed_offset();
         let mut to_store = vec![];
         let mut started = vec![];
-        for (to, start) in copies {
+        for recipient in recipients {
+            let (to, start) = match recipient {
+                Recipient::Listener(to) => (to, None),
+                Recipient::OneOf(agents) => {
+                    return Err(which_agent(agents.keys().map(String::as_str)));
+                }
+                Recipient::Started {
+                    name,
+                    command,
+                    session,
+                } => (Some(name), Some((command, session.unwrap_or(Session::New)))),
+            };
             let id = new_id();
             let delivered_at = match start {
                 Some((command, session)) => {
@@ -397,9 +404,9 @@ impl Messages {
     }
 
     /// `message` as the person would write it to a session of its agent's open elsewhere, which
-    /// shows it as theirs: what the thread is on, which is at `line` now if it is on one, then what has been said in it since the agent
-    /// last wrote, and `message`'s own words. `threads` are every thread, for a message about the
-    /// whole target.
+    /// shows it as theirs: what the thread is on, which is at `line` now if it is on one, then what
+    /// has been said in it since the agent last wrote, and `message`'s own words. `threads` are
+    /// every thread, for a message about the whole target.
     fn conversation_text(
         &self,
         message: &Message,
@@ -417,6 +424,10 @@ impl Messages {
             })?;
         let anchor = &thread.anchor;
         let commit = commit_of(thread).map(|oid| oid[..oid.len().min(7)].to_owned());
+        let in_commit = match (&self.about, &commit) {
+            (About::Workspace { .. }, Some(commit)) => format!(" in commit {commit}"),
+            _ => String::new(),
+        };
         let on = match (thread.subject, commit) {
             (Subject::Line, _) => {
                 let last = line.unwrap_or(anchor.line);
@@ -428,9 +439,9 @@ impl Messages {
                     Side::Old => " (removed)",
                     Side::New => "",
                 };
-                format!("{}:{lines}{removed}", anchor.path)
+                format!("{}:{lines}{removed}{in_commit}", anchor.path)
             }
-            (Subject::File, _) => anchor.path.clone(),
+            (Subject::File, _) => format!("{}{in_commit}", anchor.path),
             (Subject::Commit, Some(commit)) => format!("commit {commit}"),
             (Subject::PrBody, _) => "the PR's description".to_owned(),
             (Subject::Walkthrough, _) => "the walkthrough".to_owned(),

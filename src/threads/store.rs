@@ -655,12 +655,21 @@ pub(crate) fn threads_markdown(mut threads: Vec<MarkdownThread>) -> String {
             (None, Some(n)) => format!("{} (outdated: was line {n}{old})", thread.path),
             (None, None) => format!("{} (outdated)", thread.path),
         };
+        let commit = match &thread.commit {
+            Some(oid) if thread.subject != Subject::Commit => {
+                format!(" in commit {}", &oid[..oid.len().min(7)])
+            }
+            _ => String::new(),
+        };
         let resolved = match (thread.resolved, thread.deleted_on_github) {
             (_, true) => ", deleted on GitHub",
             (true, false) => ", resolved",
             (false, false) => "",
         };
-        out += &format!("\n## {place}\n\nThread id: {}{resolved}\n", thread.id);
+        out += &format!(
+            "\n## {place}{commit}\n\nThread id: {}{resolved}\n",
+            thread.id
+        );
         if !quote.text.is_empty() {
             out += "\n````\n";
             for line in &quote.before {
