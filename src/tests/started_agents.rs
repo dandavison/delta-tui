@@ -111,7 +111,7 @@ fn a_comment_with_a_message_starts_the_agent() {
     let mut app = init_app(&mut ctx);
 
     ctx.update(&mut app, keys("RR/new<enter>iis this right?@@"));
-    assert_eq!(ctx.prompt_line(), "Start claude from session (new): |");
+    assert_eq!(ctx.prompt_line(), "Send to claude session (new): |");
     ctx.update(&mut app, keys("@@<enter>"));
 
     assert_eq!(
@@ -154,9 +154,10 @@ fn esc_at_the_session_prompt_leaves_the_comment_in_its_box() {
     assert!(sent(&ctx).is_empty());
 }
 
-/// A session given is copied, so that nothing is written to it: it may be open in a terminal.
+/// A session given is continued itself. It has not seen the thread, so it is given what the
+/// comment is on with the comment. Later messages in the thread continue it too.
 #[test]
-fn a_session_given_is_forked() {
+fn a_session_given_is_continued() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["claude"], "");
@@ -166,26 +167,108 @@ fn a_session_given_is_forked() {
 
     assert_eq!(
         methods(&ctx),
+        ["initialize", "session/resume", "session/prompt"]
+    );
+    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "abc-123");
+    assert_eq!(sent(&ctx)[2]["params"]["sessionId"], "abc-123");
+    let prompt = &prompts(&ctx)[0];
+    for told in ["hello", "lines.txt", "new", "Answer directly"] {
+        assert!(prompt.contains(told), "{told}: {prompt}");
+    }
+    assert_eq!(comments(&ctx)[1]["session"], "acp:abc-123");
+
+    ctx.update(&mut app, keys("/hello<enter>@and now?<enter>"));
+
+    assert_eq!(methods(&ctx)[4], "session/resume");
+    assert_eq!(sent(&ctx)[4]["params"]["sessionId"], "abc-123");
+    assert_eq!(comments(&ctx)[2]["session"], "acp:abc-123");
+}
+
+/// An agent that can only load sessions continues the one given: its history is not in the reply.
+#[test]
+fn an_agent_that_cant_fork_continues_a_session_given() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["copilot"], "CAN='\"loadSession\":true'");
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@abc-123<enter>"));
+
+    assert_eq!(
+        methods(&ctx),
+        ["initialize", "session/load", "session/prompt"]
+    );
+    assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "abc-123");
+    let bodies: Vec<_> = comments(&ctx).iter().map(|c| c["body"].clone()).collect();
+    assert_eq!(bodies, ["hello", "It is fine."]);
+}
+
+/// A session chosen as `copy` is left as it is: the thread has a copy of it.
+#[test]
+fn a_session_chosen_to_copy_is_forked() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    with_session_command(&mut ctx, "abc-123 claude copy", 0);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
+
+    assert_eq!(
+        methods(&ctx),
         ["initialize", "session/fork", "session/prompt"]
     );
     assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "abc-123");
     assert_eq!(sent(&ctx)[2]["params"]["sessionId"], "fork-1");
     assert_eq!(comments(&ctx)[1]["session"], "acp:fork-1");
+
+    ctx.update(&mut app, keys("/hello<enter>@and now?<enter>"));
+
+    assert_eq!(methods(&ctx)[4], "session/resume");
+    assert_eq!(sent(&ctx)[4]["params"]["sessionId"], "fork-1");
 }
 
+/// What an agent can't do with a session is refused, rather than done another way.
 #[test]
-fn an_agent_that_cant_fork_refuses_a_session() {
+fn an_agent_that_cant_copy_or_continue_a_session_says_so() {
+    for (can, chosen, why) in [
+        ("loadSession", "abc-123 claude copy", "can't copy a session"),
+        ("other", "abc-123 claude", "can't continue a session"),
+    ] {
+        let mut ctx = setup_clone!();
+        setup(&mut ctx);
+        with_agents(&mut ctx, &["claude"], &format!("CAN='\"{can}\":true'"));
+        with_session_command(&mut ctx, chosen, 0);
+        let mut app = init_app(&mut ctx);
+
+        ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
+
+        let screen = screen_text(&ctx);
+        assert!(screen.contains(why), "{screen}");
+        assert!(!screen.contains("new thread"), "{screen}");
+        assert_eq!(methods(&ctx), ["initialize"]);
+        assert_eq!(comments(&ctx).len(), 1);
+    }
+}
+
+/// A session given that the agent doesn't have is not the thread's: another can be given.
+#[test]
+fn a_session_given_that_cant_be_continued_can_be_given_again() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
-    with_agents(&mut ctx, &["claude"], "CAN='\"loadSession\":true'");
+    with_agents(&mut ctx, &["claude"], "DO=gone");
     let mut app = init_app(&mut ctx);
 
     ctx.update(&mut app, keys("RR/new<enter>ihello@@abc-123<enter>"));
 
     let screen = screen_text(&ctx);
-    assert!(screen.contains("can't copy a session"), "{screen}");
-    assert_eq!(methods(&ctx), ["initialize"]);
+    assert!(screen.contains("No such session"), "{screen}");
+    assert!(screen.contains("abc-123"), "{screen}");
+    assert!(!screen.contains("new thread"), "{screen}");
     assert_eq!(comments(&ctx).len(), 1);
+
+    ctx.update(&mut app, keys("/hello<enter>@again<enter>"));
+    assert_eq!(ctx.prompt_line(), "Send to claude session (new): |");
 }
 
 /// A later message in the thread continues its session, without asking, though another agent
@@ -520,7 +603,7 @@ fn box_text(app: &crate::app::App) -> Option<String> {
     editor.as_ref().map(|editor| editor.text.value().to_owned())
 }
 
-/// The command sessions are chosen in prints a session's id and its agent's name: that agent starts from a copy of
+/// The command sessions are chosen in prints a session's id and its agent's name: that agent continues
 /// it, though there are others, with none mentioned. Later messages in the thread don't ask again.
 #[test]
 fn session_command_says_which_session_and_agent_to_start() {
@@ -532,7 +615,7 @@ fn session_command_says_which_session_and_agent_to_start() {
 
     ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
 
-    assert_eq!(sent(&ctx)[1]["method"], "session/fork");
+    assert_eq!(sent(&ctx)[1]["method"], "session/resume");
     assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "abc-123");
     assert_eq!(comments(&ctx)[1]["agent"], "claude");
     let screen = screen_text(&ctx);
@@ -602,6 +685,8 @@ fn a_session_command_that_goes_wrong_says_so() {
         ("abc-123", 0, "agent's name after the session's id"),
         ("abc-123 codex", 0, "codex isn't one of"),
         ("a b c d", 0, "is not a session"),
+        ("abc-123 claude other", 0, "is not a session"),
+        ("new claude copy", 0, "is not a session"),
     ] {
         let mut ctx = setup_clone!();
         setup(&mut ctx);
@@ -652,6 +737,87 @@ fn a_started_agent_at_work_doesnt_take_another_threads_message() {
 
     assert_eq!(times_asked(&ctx), 2);
     fs::write(ctx.dir.join(".git/release"), "").unwrap();
+}
+
+/// A session that an agent delta tui started is working in is refused when it is chosen for another
+/// thread, however it is to be sent to, and the comment stays in its box.
+#[test]
+fn a_session_at_work_in_another_thread_is_refused() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "DO=slow");
+    let choose = |ctx: &TestContext, chosen: &str| {
+        fs::write(ctx.dir.join(".git/chosen"), chosen).unwrap();
+    };
+    with_session_command(&mut ctx, "", 0);
+    let general = &mut ctx.config().general;
+    let pick = "echo run >> .git/session-command-log; cat .git/chosen";
+    general.commands.insert("pick".to_owned(), pick.to_owned());
+    general.live_session_command = Some("cat".to_owned());
+    choose(&ctx, "abc-123 claude");
+    let mut app = async_app(&mut ctx);
+    ctx.update(&mut app, keys("/new<enter>ihello@@"));
+    wait_until(&mut ctx, &mut app, |ctx, _| {
+        screen_text(ctx).contains("Thinking it over")
+    });
+
+    ctx.update(&mut app, keys("gg/added<enter>iover here@@"));
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("claude is still working"), "{screen}");
+    assert_eq!(box_text(&app).as_deref(), Some("over here"));
+
+    choose(&ctx, "abc-123 claude live");
+    ctx.update(&mut app, keys(" now@@"));
+    assert_eq!(times_asked(&ctx), 3);
+    assert_eq!(box_text(&app).as_deref(), Some("over here now"));
+    assert_eq!(app.state.running_messages.len(), 1);
+
+    fs::write(ctx.dir.join(".git/release"), "").unwrap();
+    wait_until(&mut ctx, &mut app, |_, app| {
+        app.state.running_messages.is_empty()
+    });
+    assert_eq!(prompts(&ctx).len(), 1);
+}
+
+/// One session can't be chosen for two of the agents a message mentions: both would write to it.
+#[test]
+fn one_session_chosen_for_two_agents_is_refused() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["agy", "claude"], "");
+    with_session_command(&mut ctx, "", 0);
+    ctx.config().general.commands.insert(
+        "pick".to_owned(),
+        "if [ -f .git/asked ]; then echo abc-123 claude; else echo abc-123 agy; fi; \
+         echo >> .git/asked"
+            .to_owned(),
+    );
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>i@agy @claude hello@@"));
+
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("the same session"), "{screen}");
+    assert_eq!(box_text(&app).as_deref(), Some("@agy @claude hello"));
+    assert!(sent(&ctx).is_empty());
+}
+
+/// A session chosen as open elsewhere is never continued or copied instead.
+#[test]
+fn a_live_session_with_no_command_to_send_to_it_is_refused() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    with_agents(&mut ctx, &["claude"], "");
+    with_session_command(&mut ctx, "one claude live", 0);
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
+
+    let screen = screen_text(&ctx);
+    assert!(screen.contains("Close it there"), "{screen}");
+    assert!(screen.contains("live-session-command"), "{screen}");
+    assert_eq!(box_text(&app).as_deref(), Some("hello"));
+    assert!(sent(&ctx).is_empty());
 }
 
 /// A stand-in for the command that sends to an open session: it logs its arguments and what it is
@@ -863,7 +1029,7 @@ fn with_session_app(ctx: &mut TestContext) {
             ("pipeline", "cat .git/sessions"),
             ("items", "json"),
             ("enter", "choose {session} {agent} {live}"),
-            ("alt+c", "choose {session} {agent}"),
+            ("alt+c", "choose {session} {agent} copy"),
         ]
         .map(|(part, value)| (part.to_owned(), value.to_owned()))
         .into(),
@@ -871,7 +1037,7 @@ fn with_session_app(ctx: &mut TestContext) {
     general.choose_session = Some("sessions".to_owned());
 }
 
-/// `choose-session` can be a pipeline app: it opens over the comment, and the agent starts from
+/// `choose-session` can be a pipeline app: it opens over the comment, and the agent continues
 /// what is chosen in it, with the screen it opened over back in view.
 #[test]
 fn a_session_is_chosen_in_a_pipeline_app() {
@@ -889,7 +1055,7 @@ fn a_session_is_chosen_in_a_pipeline_app() {
             .any(|f| f.contains("| delta filter parser")),
         "the pipeline app was not drawn"
     );
-    assert_eq!(sent(&ctx)[1]["method"], "session/fork");
+    assert_eq!(sent(&ctx)[1]["method"], "session/resume");
     assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "abc-123");
     assert_eq!(comments(&ctx)[1]["agent"], "claude");
     assert_eq!(app.state.chosen, None);
@@ -1017,7 +1183,7 @@ fn a_session_is_chosen_in_one_pipeline_app_after_another() {
 
     ctx.update(&mut app, keys("RR/new<enter>ihello@@big<enter><enter>"));
 
-    assert_eq!(sent(&ctx)[1]["method"], "session/fork");
+    assert_eq!(sent(&ctx)[1]["method"], "session/resume");
     assert_eq!(sent(&ctx)[1]["params"]["sessionId"], "bbb");
     let screen = screen_text(&ctx);
     assert!(screen.contains("It is fine."), "{screen}");
