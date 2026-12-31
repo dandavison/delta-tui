@@ -25,8 +25,9 @@ thread_local! {
     static NAMES: RefCell<Names> = RefCell::default();
 }
 
-/// The widest a title is shown.
-const TITLE: usize = 50;
+/// The widest a title and a directory are shown.
+const TITLE: usize = 40;
+const DIR: usize = 36;
 
 /// What the session `recorded` in a comment or a listener of `agent`'s is called, and where it was
 /// started, if known. If not, it is asked for at the next [`update`].
@@ -38,7 +39,7 @@ pub(crate) fn name(agent: &str, recorded: Option<&str>) -> Option<String> {
         }
         names.known.get(id).map(|session| {
             let title = acp::cut(&session.short_title(), TITLE);
-            format!("'{title}' in {}", session.short_dir())
+            format!("'{title}' in {}", acp::cut_dir(&session.short_dir(), DIR))
         })
     })
 }

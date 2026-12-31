@@ -97,19 +97,18 @@ and features in `[delta "<name>"]` sections.
 - `command = <name> <shell command>` runs a shell command of the person's own from a key, with
   `{commit}`, `{file}`, `{branch}`, `{line}` and `{command}` filled in from the row under the
   cursor, quoted for the shell. `view = <name> <git command>` opens a git command as a view.
-- `agent = <name> <shell command>` is a coding agent delta tui starts itself to answer a message
-  when none is listening, or when the message mentions it, as `@claude`. The command speaks the
-  Agent Client Protocol: `claude-agent-acp`, `agy acp`, `codex-acp` or `copilot --acp`, which the
-  person installs. It continues a session the person gives, or starts a new one.
-- `choose-session = <name>` is where the person chooses the session instead: a pipeline app or a
-  command, several pipeline apps to choose in one after another, as `projects | sessions-in`, or a
-  pipeline app and a command that turns what is chosen in it, `{chosen}`, into the session. What it
-  gives is `new <agent>`, or `<session id> <agent>` to continue that session. ` copy` after it
-  starts from a copy, leaving the session as it is. ` live` after it says that the session is open
-  elsewhere, as in a terminal: it has to be said, as two programs using a session at once can lose
-  messages.
-- `live-session-command = <shell command>` sends the message, on its stdin, to a session chosen as
-  `live`, with `{agent}` and `{session}` filled in. What it prints is the reply.
+- `agent = <name> <shell command>` is a coding agent delta tui sends a message to when none is
+  listening, or when the message mentions it, as `@claude`. `agent = claude delta tui acp claude`,
+  `agent = agy delta tui acp agy` and `agent = codex delta tui acp codex` answer in the session the
+  person chooses, where it is open: in tmux or Rex it is sent the message there (Codex in any
+  terminal). They need `claude-agent-acp`, `agy` and `codex-acp`, which the person installs. Any
+  other command that speaks the Agent Client Protocol can be given, as `copilot --acp`, but not for
+  a session that is open: two programs using one can lose messages.
+- `choose-session = <name>` is where the person chooses the session, in place of the built-in list
+  of their agents' sessions: a pipeline app or a command, several pipeline apps to choose in one
+  after another, as `projects | sessions-in`, or a pipeline app and a command that turns what is
+  chosen in it, `{chosen}`, into the session. What it gives is `new <agent>` or
+  `<session id> <agent>`.
 - `features = <name> ...` turns features on; in the TUI, `H` lists them, and `T` steps through
   delta's themes.
 
