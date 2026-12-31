@@ -6,13 +6,14 @@
 use super::messages::{AgentEvent, StartedAgent};
 use serde_json::{Value, json};
 use std::{
+    collections::{BTreeMap, VecDeque},
     fs::{File, TryLockError},
     io::{BufRead, BufReader, Lines, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+        atomic::{AtomicBool, AtomicU64, Ordering},
         mpsc::Sender,
     },
     time::{Duration, Instant},
@@ -95,9 +96,13 @@ pub(crate) fn start(turn: Turn) -> Result<StartedAgent, String> {
     let (events, received) = std::sync::mpsc::channel();
     let cancelled = Arc::new(AtomicBool::new(false));
     let is_cancelled = Arc::clone(&cancelled);
+    // Taken now, as agents can be ready in another order than they are started in.
+    let mut held = Held {
+        place: turn.session.id().map(Place::take),
+        file: None,
+    };
     std::thread::spawn(move || {
         let name = turn.name.clone();
-        let mut held = None;
         let ended = agent
             .client
             .take_turn(turn, &events, &is_cancelled, &mut held);
@@ -211,14 +216,64 @@ fn wait(mut child: Child) -> Option<std::process::ExitStatus> {
     None
 }
 
-/// Wait until no message to the session `id` is being answered by an agent any delta tui started, and
-/// keep others waiting while what this gives is held: what a session is told by two processes at
-/// once is lost.
+/// For each session, the messages this delta tui has for it that are not answered yet, in the order
+/// they were sent.
+static QUEUES: Mutex<BTreeMap<String, VecDeque<u64>>> = Mutex::new(BTreeMap::new());
+
+/// A message's place in the queue for its session, which it leaves when dropped.
+struct Place {
+    session: String,
+    number: u64,
+}
+
+impl Place {
+    fn take(session: &str) -> Self {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let number = LAST.fetch_add(1, Ordering::SeqCst);
+        let mut queues = QUEUES.lock().unwrap();
+        let queue = queues.entry(session.to_owned()).or_default();
+        queue.push_back(number);
+        Self {
+            session: session.to_owned(),
+            number,
+        }
+    }
+
+    fn is_first(&self) -> bool {
+        let queues = QUEUES.lock().unwrap();
+        queues[&self.session].front() == Some(&self.number)
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut queues = QUEUES.lock().unwrap();
+        if let Some(queue) = queues.get_mut(&self.session) {
+            queue.retain(|number| *number != self.number);
+            if queue.is_empty() {
+                queues.remove(&self.session);
+            }
+        }
+    }
+}
+
+/// What keeps other messages from a session while one is answered in it.
+struct Held {
+    /// Against those of this delta tui.
+    place: Option<Place>,
+    /// Against those of any other, by a lock on it.
+    file: Option<File>,
+}
+
+/// Wait until no message to the session `id` is being answered by an agent any delta tui started, nor,
+/// with a `place` in its queue, waiting before it, and keep others waiting while what this gives is
+/// held: what a session is told by two processes at once is lost.
 fn hold(
     id: &str,
+    place: Option<&Place>,
     cancelled: &AtomicBool,
     events: &Sender<AgentEvent>,
-) -> Result<Option<File>, Failure> {
+) -> Result<File, Failure> {
     let name: String = id
         .chars()
         .filter(|c| c.is_ascii_alphanumeric() || *c == '-')
@@ -229,8 +284,12 @@ fn hold(
     let file = File::create(&path).map_err(failed)?;
     let mut told = false;
     loop {
-        match file.try_lock() {
-            Ok(()) => return Ok(Some(file)),
+        let tried = match place.is_none_or(Place::is_first) {
+            true => file.try_lock(),
+            false => Err(TryLockError::WouldBlock),
+        };
+        match tried {
+            Ok(()) => return Ok(file),
             Err(TryLockError::WouldBlock) if cancelled.load(Ordering::SeqCst) => {
                 return Err(Failure::Exited);
             }
@@ -322,7 +381,7 @@ impl Client {
         turn: Turn,
         events: &Sender<AgentEvent>,
         cancelled: &AtomicBool,
-        held: &mut Option<File>,
+        held: &mut Held,
     ) -> Result<(), Failure> {
         let ignore = &mut |_: &Value| {};
         let capabilities = self.initialize()?;
@@ -356,19 +415,22 @@ impl Client {
                         "it can't continue a session. {instead}"
                     )));
                 };
-                *held = hold(id, cancelled, events)?;
+                held.file = Some(hold(id, held.place.as_ref(), cancelled, events)?);
                 let resumed = self
                     .request(method, place(Some(id)), ignore)
                     .map_err(|e| e.because(&format!("it couldn't continue {which}. {instead}")))?;
                 open = resumed["_meta"][crate::open_session::OPEN] == true;
                 if open {
-                    *held = None;
+                    *held = Held {
+                        place: None,
+                        file: None,
+                    };
                 }
                 id.clone()
             }
         };
         if turn.session == Session::New {
-            *held = hold(&session, cancelled, events)?;
+            held.file = Some(hold(&session, None, cancelled, events)?);
         }
         let _ = events.send(AgentEvent::Session(session.clone()));
         let prompt = match open {

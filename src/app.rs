@@ -148,7 +148,7 @@ pub(crate) struct State {
     /// What was chosen in a pipeline app, until what waits for it takes it: what opened the app,
     /// or if it was opened alone, delta tui, which prints it as it quits.
     pub(crate) chosen: Option<String>,
-    /// Running `send-message-command` processes, and agents delta tui started, streaming progress/replies.
+    /// Agents delta tui started, streaming progress and replies.
     pub(crate) running_messages: Vec<crate::ops::pr::RunningMessage>,
     /// Whether the next key is to be described rather than run (see `describe-key`).
     pub(crate) describing_key: bool,
@@ -1237,8 +1237,8 @@ impl App {
         Ok(())
     }
 
-    /// Track newly started `send-message-command` processes and agents, draining them synchronously when
-    /// async commands are disabled (unit tests).
+    /// Track newly started agents, draining them synchronously when async commands are disabled
+    /// (unit tests).
     pub(crate) fn start_running_messages(
         &mut self,
         started: Vec<crate::ops::pr::RunningMessage>,
@@ -1253,7 +1253,7 @@ impl App {
         Ok(())
     }
 
-    /// Drain events from running `send-message-command` processes, updating threads in-band.
+    /// Drain events from running agents, updating threads in-band.
     pub(crate) fn poll_running_messages(&mut self, wait: bool) -> Res<()> {
         crate::ops::pr::poll_running_messages(self, wait)
     }
