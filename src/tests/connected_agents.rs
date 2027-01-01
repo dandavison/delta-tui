@@ -114,8 +114,8 @@ fn an_agent_not_seen_for_long_is_not_connected() {
 
     ctx.update(&mut app, keys("@second<enter>"));
 
-    let printed = review_cli(&ctx.dir, &["listen", "--agent", "codex"]);
-    assert!(printed.contains("second"), "{printed}");
+    let codex = listen_args_in_background(&ctx.dir, &["--agent", "codex"]);
+    assert!(listened(codex).contains("second"));
 }
 
 /// With several agents connected, a message that mentions none is refused, saying whom to mention.
@@ -366,4 +366,125 @@ fn a_killed_listener_stops_showing() {
         app.update(&mut ctx.term, None).unwrap();
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+}
+
+/// Have the person choose `chosen`, `<session> <agent>`, when asked for a session.
+fn choose(ctx: &mut TestContext, chosen: &str) {
+    fs::write(ctx.dir.join(".git/chosen"), chosen).unwrap();
+    let general = &mut ctx.config().general;
+    let pick = "echo run >> .git/asked; cat .git/chosen";
+    general.commands.insert("pick".to_owned(), pick.to_owned());
+    general.choose_session = "pick".to_owned();
+}
+
+fn times_asked(ctx: &TestContext) -> usize {
+    fs::read_to_string(ctx.dir.join(".git/asked"))
+        .unwrap_or_default()
+        .lines()
+        .count()
+}
+
+/// An agent that took a message and stopped listening keeps no later message: with none listening,
+/// it waits for the first to listen.
+#[test]
+fn a_message_isnt_kept_for_an_agent_that_took_another_and_stopped_listening() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RRgg@first<enter>"));
+    review_cli(&ctx.dir, &["listen", "--agent", "claude"]);
+
+    ctx.update(&mut app, keys("@second<enter>"));
+
+    let codex = listen_args_in_background(&ctx.dir, &["--agent", "codex"]);
+    assert!(listened(codex).contains("second"));
+}
+
+/// With several agents listening, the person chooses the session a message goes to. A name with
+/// `@` in the message is its text, and chooses nothing.
+#[test]
+fn with_several_agents_listening_the_session_is_chosen() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude"]);
+    let codex = listen_args_in_background(&ctx.dir, &["--agent", "codex"]);
+    wait_for_listeners(&ctx.dir, 2);
+    choose(&mut ctx, "codex-session codex");
+    let mut app = init_app(&mut ctx);
+
+    ctx.update(&mut app, keys("RRgg@@claude look<enter>"));
+
+    assert!(listened(codex).contains("@claude look"));
+    assert!(still_listening(&claude));
+    assert_eq!(times_asked(&ctx), 1);
+    choose(&mut ctx, "claude-session claude");
+    ctx.update(&mut app, keys("@bye<enter>"));
+    listened(claude);
+}
+
+/// A thread's later messages go to its session: here, the agent that listened and answered in it,
+/// though another is listening too.
+#[test]
+fn a_threads_messages_go_to_its_session() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
+    let thread = thread_id(&ctx);
+    let args = [
+        "reply",
+        &thread,
+        "--agent",
+        "codex",
+        "--agent-session",
+        "codex-session",
+    ];
+    review_cli_with_input(&ctx.dir, &args, "hi").unwrap();
+    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude"]);
+    wait_for_listeners(&ctx.dir, 1);
+
+    ctx.update(&mut app, keys("gr/hello<enter>@and this?<enter>"));
+
+    assert!(still_listening(&claude), "claude took codex's message");
+    let codex = listen_args_in_background(&ctx.dir, &["--agent", "codex"]);
+    assert!(listened(codex).contains("and this?"));
+    choose(&mut ctx, "claude-session claude");
+    ctx.update(&mut app, keys("gg@bye<enter>"));
+    listened(claude);
+}
+
+/// An agent listens as a session, so that a message can be sent to it by choosing it: one that
+/// can't say which session it is, and delta can't find, is refused.
+#[test]
+fn an_agent_that_listens_says_which_session_it_is() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let github = super::pr::FakeGitHub::new("", "");
+    let args = ["listen", "--agent", "claude"];
+    let error =
+        super::local_pr::review_cli_as_given(&ctx.dir, &args, "", std::sync::Arc::new(github))
+            .unwrap_err()
+            .to_string();
+    assert!(error.contains("--agent-session"), "{error}");
+}
+
+/// The sessions listed to choose from include those of the agents listening, first.
+#[test]
+fn the_sessions_listed_include_those_listening() {
+    let mut ctx = setup_clone!();
+    setup(&mut ctx);
+    let codex = listen_args_in_background(&ctx.dir, &["--agent", "codex"]);
+    wait_for_listeners(&ctx.dir, 1);
+
+    let mut out = vec![];
+    crate::threads::sessions::print(&Default::default(), &ctx.dir, &mut out).unwrap();
+
+    let first: serde_json::Value =
+        serde_json::from_str(String::from_utf8(out).unwrap().lines().next().unwrap()).unwrap();
+    assert_eq!(first["session"], "codex-session");
+    assert_eq!(first["agent"], "codex");
+    assert_eq!(first["listening"], true);
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RRgg@bye<enter>"));
+    listened(codex);
 }

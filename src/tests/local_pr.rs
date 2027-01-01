@@ -576,7 +576,29 @@ pub(super) fn show_json(dir: &std::path::Path, args: &[&str]) -> serde_json::Val
 }
 
 /// What `gitu threads/pr <args>` prints, run in `dir` with `input` on stdin and `github` as GitHub.
+/// A `listen` that doesn't say which session it is, as delta can't find it in tests, is of
+/// `<agent>-session`.
 fn review_cli_with_github(
+    dir: &std::path::Path,
+    args: &[&str],
+    input: &str,
+    github: Arc<FakeGitHub>,
+) -> Result<String, crate::error::Error> {
+    let mut args: Vec<&str> = args.to_vec();
+    let session;
+    if args.first() == Some(&"listen") && !args.contains(&"--agent-session") {
+        let agent = args
+            .iter()
+            .position(|a| *a == "--agent")
+            .map(|i| args[i + 1]);
+        session = format!("{}-session", agent.unwrap_or("agent"));
+        args.extend(["--agent-session", &session]);
+    }
+    review_cli_as_given(dir, &args, input, github)
+}
+
+/// What `gitu threads/pr <args>` prints, exactly as given.
+pub(super) fn review_cli_as_given(
     dir: &std::path::Path,
     args: &[&str],
     input: &str,
@@ -5360,126 +5382,6 @@ fn i_on_a_pr_file_header_creates_a_file_scoped_thread() {
     let shown = review_cli(&ctx.dir, &["show"]);
     assert!(shown.contains("## added.txt (file)"), "{shown}");
     assert!(shown.contains("file-level pr note"), "{shown}");
-}
-
-/// `@agent` in a message routes it only to the listener with `--agent <name>`, leaving other
-/// listeners waiting, and pre-fills `--agent <name>` in the reply instructions.
-#[test]
-fn at_mention_routes_message_to_named_listener_only() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-
-    let neon = listen_args_in_background(&ctx.dir, &["--agent", "neon1"]);
-    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude2"]);
-    wait_for_listeners(&ctx.dir, 2);
-
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RRgg@@neon1 check this<enter>"));
-    let neon_msg = listened(neon);
-    assert!(neon_msg.contains("@neon1 check this"), "{neon_msg}");
-    assert!(neon_msg.contains("--agent neon1"), "{neon_msg}");
-    assert!(
-        still_listening(&claude),
-        "claude2 should still be waiting for its own message"
-    );
-
-    ctx.update(&mut app, keys("@check this @claude2<enter>"));
-    let claude_msg = listened(claude);
-    assert!(claude_msg.contains("@claude2"), "{claude_msg}");
-    assert!(claude_msg.contains("--agent claude2"), "{claude_msg}");
-}
-
-/// Mentioning multiple agents in one message delivers a copy to each mentioned listener.
-#[test]
-fn at_mention_of_multiple_agents_delivers_to_each() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-
-    let neon = listen_args_in_background(&ctx.dir, &["--agent", "neon1"]);
-    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude2"]);
-    wait_for_listeners(&ctx.dir, 2);
-
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RRgg@@neon1 @claude2 both look<enter>"));
-
-    let neon_msg = listened(neon);
-    let claude_msg = listened(claude);
-    assert!(neon_msg.contains("both look"), "{neon_msg}");
-    assert!(claude_msg.contains("both look"), "{claude_msg}");
-}
-
-/// In the `@` message prompt, typing `@<prefix>` shows matching listening agents and `Tab`
-/// completes the agent name.
-#[test]
-fn at_prompt_tab_completes_listening_agent_names() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-
-    let neon = listen_args_in_background(&ctx.dir, &["--agent", "neon1"]);
-    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude2"]);
-    wait_for_listeners(&ctx.dir, 2);
-
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RRgg@@n"));
-    let prompt_screen = ctx.redact_buffer();
-    assert!(
-        prompt_screen.contains("@neon1"),
-        "expected @neon1 completion suggestion:\n{prompt_screen}"
-    );
-    assert!(
-        !prompt_screen.contains("@claude2"),
-        "did not expect non-matching @claude2:\n{prompt_screen}"
-    );
-
-    ctx.update(&mut app, keys("@@n<tab>please check<enter>"));
-    let neon_msg = listened(neon);
-    assert!(neon_msg.contains("@neon1 please check"), "{neon_msg}");
-    assert!(
-        still_listening(&claude),
-        "claude2 should not have received neon1's message"
-    );
-
-    // Clean up claude listener.
-    ctx.update(&mut app, keys("@@claude2 done<enter>"));
-    listened(claude);
-}
-
-/// Multiple `@agent` mentions are refused unless they are all at the beginning of the message;
-/// a single inline mention is allowed, and the confirmation says who the message was sent to.
-#[test]
-fn multiple_non_leading_at_mentions_are_refused() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-
-    let neon = listen_args_in_background(&ctx.dir, &["--agent", "neon1"]);
-    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude2"]);
-    wait_for_listeners(&ctx.dir, 2);
-
-    let mut app = init_app(&mut ctx);
-    ctx.update(
-        &mut app,
-        keys("RRgg@@neon1 review this, and @claude2 draw a diagram<enter>"),
-    );
-    let screen = super::pr::screen_text(&ctx);
-    assert!(
-        screen.contains("sends a copy of the whole message to every mentioned agent"),
-        "expected refusal message:\n{screen}"
-    );
-    assert!(still_listening(&neon), "neon1 should not have been woken");
-    assert!(
-        still_listening(&claude),
-        "claude2 should not have been woken"
-    );
-
-    // Leading multiple mentions succeed and report recipients.
-    ctx.update(&mut app, keys("@@neon1 @claude2 review this<enter>"));
-    let after = ctx.redact_buffer();
-    assert!(
-        after.contains("Message sent to @neon1, @claude2"),
-        "expected recipients in confirmation:\n{after}"
-    );
-    listened(neon);
-    listened(claude);
 }
 
 /// Pressing `i` on the review summary row creates a whole-review local-only thread rendered under

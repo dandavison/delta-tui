@@ -334,22 +334,22 @@ fn a_loaded_sessions_history_is_not_in_the_reply() {
     assert_eq!(bodies, ["hello", "It is fine.", "It is fine."]);
 }
 
-/// An agent listening, as in a terminal, is preferred to starting one, unless one is mentioned.
+/// With agents configured, an agent listening, as in a terminal, is one of the sessions to choose.
 #[test]
-fn a_listening_agent_is_preferred_to_starting_one() {
+fn a_listening_agent_is_a_session_to_choose() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["claude"], "");
     let listen = listen_args_in_background(&ctx.dir, &["--agent", "codex"]);
     wait_for_listeners(&ctx.dir, 1);
+    choose(&ctx, "codex-session codex");
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("RR/new<enter>i@claude hello@@"));
-    assert_eq!(prompts(&ctx).len(), 1);
-    ctx.update(&mut app, keys("gg/added<enter>iover here@@"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
 
-    assert!(listened(listen).contains("over here"));
-    assert_eq!(prompts(&ctx).len(), 1);
+    assert!(listened(listen).contains("hello"));
+    assert_eq!(prompts(&ctx).len(), 0);
+    assert_eq!(times_asked(&ctx), 1);
 }
 
 /// delta tui allows nothing the agent asks permission for, and says so in the reply.
@@ -713,19 +713,22 @@ fn a_session_command_that_goes_wrong_says_so() {
     }
 }
 
-/// An agent that is mentioned is the one the message is for: another's session is refused.
+/// A session chosen of an agent neither configured nor listening is refused.
 #[test]
-fn a_session_of_another_agent_than_the_one_mentioned_is_refused() {
+fn a_session_of_an_agent_neither_configured_nor_listening_is_refused() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["agy", "claude"], "");
-    with_session_command(&mut ctx, "abc-123 agy", 0);
+    with_session_command(&mut ctx, "abc-123 codex", 0);
     let mut app = init_app(&mut ctx);
 
-    ctx.update(&mut app, keys("RR/new<enter>i@claude hello@@"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
 
     let screen = screen_text(&ctx);
-    assert!(screen.contains("the message is for claude"), "{screen}");
+    assert!(
+        screen.contains("codex isn't one of your agents or listening"),
+        "{screen}"
+    );
     assert!(sent(&ctx).is_empty());
 }
 
@@ -1097,23 +1100,6 @@ fn leaving_the_pipeline_app_leaves_the_comment_in_its_box() {
     assert_eq!(box_text(&app).as_deref(), Some("hello there"));
     assert!(sent(&ctx).is_empty());
     assert!(!app.state.quit);
-}
-
-/// What is wrong with what is chosen is said over the comment, still in its box.
-#[test]
-fn a_session_chosen_of_another_agent_than_the_one_mentioned_is_refused() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_agents(&mut ctx, &["agy", "claude"], "");
-    with_session_app(&mut ctx);
-    let mut app = init_app(&mut ctx);
-
-    ctx.update(&mut app, keys("RR/new<enter>i@agy hello@@parser<enter>"));
-
-    let screen = screen_text(&ctx);
-    assert!(screen.contains("the message is for agy"), "{screen}");
-    assert_eq!(box_text(&app).as_deref(), Some("@agy hello"));
-    assert!(sent(&ctx).is_empty());
 }
 
 /// `choose-session` is one of the person's pipeline apps or commands.

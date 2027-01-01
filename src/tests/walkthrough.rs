@@ -1319,7 +1319,7 @@ fn review_menu_hides_walkthrough_when_none_exists() {
 }
 
 #[test]
-fn help_in_review_hints_at_agent_mentions_and_prompt_picker() {
+fn help_in_review_hints_at_sending_messages_and_prompt_picker() {
     let mut ctx = setup_clone!();
     local_pr::setup(&mut ctx);
 
@@ -1328,7 +1328,7 @@ fn help_in_review_hints_at_agent_mentions_and_prompt_picker() {
     ctx.update(&mut app, keys("RR?"));
     let help = ctx.redact_buffer();
     assert!(
-        help.contains("Send message to agent (@name)"),
+        help.contains("Send a message to the thread's session"),
         "expected @ hint in ? help:\n{help}"
     );
     assert!(
