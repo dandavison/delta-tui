@@ -1806,8 +1806,6 @@ impl App {
         self.state.prompt.set(prompt::PromptData {
             prompt_text,
             bare: params.bare,
-            completions: vec![],
-            completion_index: 0,
         });
 
         if params.prefill
@@ -1886,8 +1884,6 @@ impl App {
         self.state.prompt.set(prompt::PromptData {
             prompt_text: prompt.into(),
             bare: false,
-            completions: vec![],
-            completion_index: 0,
         });
 
         let result = self.handle_confirm(term, enter_is_yes);

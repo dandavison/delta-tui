@@ -300,8 +300,9 @@ fn a_later_message_continues_the_threads_session() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["agy", "claude"], "");
+    choose(&ctx, "new claude");
     let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RR/new<enter>i@claude hello@@"));
+    ctx.update(&mut app, keys("RR/new<enter>ihello@@"));
     let codex = listen_args_in_background(&ctx.dir, &["--agent", "codex"]);
     wait_for_listeners(&ctx.dir, 1);
 
@@ -313,7 +314,8 @@ fn a_later_message_continues_the_threads_session() {
     );
     assert_eq!(sent(&ctx)[4]["params"]["sessionId"], "new-1");
     assert!(prompts(&ctx)[1].contains("and now?"));
-    ctx.update(&mut app, keys("@@codex bye<enter>"));
+    choose(&ctx, "codex-session codex");
+    ctx.update(&mut app, keys("gg@bye<enter>"));
     listened(codex);
 }
 
@@ -1418,9 +1420,9 @@ fn with_listed_sessions(ctx: &TestContext) {
 }
 
 /// The first reply from a session says what it is called and where it was started, and later ones
-/// say nothing until another session replies.
+/// don't.
 #[test]
-fn a_reply_says_which_session_it_is_from_when_that_changes() {
+fn a_reply_says_which_session_it_is_from_the_first_time() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_agents(&mut ctx, &["agy", "claude"], "LIST=1");
@@ -1446,15 +1448,6 @@ fn a_reply_says_which_session_it_is_from_when_that_changes() {
     ctx.update(&mut app, keys("/hello<enter>@again<enter>"));
     replies(&mut ctx, &mut app, 2);
     assert_eq!(shows(&screen_text(&ctx), "Fix the parser"), 1);
-
-    choose(&ctx, "two agy");
-    ctx.update(&mut app, keys("/hello<enter>@@agy you?<enter>"));
-    replies(&mut ctx, &mut app, 3);
-    // The third is below what the screen shows.
-    ctx.update(&mut app, keys("G"));
-    wait_until(&mut ctx, &mut app, |ctx, _| {
-        screen_text(ctx).contains("'Fix the lexer', /work/lexer")
-    });
 }
 
 /// The box a reply is written in says which session it will go to, and the directory it works in:

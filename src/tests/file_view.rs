@@ -2507,68 +2507,6 @@ fn threads_show_json_prints_only_its_documented_fields() {
     );
 }
 
-/// A message about a thread addressed to several agents is one message for each; an agent's reply
-/// marks done only its own, and the thread is still being worked on until the other agent replies.
-#[test]
-fn a_reply_by_one_agent_leaves_the_message_to_another_open() {
-    let mut ctx = setup_clone!();
-    setup_notes(&mut ctx);
-    let agent = |ctx: &TestContext| {
-        let printed = review_cli(&ctx.dir, &["show", "--workspace", "--json"]);
-        let json: serde_json::Value = serde_json::from_str(&printed).unwrap();
-        json["threads"][0]["agent"].clone()
-    };
-    super::local_pr::review_cli_with_input(
-        &ctx.dir,
-        &[
-            "comment",
-            "--workspace",
-            "--path",
-            "notes.md",
-            "--line",
-            "2",
-            "--message",
-        ],
-        "@alpha @beta make it louder",
-    )
-    .unwrap();
-    let thread = files_review(&ctx)["threads"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-    review_cli(&ctx.dir, &["listen", "--workspace", "--agent", "alpha"]);
-    review_cli(&ctx.dir, &["listen", "--workspace", "--agent", "beta"]);
-
-    super::local_pr::review_cli_with_input(
-        &ctx.dir,
-        &["reply", &thread, "--workspace", "--agent", "alpha"],
-        "Done.",
-    )
-    .unwrap();
-
-    let messages = files_review(&ctx)["messages"].clone();
-    let done = |to: &str| {
-        messages
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|m| m["to"] == to)
-            .unwrap_or_else(|| panic!("no message to {to}: {messages}"))["done_at"]
-            .is_string()
-    };
-    assert!(done("alpha"), "{messages}");
-    assert!(!done("beta"), "{messages}");
-    assert_eq!(agent(&ctx)["state"], "working");
-
-    super::local_pr::review_cli_with_input(
-        &ctx.dir,
-        &["reply", &thread, "--workspace", "--agent", "beta"],
-        "Done too.",
-    )
-    .unwrap();
-    assert_eq!(agent(&ctx), serde_json::Value::Null);
-}
-
 /// The lines `visit-command` wrote to `log`, waiting a while for them, as it runs in the
 /// background.
 fn visits_logged(log: &std::path::Path, count: usize) -> Vec<String> {

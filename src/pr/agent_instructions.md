@@ -97,10 +97,10 @@ and features in `[delta "<name>"]` sections.
 - `command = <name> <shell command>` runs a shell command of the person's own from a key, with
   `{commit}`, `{file}`, `{branch}`, `{line}` and `{command}` filled in from the row under the
   cursor, quoted for the shell. `view = <name> <git command>` opens a git command as a view.
-- `agent = <name> <shell command>` is a coding agent delta tui sends a message to when none is
-  listening, or when the message mentions it, as `@claude`. `agent = claude delta tui acp claude`,
-  `agent = agy delta tui acp agy` and `agent = codex delta tui acp codex` answer in the session the
-  person chooses, where it is open: in tmux or Rex it is sent the message there (Codex in any
+- `agent = <name> <shell command>` is a coding agent whose sessions the person can send messages
+  to. Each thread has one session, chosen when its first message is sent, from the agents' sessions
+  and those of agents listening. `agent = claude delta tui acp claude`, `agent = agy delta tui acp
+  agy` and `agent = codex delta tui acp codex` answer in the session where it is open: in tmux or Rex it is sent the message there (Codex in any
   terminal). They need `claude-agent-acp`, `agy` and `codex-acp`, which the person installs. Any
   other command that speaks the Agent Client Protocol can be given, as `copilot --acp`, but not for
   a session that is open: two programs using one can lose messages. For scripts, `delta tui
@@ -180,10 +180,9 @@ Rules:
 - Pass `--agent <your-name>` to `threads comment`, `threads reply` and `threads listen`. Without it,
   your comments look like the person's.
 - delta tui finds the session you run in, if you are Claude Code, Antigravity or Codex, and shows
-  it with your comments. If not, and your instructions say how to identify your session, such as
-  by the tmux pane you run in, pass it as `--agent-session <session>` to `threads comment`,
-  `threads reply`, `threads progress` and `threads listen`. The person can then go to your session
-  from the thread in delta tui.
+  it with your comments. If not, pass your session's id as `--agent-session <id>` to `threads
+  comment`, `threads reply`, `threads progress` and `threads listen`: `listen` needs it, as the
+  person sends you a message by choosing your session.
 - Write your side of a conversation with the person as local-only: pass `--local` to `threads
   comment` and `threads reply`. Use the draft review only for comments meant for GitHub, such as a
   review of the branch. A reply is local-only by default when its thread's first comment is.

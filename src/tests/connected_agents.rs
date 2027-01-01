@@ -75,28 +75,6 @@ fn a_name_can_listen_to_the_workspace_and_to_a_review() {
     assert!(listened(workspace).contains("to the workspace"));
 }
 
-/// A message sent while the only agent works on another is for that agent, not for another that
-/// listens before it does.
-#[test]
-fn a_message_goes_to_the_only_agent_connected_though_it_is_working() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RRgg@first<enter>"));
-    let printed = review_cli(&ctx.dir, &["listen", "--agent", "claude"]);
-    assert!(printed.contains("--agent claude"), "{printed}");
-
-    ctx.update(&mut app, keys("@second<enter>"));
-
-    let codex = listen_args_in_background(&ctx.dir, &["--agent", "codex"]);
-    wait_for_listeners(&ctx.dir, 1);
-    assert!(still_listening(&codex), "codex took claude's message");
-    let printed = review_cli(&ctx.dir, &["listen", "--agent", "claude"]);
-    assert!(printed.contains("second"), "{printed}");
-    ctx.update(&mut app, keys("@@codex bye<enter>"));
-    listened(codex);
-}
-
 /// An agent that took a message long ago and has not been seen since is not connected, so that a
 /// message waits for the first agent to listen.
 #[test]
@@ -118,73 +96,10 @@ fn an_agent_not_seen_for_long_is_not_connected() {
     assert!(listened(codex).contains("second"));
 }
 
-/// With several agents connected, a message that mentions none is refused, saying whom to mention.
+/// `threads comment --message` writes no comment when several agents are listening, as only delta
+/// tui can choose among them.
 #[test]
-fn a_message_that_could_be_for_several_agents_is_refused() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude"]);
-    let codex = listen_args_in_background(&ctx.dir, &["--agent", "codex"]);
-    wait_for_listeners(&ctx.dir, 2);
-    let mut app = init_app(&mut ctx);
-
-    ctx.update(&mut app, keys("RRgg@look<enter>"));
-
-    let screen = screen_text(&ctx);
-    assert!(screen.contains("@claude or @codex"), "{screen}");
-    assert!(still_listening(&claude) && still_listening(&codex));
-    ctx.update(&mut app, keys("@@claude @codex bye<enter>"));
-    let printed = listened(claude) + &listened(codex);
-    assert!(!printed.contains("look"), "{printed}");
-}
-
-/// With several agents connected, a message about a thread goes to the one that last wrote in it.
-#[test]
-fn a_message_about_a_thread_goes_to_the_agent_in_it() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
-    let thread = thread_id(&ctx);
-    review_cli_with_input(&ctx.dir, &["reply", &thread, "--agent", "codex"], "hi").unwrap();
-    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude"]);
-    let codex = listen_args_in_background(&ctx.dir, &["--agent", "codex"]);
-    wait_for_listeners(&ctx.dir, 2);
-
-    ctx.update(&mut app, keys("gr/hello<enter>@and this?<enter>"));
-
-    assert!(listened(codex).contains("and this?"));
-    assert!(still_listening(&claude));
-    ctx.update(&mut app, keys("@@claude bye<enter>"));
-    listened(claude);
-}
-
-/// A comment saved with a message that could be for several agents is not saved: the box stays,
-/// for the person to add a mention.
-#[test]
-fn a_comment_box_stays_when_its_message_could_be_for_several_agents() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude"]);
-    let codex = listen_args_in_background(&ctx.dir, &["--agent", "codex"]);
-    wait_for_listeners(&ctx.dir, 2);
-    let mut app = init_app(&mut ctx);
-
-    ctx.update(&mut app, keys("RR/new<enter>ilook @@"));
-
-    let screen = screen_text(&ctx);
-    assert!(screen.contains("@claude or @codex"), "{screen}");
-    assert!(app.screen().threads().unwrap().editor.borrow().is_some());
-    assert!(review_cli(&ctx.dir, &["show"]).find("look").is_none());
-    ctx.update(&mut app, keys("@claude @codex@@"));
-    assert!(app.screen().threads().unwrap().editor.borrow().is_none());
-    listened(claude);
-    listened(codex);
-}
-
-/// `threads comment --message` writes no comment when its message could be for several agents.
-#[test]
-fn threads_comment_writes_nothing_when_its_message_could_be_for_several_agents() {
+fn threads_comment_writes_nothing_when_several_agents_are_listening() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude"]);
@@ -196,13 +111,16 @@ fn threads_comment_writes_nothing_when_its_message_could_be_for_several_agents()
         let error = review_cli_with_input(&ctx.dir, &args, "look")
             .unwrap_err()
             .to_string();
-        assert!(error.contains("@claude or @codex"), "{error}");
+        assert!(error.contains("several agents are listening"), "{error}");
         let shown = review_cli(&ctx.dir, &[&["show"][..], target].concat());
         assert!(!shown.contains("look"), "{shown}");
     }
 
-    let args = ["comment", "--message", "--workspace"];
-    review_cli_with_input(&ctx.dir, &args, "@claude @codex bye").unwrap();
+    choose(&mut ctx, "claude-session claude");
+    let mut app = init_app(&mut ctx);
+    ctx.update(&mut app, keys("RRgg@bye<enter>"));
+    fs::write(ctx.dir.join(".git/chosen"), "codex-session codex").unwrap();
+    ctx.update(&mut app, keys("@bye<enter>"));
     listened(claude);
     listened(codex);
 }
@@ -240,10 +158,8 @@ fn a_threads_top_shows_its_agent() {
 
     ctx.update(&mut app, keys("@bye<enter>"));
     listened(listen);
-    ctx.update(&mut app, keys("@@codex you too<enter>gr"));
-    let top = top(&ctx);
-    assert!(top.contains("claude: working"), "{top}");
-    assert!(top.contains("codex: waiting"), "{top}");
+    ctx.update(&mut app, keys("gr"));
+    assert!(top(&ctx).contains("claude: working"), "{}", top(&ctx));
 }
 
 /// The box a new thread is written in shows the agents connected.
@@ -368,7 +284,8 @@ fn a_killed_listener_stops_showing() {
     }
 }
 
-/// Have the person choose `chosen`, `<session> <agent>`, when asked for a session.
+/// Have the person choose `chosen`, `<session> <agent>`, when asked for a session. Called before
+/// the app starts: after, write `.git/chosen`.
 fn choose(ctx: &mut TestContext, chosen: &str) {
     fs::write(ctx.dir.join(".git/chosen"), chosen).unwrap();
     let general = &mut ctx.config().general;
@@ -417,7 +334,7 @@ fn with_several_agents_listening_the_session_is_chosen() {
     assert!(listened(codex).contains("@claude look"));
     assert!(still_listening(&claude));
     assert_eq!(times_asked(&ctx), 1);
-    choose(&mut ctx, "claude-session claude");
+    fs::write(ctx.dir.join(".git/chosen"), "claude-session claude").unwrap();
     ctx.update(&mut app, keys("@bye<enter>"));
     listened(claude);
 }
@@ -428,6 +345,7 @@ fn with_several_agents_listening_the_session_is_chosen() {
 fn a_threads_messages_go_to_its_session() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
+    choose(&mut ctx, "claude-session claude");
     let mut app = init_app(&mut ctx);
     ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>"));
     let thread = thread_id(&ctx);
@@ -448,7 +366,6 @@ fn a_threads_messages_go_to_its_session() {
     assert!(still_listening(&claude), "claude took codex's message");
     let codex = listen_args_in_background(&ctx.dir, &["--agent", "codex"]);
     assert!(listened(codex).contains("and this?"));
-    choose(&mut ctx, "claude-session claude");
     ctx.update(&mut app, keys("gg@bye<enter>"));
     listened(claude);
 }

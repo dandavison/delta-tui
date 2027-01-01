@@ -322,7 +322,7 @@ impl Op {
             Op::CommentNewline => "Inserting newline",
             Op::CommentSubmitAndMessage => "Saving comment and messaging agent",
             Op::OpenFile => "Opening the file",
-            Op::MessageAgent => "Sending an agent a message",
+            Op::MessageAgent => "Sending a message",
             Op::CancelAgent => "Cancelling the agent",
             Op::RebaseAbort => "Aborting the rebase",
             Op::RebaseContinue => "Continuing the rebase",
@@ -468,7 +468,7 @@ impl Op {
                  or else pick one"
             }
             Op::MessageAgent => {
-                "Send an agent a message about the thread or the review"
+                "Send a message about the thread or the review to its session"
             }
             Op::CancelAgent => {
                 "Stop the agent delta tui started for the thread or review"
@@ -626,7 +626,7 @@ impl Op {
             Op::CommentNewline => "Insert newline",
             Op::CommentSubmitAndMessage => "Save comment and message agent",
             Op::OpenFile => "Open a file",
-            Op::MessageAgent => "Send message to agent (@name)",
+            Op::MessageAgent => "Send message to session",
             Op::CancelAgent => "Cancel running agent",
             Op::RebaseAbort => "abort",
             Op::RebaseContinue => "continue",

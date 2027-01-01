@@ -210,10 +210,10 @@ views = {}
 #       agent-prompt = walkthrough @~/prompts/walkthrough.md
 agent_prompts = {}
 
-# Coding agents, by name, that delta tui sends a message to (`@`, or `@@` in the
-# comment box) when no agent is listening for it, or when the message mentions the
-# agent, as `@claude`. It goes to a session you choose (see `choose_session`), and
-# later messages in the thread go to the same one. A session open in a terminal is
+# Coding agents, by name, whose sessions delta tui sends messages to (`@`, or `@@` in
+# the comment box). Each thread has one session: you choose it when you send its
+# first message (see `choose_session`), from these agents' sessions and those of
+# agents listening, and later messages in the thread go to it. A session open in a terminal is
 # sent it there; otherwise the agent is started to answer it, works in this
 # repository whatever directory the session was started in, and is stopped by
 # `ctrl+c`, or if delta tui quits. In git config:
@@ -234,8 +234,8 @@ agent_prompts = {}
 agents = {}
 
 # Where you choose the session a message is sent to: a pipeline app, by its name,
-# which opens over the screen. The default lists the sessions of your agents, and a
-# new one of each. It can be followed by others, as `projects | sessions-in`: they
+# which opens over the screen. The default lists the agents listening, a new session
+# of each of your agents, and their sessions. It can be followed by others, as `projects | sessions-in`: they
 # open one after another, each listing for what is chosen in the one before, and
 # closing one goes back to that. It can be followed by a command from `commands`, as
 # `projects | session-of`, which turns what is chosen, its `{chosen}`, into what it

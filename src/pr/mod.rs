@@ -446,7 +446,7 @@ pub(crate) mod cli {
                             ));
                         }
                         if *message {
-                            ws.messages().check_can_ask(&body, None)?;
+                            ws.messages().listener_for(None)?;
                         }
                         let written = if let Some((oid, patch_id, subject)) = commit_meta {
                             ws.add_commit_comment(&oid, &patch_id, &subject, &body)?
@@ -465,14 +465,14 @@ pub(crate) mod cli {
                             }
                         };
                         if *message {
-                            ws.messages().ask_to_respond(&written.thread, &body, None)?;
+                            ws.messages().ask_to_respond(&written.thread, None)?;
                         }
                         Ok(())
                     }
                     CliTarget::Pr(pr) => {
                         let pr = with_bucket(*pr, *local || (*message && !*draft), *draft);
                         if *message {
-                            pr.messages().check_can_ask(&body, None)?;
+                            pr.messages().listener_for(None)?;
                         }
                         if *pr_body {
                             if *draft {
@@ -488,11 +488,8 @@ pub(crate) mod cli {
                             }
                             let written = pr.start_pr_body_thread(*line, &body)?;
                             if *message {
-                                pr.messages().ask_to_respond(
-                                    &written.thread,
-                                    &body,
-                                    Some(pr.version()?),
-                                )?;
+                                pr.messages()
+                                    .ask_to_respond(&written.thread, Some(pr.version()?))?;
                             }
                             return Ok(());
                         }
@@ -521,11 +518,8 @@ pub(crate) mod cli {
                             }
                         };
                         if *message {
-                            pr.messages().ask_to_respond(
-                                &written.thread,
-                                &body,
-                                Some(pr.version()?),
-                            )?;
+                            pr.messages()
+                                .ask_to_respond(&written.thread, Some(pr.version()?))?;
                         }
                         Ok(())
                     }
@@ -570,7 +564,7 @@ pub(crate) mod cli {
                     return target.messages().answer(&body, agent.as_deref());
                 };
                 if *message {
-                    target.messages().check_can_ask(&body, Some(thread))?;
+                    target.messages().listener_for(Some(thread))?;
                 }
                 let written = match target {
                     CliTarget::Workspace(ws) => {
@@ -582,7 +576,7 @@ pub(crate) mod cli {
                         }
                         let written = ws.add_reply(thread, &body)?;
                         if *message {
-                            ws.messages().ask_to_respond(thread, &body, None)?;
+                            ws.messages().ask_to_respond(thread, None)?;
                         }
                         written
                     }
@@ -590,8 +584,7 @@ pub(crate) mod cli {
                         let pr = with_bucket(*pr, *local || (*message && !*draft), *draft);
                         let written = pr.add_reply(thread, &body)?;
                         if *message {
-                            pr.messages()
-                                .ask_to_respond(thread, &body, Some(pr.version()?))?;
+                            pr.messages().ask_to_respond(thread, Some(pr.version()?))?;
                         }
                         written
                     }
@@ -726,6 +719,18 @@ pub(crate) mod cli {
                 head,
                 base,
             } => {
+                // An agent listens as a session, which the person chooses as they choose others.
+                let session = agent_session.clone().or_else(|| {
+                    let id = crate::open_session::of_this_process()?;
+                    Some(crate::threads::acp::recorded_found(&id))
+                });
+                let Some(session) = session else {
+                    return Err(Error::Threads(
+                        "Couldn't listen: delta can't tell which agent session you are. Give its \
+                         id with --agent-session"
+                            .to_owned(),
+                    ));
+                };
                 let mut _listener = None;
                 let targets: Vec<CliTarget> = if let Some(dir) = root {
                     vec![CliTarget::Workspace(Box::new(WorkspaceThreads::new(
@@ -740,7 +745,7 @@ pub(crate) mod cli {
                             &head_branch,
                             Some(head_branch.clone()),
                             agent.clone(),
-                            session(agent, agent_session),
+                            Some(session.clone()),
                         )?);
                     }
                     vec![CliTarget::Workspace(Box::new(WorkspaceThreads::for_repo(
@@ -766,7 +771,7 @@ pub(crate) mod cli {
                             &head_branch,
                             base.clone(),
                             agent.clone(),
-                            session(agent, agent_session),
+                            Some(session.clone()),
                         )?);
                     }
                     if head.is_some() || base.is_some() {

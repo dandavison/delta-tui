@@ -9,8 +9,8 @@ use std::{collections::BTreeMap, io::Write, path::Path};
 const TITLE: usize = 50;
 const DIR: usize = 36;
 
-/// Print a row for a new session of each of `agents`, by name with its command, then for each
-/// session they have, as a line of JSON: `session` is its id, or `new`, and `agent` the agent's
+/// Print a row for each agent listening, then a new session of each of `agents`, by name with its
+/// command, then each session they have, as a line of JSON: `session` is its id, or `new`, and `agent` the agent's
 /// name; `title`, `dir` and `open`, whether a program has it open, are for other programs. Those in
 /// `dir` come first, and then the latest.
 ///
@@ -20,6 +20,19 @@ pub(crate) fn print(
     dir: &Path,
     out: &mut dyn Write,
 ) -> std::io::Result<()> {
+    for listener in listeners(dir) {
+        let name = listener.agent.as_deref().unwrap_or(super::agents::UNNAMED);
+        let recorded = listener.session.as_deref().unwrap_or_default();
+        let session = acp::id_recorded(recorded).unwrap_or(recorded);
+        let row = json!({
+            "display": format!("{name} listening"),
+            "id": format!("{name} {session}"),
+            "session": session,
+            "agent": name,
+            "listening": true,
+        });
+        writeln!(out, "{row}")?;
+    }
     for agent in agents.keys() {
         let row = json!({
             "display": format!("New {agent} session"),
@@ -99,4 +112,15 @@ pub(crate) fn print(
         writeln!(out, "{row}")?;
     }
     out.flush()
+}
+
+/// The agents listening in the branch of the repository `dir` is in, if it is on one.
+fn listeners(dir: &Path) -> Vec<crate::pr::local::Listener> {
+    let Ok(repo) = git2::Repository::discover(dir) else {
+        return vec![];
+    };
+    let Ok(branch) = crate::pr::local::current_branch(&repo) else {
+        return vec![];
+    };
+    crate::pr::local::active_listeners(repo.commondir(), &branch, None).unwrap_or_default()
 }

@@ -575,6 +575,14 @@ pub(super) fn show_json(dir: &std::path::Path, args: &[&str]) -> serde_json::Val
     crate::pr::cli::threads_json(args, git2::Repository::open(dir).ok(), Arc::new(github)).unwrap()
 }
 
+/// Have the person choose the session `.git/chosen` says, `<session> <agent>`, when asked.
+pub(super) fn choose_as_written(ctx: &mut TestContext) {
+    let general = &mut ctx.config().general;
+    let pick = "cat .git/chosen".to_owned();
+    general.commands.insert("pick-as-written".to_owned(), pick);
+    general.choose_session = "pick-as-written".to_owned();
+}
+
 /// What `gitu threads/pr <args>` prints, run in `dir` with `input` on stdin and `github` as GitHub.
 /// A `listen` that doesn't say which session it is, as delta can't find it in tests, is of
 /// `<agent>-session`.
@@ -584,17 +592,22 @@ fn review_cli_with_github(
     input: &str,
     github: Arc<FakeGitHub>,
 ) -> Result<String, crate::error::Error> {
-    let mut args: Vec<&str> = args.to_vec();
-    let session;
-    if args.first() == Some(&"listen") && !args.contains(&"--agent-session") {
-        let agent = args
-            .iter()
-            .position(|a| *a == "--agent")
-            .map(|i| args[i + 1]);
-        session = format!("{}-session", agent.unwrap_or("agent"));
-        args.extend(["--agent-session", &session]);
-    }
+    let args = as_a_session(args);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     review_cli_as_given(dir, &args, input, github)
+}
+
+/// `args`, of a `threads` command, with those of `listen` saying which session it is, if they don't,
+/// as delta can't find it in tests: `<agent>-session`.
+pub(super) fn as_a_session(args: &[&str]) -> Vec<String> {
+    let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let listens = args.first().map(String::as_str) == Some("listen");
+    if listens && !args.iter().any(|arg| arg == "--agent-session") {
+        let agent = args.iter().position(|arg| arg == "--agent");
+        let agent = agent.map_or("agent".to_owned(), |i| args[i + 1].clone());
+        args.extend(["--agent-session".to_owned(), format!("{agent}-session")]);
+    }
+    args
 }
 
 /// What `gitu threads/pr <args>` prints, exactly as given.
@@ -5228,6 +5241,7 @@ fn pr_summary_shows_unnamed_and_multiple_listening_agents() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
 
+    choose_as_written(&mut ctx);
     let unnamed = listen_args_in_background(&ctx.dir, &[]);
     wait_for_listeners(&ctx.dir, 1);
     let mut app = init_app(&mut ctx);
@@ -5249,7 +5263,10 @@ fn pr_summary_shows_unnamed_and_multiple_listening_agents() {
     assert!(screen.contains("· listening: claude, codex"), "{screen}");
 
     // Wake both listeners so threads exit cleanly.
-    ctx.update(&mut app, keys("gg@@claude @codex bye<enter>"));
+    fs::write(ctx.dir.join(".git/chosen"), "codex-session codex").unwrap();
+    ctx.update(&mut app, keys("gg@bye<enter>"));
+    fs::write(ctx.dir.join(".git/chosen"), "claude-session claude").unwrap();
+    ctx.update(&mut app, keys("@bye<enter>"));
     listened(codex);
     listened(claude);
     wait_for_listeners(&ctx.dir, 0);
@@ -5331,6 +5348,7 @@ fn status_view_shows_connected_agents_section_with_details_and_session() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_session_command(&mut ctx);
+    choose_as_written(&mut ctx);
 
     let branch_listener =
         listen_args_in_background(&ctx.dir, &["--agent", "claude", "--agent-session", "%7"]);
@@ -5354,7 +5372,10 @@ fn status_view_shows_connected_agents_section_with_details_and_session() {
     assert_eq!(session, "%7\n");
 
     // Wake both listeners, answer, and verify the section disappears.
-    ctx.update(&mut app, keys(".lines<enter>@@claude @codex wake<enter>"));
+    fs::write(ctx.dir.join(".git/chosen"), "codex-session codex").unwrap();
+    ctx.update(&mut app, keys(".lines<enter>@wake<enter>"));
+    fs::write(ctx.dir.join(".git/chosen"), "%7 claude").unwrap();
+    ctx.update(&mut app, keys("@wake<enter>"));
     listened(branch_listener);
     listened(files_listener);
     wait_for_listeners(&ctx.dir, 0);

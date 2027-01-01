@@ -582,11 +582,12 @@ pub enum ThreadsCommand {
     /// exit. Each message is printed once, to the agent it is for.
     Listen {
         /// The name of the agent listening, which no other agent listening here can have. delta tui
-        /// shows it, and `@<name>` in a message sends it to this agent.
+        /// shows it.
         #[clap(long)]
         agent: Option<String>,
-        /// Where the agent runs, such as its tmux pane.
-        #[clap(long, requires = "agent")]
+        /// The id of the agent session you are, which the person chooses to send you a message.
+        /// Needed where delta can't find it, as it does for Claude Code, Antigravity and Codex.
+        #[clap(long)]
         agent_session: Option<String>,
         /// Listen only to the current git worktree's workspace threads.
         #[clap(long, conflicts_with_all = ["root", "head", "base"])]
