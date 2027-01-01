@@ -799,7 +799,7 @@ fn a_piped_log_with_commit_records_is_navigable() {
         item.data
     );
     assert!(Op::Show.action(&item.data, screen).is_some());
-    assert!(Op::CopyHash.action(&item.data, screen).is_some());
+    assert!(Op::Copy.action(&item.data, screen).is_some());
 }
 
 /// A renderer names the commit as git printed it, and most log formats print

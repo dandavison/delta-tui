@@ -38,15 +38,6 @@ use line::{Line, Parsed};
 use list::{Kind, List};
 use open::Chooser;
 
-/// `command` with each `{name}` in it filled in from `fields`, quoted for the shell, or the name
-/// of one that `fields` lacks.
-pub(crate) fn fill(
-    command: &str,
-    fields: &std::collections::HashMap<String, String>,
-) -> Result<String, String> {
-    config::fill(command, fields, true)
-}
-
 pub(crate) use open::{
     Choice, Chosen, Given, choose, open_app, pipeline_app_screen, screen_to_choose_in,
 };

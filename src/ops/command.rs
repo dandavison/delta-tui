@@ -266,11 +266,15 @@ fn values_or_say_why(
 
 /// The session of the connected agent or review thread under the cursor.
 fn session_of(app: &App, target: &ItemData) -> Option<String> {
-    if let ItemData::ConnectedAgent { session } = target {
-        return session.clone();
-    }
-    let (thread_id, _) = crate::ops::pr::comment_of(target)?;
-    app.screen().threads()?.session(&thread_id)
+    let session = match target {
+        ItemData::ConnectedAgent { session } => session.clone()?,
+        _ => {
+            let (thread_id, _) = crate::ops::pr::comment_of(target)?;
+            app.screen().threads()?.session(&thread_id)?
+        }
+    };
+    let id = crate::threads::acp::id_recorded(&session).map(str::to_owned);
+    Some(id.unwrap_or(session))
 }
 
 fn commit_of(target: &ItemData) -> Option<String> {

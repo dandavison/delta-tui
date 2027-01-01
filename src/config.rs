@@ -178,11 +178,6 @@ pub struct GeneralConfig {
     pub editor: Option<String>,
     pub alt_editor: Option<String>,
 
-    /// A shell command that `@` sends a message to an agent with, in place of leaving it for
-    /// `delta tui review listen`: the message is on its stdin, as `listen` would print it, and
-    /// `{branch}` is filled in with the PR's branch.
-    #[serde(default)]
-    pub send_message_command: Option<String>,
     /// A shell command run in the background whenever the user opens a file in the file view from
     /// within delta tui, as a pipeline app's enter and `.` do. Neither a pipeline app's preview nor
     /// `delta tui <file>`, which scripts and agents run, runs it. `{location}` is filled in,
@@ -195,14 +190,10 @@ pub struct GeneralConfig {
     #[serde(default)]
     pub agents: BTreeMap<String, String>,
     /// The pipeline app or command, by its name, in which the person chooses the session an agent
-    /// starts from, in place of typing its id: it gives the session's id and its agent's name. Or
+    /// answers in: it gives the session's id and its agent's name. Or
     /// a pipeline app, and what comes after it, with `|` between them (see [`chooser`]).
     #[serde(default)]
-    pub choose_session: Option<String>,
-    /// A shell command that sends its stdin to an agent's session that is open elsewhere, as in a
-    /// terminal, and writes its progress and reply as `send_message_command` does.
-    #[serde(default)]
-    pub live_session_command: Option<String>,
+    pub choose_session: String,
     /// Named prompts for agents, offered by `@@` and bindable via `feature-key`. A value starting
     /// with `@` reads the prompt from that file path at send time.
     #[serde(default)]
@@ -1004,9 +995,7 @@ fn build(file: Figment, git: Figment) -> Res<Config> {
     );
     let picker_bindings = PickerBindings::from_config(bindings_config.picker, &mut binding_errors);
     binding_errors.extend(crate::pipeline_app::config::apps(&general.apps).1);
-    if let Some(value) = &general.choose_session
-        && let Err(wrong) = chooser(&general, value)
-    {
+    if let Err(wrong) = chooser(&general, &general.choose_session) {
         binding_errors.push(wrong);
     }
     // Command models are delta tui's own: none is read from the user's config.

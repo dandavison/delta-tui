@@ -5,6 +5,9 @@ pub(crate) mod acp;
 pub(crate) mod agents;
 pub(crate) mod db;
 pub(crate) mod messages;
+pub(crate) mod send;
+pub(crate) mod session_names;
+pub(crate) mod sessions;
 pub(crate) mod store;
 pub(crate) mod workspace;
 
@@ -354,12 +357,13 @@ pub(crate) fn agent_notes(
             let name = name.unwrap_or(agents::UNNAMED);
             let active =
                 progress_on(thread, message).map_or(message.since, |comment| comment.created_at);
-            if now - active < agents::SEEN_FOR {
-                format!("{name}: working")
+            let doing = if now - active < agents::SEEN_FOR {
+                "working".to_owned()
             } else {
                 let ago = chrono_humanize::HumanTime::from(active - now);
-                format!("{name}: last seen {ago}")
-            }
+                format!("last seen {ago}")
+            };
+            format!("{name}: {doing}")
         } else if let Some(name) = name {
             format!("{name}: waiting")
         } else if connected.iter().any(|agent| agent.listening) {
@@ -378,6 +382,29 @@ pub(crate) fn agent_notes(
         notes.push(format!("{name}: listening"));
     }
     notes
+}
+
+/// What the session the comment at `at` of `thread` is from is called, and its directory, if
+/// the agent's comment before it is not from the same one.
+pub(crate) fn session_note(thread: &Thread, at: usize) -> Option<String> {
+    let comment = &thread.comments[at];
+    let agent = comment.agent.as_deref()?;
+    let id = |comment: &Comment| {
+        comment
+            .session
+            .as_deref()
+            .and_then(acp::id_recorded)
+            .map(str::to_owned)
+    };
+    let before = thread.comments[..at]
+        .iter()
+        .rev()
+        .find(|c| c.agent.is_some());
+    if before.is_some_and(|before| id(before) == id(comment)) {
+        return None;
+    }
+    let name = session_names::name(agent, comment.session.as_deref())?;
+    Some(format!("{}, {}", name.title, name.dir))
 }
 
 /// Whether `comment` is by an agent the message could be for.
@@ -400,7 +427,7 @@ pub(crate) struct Working {
     /// When the agent started (`delivered_at`), or when it was queued (`created_at`) if not yet
     /// delivered.
     pub since: chrono::DateTime<chrono::FixedOffset>,
-    /// Whether an agent has picked up the message (`listen` printed it or `send-message-command`
+    /// Whether an agent has picked up the message (`listen` printed it, or it
     /// delivered it).
     pub delivered: bool,
     /// Short label for the task (e.g. `"walkthrough"`), if sent from a named prompt or progress
@@ -428,6 +455,8 @@ pub(crate) struct CommentEditor {
     pub original: String,
     /// The columns its text was last wrapped to, which moving up and down goes by.
     pub width: usize,
+    /// For a reply, where a message sent with it goes, if that is known before it is sent.
+    pub to: Option<String>,
     /// The row the box was opened from, which closing it without saving goes back to.
     pub origin: crate::items::ItemId,
 }

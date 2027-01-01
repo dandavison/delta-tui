@@ -31,6 +31,9 @@ fn review_cli_with_github(
     github: Arc<FakeGitHub>,
 ) -> Result<String, crate::error::Error> {
     use clap::Parser;
+    let args = super::local_pr::as_a_session(args);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let args = args.as_slice();
     let is_pr_sub = matches!(
         args.first().copied(),
         Some("sync" | "fetch" | "move" | "walkthrough" | "progress")
@@ -1319,7 +1322,7 @@ fn review_menu_hides_walkthrough_when_none_exists() {
 }
 
 #[test]
-fn help_in_review_hints_at_agent_mentions_and_prompt_picker() {
+fn help_in_review_hints_at_sending_messages_and_prompt_picker() {
     let mut ctx = setup_clone!();
     local_pr::setup(&mut ctx);
 
@@ -1328,7 +1331,7 @@ fn help_in_review_hints_at_agent_mentions_and_prompt_picker() {
     ctx.update(&mut app, keys("RR?"));
     let help = ctx.redact_buffer();
     assert!(
-        help.contains("Send message to agent (@name)"),
+        help.contains("Send message to session"),
         "expected @ hint in ? help:\n{help}"
     );
     assert!(

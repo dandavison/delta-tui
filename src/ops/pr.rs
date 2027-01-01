@@ -24,7 +24,7 @@ use crate::{
     text_area::{Outcome, TextArea},
     threads::{
         acp::Session,
-        messages::{Recipient, Route},
+        messages::{Destination, RESPOND, Recipient},
     },
 };
 use crossterm::event::KeyEvent;
@@ -1159,15 +1159,14 @@ fn resolve_prompt_template(template: &str, workdir: &std::path::Path) -> Res<Str
     })
 }
 
-/// A running `send-message-command`, or agent delta tui started, tracked by [`App`], with the
-/// threads its message was sent from.
+/// A message to an agent delta tui started, which is running, with the threads it was sent from.
 pub(crate) struct RunningMessage {
     pub(crate) threads: Rc<OpenThreads>,
     pub(crate) message: crate::threads::messages::StartedMessage,
 }
 
 /// Record what those running have written, in their threads, and show
-/// what went wrong. When `wait` is true (synchronous tests), blocks until every running command
+/// what went wrong. When `wait` is true (synchronous tests), blocks until every agent
 /// exits, and returns the first error.
 pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
     use std::sync::mpsc::TryRecvError;
@@ -1183,9 +1182,9 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
         let mut changed = false;
         while !exited {
             let next = if wait {
-                item.message.spawned.events.recv().ok()
+                item.message.agent.events.recv().ok()
             } else {
-                match item.message.spawned.events.try_recv() {
+                match item.message.agent.events.try_recv() {
                     Ok(event) => Some(event),
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => None,
@@ -1204,7 +1203,10 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
         if changed && !changed_threads.iter().any(|t| Rc::ptr_eq(t, &item.threads)) {
             changed_threads.push(Rc::clone(&item.threads));
         }
-        if !exited {
+        if exited {
+            // A turn can give a session its title, or another.
+            crate::threads::session_names::ask_again(item.message.session.as_deref());
+        } else {
             still_running.push(item);
         }
     }
@@ -1230,182 +1232,158 @@ pub(crate) fn poll_running_messages(app: &mut App, wait: bool) -> Res<()> {
     }
 }
 
-/// How to send `body`, about `thread` if given: with `send-message-command`, if it is set, or else
-/// to agents, asking what session to start an agent from if the thread has none. None if the
-/// person chooses none.
-fn message_route(
+/// The session to send a message about `thread`, or the whole target, to: the thread's, or else the
+/// one the person chooses. None if they choose none.
+fn recipient(
     app: &mut App,
     term: &mut Term,
     threads: &OpenThreads,
-    body: &str,
     thread: Option<&str>,
-) -> Res<Option<Route>> {
-    if let Some(command) = app.state.config.general.send_message_command.clone() {
-        return Ok(Some(Route::Command(command)));
+) -> Res<Option<Recipient>> {
+    let agents = app.state.config.general.agents.clone();
+    if let Destination::Known(recipient) = threads.of.messages().destination(thread, &agents)? {
+        return Ok(Some(recipient));
     }
+    if let Some(recipient) = at_work_in(app, thread, &agents)? {
+        return Ok(Some(recipient));
+    }
+    let chooser = app.state.config.general.choose_session.clone();
+    let Some(answer) = app.choose_in(term, &chooser)? else {
+        return Ok(None);
+    };
+    let listeners = threads.of.messages().listeners()?;
+    session_chosen(&answer, &agents, &listeners).map(Some)
+}
+
+/// Ask again what is known of the session of the thread being replied in.
+fn ask_session_again(threads: &OpenThreads) {
+    if let Some(EditorTarget::Reply { thread_id }) = threads
+        .editor
+        .borrow()
+        .as_ref()
+        .map(|editor| &editor.target)
+    {
+        let session = threads.session(thread_id);
+        if session.is_some() {
+            crate::threads::session_names::ask_again(session.as_deref());
+        }
+    }
+}
+
+/// Have the box a reply is written in, if one is open, say where a message sent with it goes: the
+/// session, and the directory it works in, which is its own if it is open in another program, and
+/// otherwise the one it is started in to answer.
+pub(crate) fn say_where_reply_goes(app: &App, threads: &OpenThreads) {
+    let mut editor = threads.editor.borrow_mut();
+    let Some(editor) = editor.as_mut() else {
+        return;
+    };
+    let EditorTarget::Reply { thread_id } = &editor.target else {
+        return;
+    };
     let agents = &app.state.config.general.agents;
-    let mut recipients = threads.of.messages().recipients(body, thread, agents)?;
-    for recipient in &mut recipients {
-        let Recipient::Started { name, session, .. } = recipient else {
-            continue;
-        };
-        // Another delta tui's agents are not known here.
-        while let Some(message) = app
-            .state
-            .running_messages
-            .iter()
-            .map(|running| &running.message)
-            .find(|message| {
-                let same_thread = thread.is_some()
-                    && message.thread_id.as_deref() == thread
-                    && message.agent.as_ref() == Some(name);
-                let recorded = session.as_ref().and_then(Session::recorded);
-                let same_session = recorded.is_some() && message.session == recorded;
-                same_thread || same_session
+    let destination = threads.of.messages().destination(Some(thread_id), agents);
+    editor.to = match &destination {
+        Ok(Destination::Known(Recipient::Listener(Some(name)))) => Some(format!("to {name}")),
+        Ok(Destination::Known(Recipient::Started { name, session, .. })) => {
+            let known = crate::threads::session_names::name(name, session.recorded().as_deref());
+            let here = || crate::threads::session_names::short_dir(threads.dir());
+            Some(match known {
+                Some(known) if known.open => {
+                    format!("to session open in {}: {}", known.dir, known.title)
+                }
+                Some(known) => format!("to session in {}: {}", here(), known.title),
+                None => format!("to {name}"),
             })
-        {
-            if !message.replied {
-                return Err(Error::Threads(format!(
-                    "Couldn't send the message: {name} is still working on the last one. Wait for \
-                     its answer, or stop it with ctrl+c"
-                )));
-            }
-            // It is exiting, which it is given a few seconds to do.
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            poll_running_messages(app, false)?;
         }
-    }
-    let live = app.state.config.general.live_session_command.clone();
-    let mut resolved = vec![];
-    for recipient in recipients {
-        let Some(recipient) = with_session(app, term, recipient)? else {
-            return Ok(None);
-        };
-        resolved.push(with_live_command(recipient, live.as_deref())?);
-    }
-    Ok(Some(Route::Agents(resolved)))
+        // It is asked, or refused, when it is sent.
+        _ => None,
+    };
 }
 
-/// `recipient` with the session to start it from, asked for if it has none, which says which agent
-/// to start where it may be any of several. None if the person chooses none.
-fn with_session(app: &mut App, term: &mut Term, recipient: Recipient) -> Res<Option<Recipient>> {
-    let agents: BTreeMap<String, String> = match &recipient {
-        Recipient::Started {
-            name,
-            command,
-            session: None,
-        } => [(name.clone(), command.clone())].into(),
-        Recipient::OneOf(agents) => agents.clone(),
-        _ => return Ok(Some(recipient)),
-    };
-    if let Some(name) = app.state.config.general.choose_session.clone() {
-        return match app.choose_in(term, &name)? {
-            Some(answer) => session_chosen(&answer, &agents).map(Some),
-            None => Ok(None),
-        };
-    }
-    let names: Vec<&str> = agents.keys().map(String::as_str).collect();
-    let [name] = names[..] else {
-        return Err(crate::threads::messages::which_agent(names));
-    };
-    let answer = app.prompt(
-        term,
-        &PromptParams {
-            prompt: format!("Start {name} from session").into(),
-            create_default_value: Box::new(|_| Some(NEW_SESSION.to_owned())),
-            ..Default::default()
-        },
-    )?;
-    session_chosen(&answer, &agents).map(Some)
-}
-
-/// `recipient`, to be sent the message with `live-session-command`, `command`, if its session is
-/// open elsewhere.
-fn with_live_command(recipient: Recipient, command: Option<&str>) -> Res<Recipient> {
-    let Recipient::Started {
-        name,
-        session: Some(Session::Live(id)),
-        ..
-    } = recipient
+/// The one of `agents` that is at work on a message in `thread`, in its session, though it has not
+/// written in the thread yet.
+fn at_work_in(
+    app: &App,
+    thread: Option<&str>,
+    agents: &BTreeMap<String, String>,
+) -> Res<Option<Recipient>> {
+    let running = app.state.running_messages.iter().rev();
+    let Some((message, command)) = running
+        .map(|running| &running.message)
+        .filter(|message| thread.is_some() && message.thread_id.as_deref() == thread)
+        .find_map(|message| Some((message, agents.get(&message.to)?)))
     else {
-        return Ok(recipient);
+        return Ok(None);
     };
-    let error = |why: &str| Error::Threads(format!("Couldn't send the message: {why}"));
-    let command = command.ok_or_else(|| {
-        error("its session is open elsewhere: set live-session-command to send to it")
-    })?;
-    let fields = [("agent", &name), ("session", &id)]
-        .map(|(field, value)| (field.to_owned(), value.clone()))
-        .into();
-    crate::template::placeholders_outside_quotes(command, |_| true).map_err(|field| {
-        error(&format!(
-            "live-session-command has {{{field}}} inside quotes: put it outside them"
-        ))
-    })?;
-    let command = crate::pipeline_app::fill(command, &fields).map_err(|field| {
-        error(&format!(
-            "live-session-command has {{{field}}}, which is not {{agent}} or {{session}}"
-        ))
-    })?;
-    Ok(Recipient::Started {
-        name,
-        command,
-        session: Some(Session::Live(id)),
-    })
+    let name = message.to.clone();
+    match message.session.as_deref().and_then(Session::of_comment) {
+        Some(session) => Ok(Some(Recipient::Started {
+            name,
+            command: command.clone(),
+            session,
+        })),
+        None => Err(Error::Threads(format!(
+            "Couldn't send: {name} is still starting. Try again in a moment"
+        ))),
+    }
 }
 
-/// The agent to start, of `agents`, as `answer` says: a session's id or `new`, then the agent's
-/// name, which is needed only if there are several, then `live` to send to the session itself.
-fn session_chosen(answer: &str, agents: &BTreeMap<String, String>) -> Res<Recipient> {
-    let error = |why: String| Err(Error::Threads(format!("Couldn't start an agent: {why}")));
-    let mut words = answer.split_whitespace();
-    let (session, name, live) = match (words.next(), words.next(), words.next(), words.next()) {
-        (Some(session), name, None, None) => (session, name, false),
-        (Some(session), name, Some("live"), None) if session != NEW_SESSION => {
-            (session, name, true)
-        }
+/// The session `answer` says: a session's id or `new`, then its agent's name, which is needed only if
+/// there is one agent. A session an agent of `listeners` listens in is left for it; any other is one
+/// of `agents`, by name with their commands, that delta tui starts.
+fn session_chosen(
+    answer: &str,
+    agents: &BTreeMap<String, String>,
+    listeners: &[crate::pr::local::Listener],
+) -> Res<Recipient> {
+    let error = |why: String| Err(Error::Threads(format!("Couldn't send: {why}")));
+    let words: Vec<&str> = answer.split_whitespace().collect();
+    let session = match words[..] {
+        [NEW_SESSION] | [NEW_SESSION, _] => Session::New,
+        [id] | [id, _] => Session::Chosen(id.to_owned()),
         _ => return error(format!("'{answer}' is not a session")),
     };
-    let name = match name {
-        Some(name) => name,
+    let id = words[0];
+    if let Some(listener) = listeners.iter().find(|listener| {
+        let session = listener.session.as_deref().unwrap_or_default();
+        crate::threads::acp::id_recorded(session).unwrap_or(session) == id
+    }) {
+        let name = listener
+            .agent
+            .as_deref()
+            .unwrap_or(crate::threads::agents::UNNAMED);
+        return Ok(Recipient::Listener(Some(name.to_owned())));
+    }
+    let name = match words.get(1) {
+        Some(name) => *name,
         None if agents.len() == 1 => agents.keys().next().expect("there is one"),
         None => {
             return error(
-                "choose-session has to give the agent's name after the session's id".to_owned(),
+                "choose-session has to print the agent's name after the session's id".to_owned(),
             );
         }
     };
     let Some(command) = agents.get(name) else {
-        let names: Vec<&str> = agents.keys().map(String::as_str).collect();
-        return error(match names[..] {
-            [only] => format!("session {session} is {name}'s, and the message is for {only}"),
-            _ => format!(
-                "session {session} is {name}'s, and {name} isn't one of {}",
-                names.join(", ")
-            ),
-        });
+        return error(format!("{name} isn't one of your agents or listening"));
     };
     Ok(Recipient::Started {
         name: name.to_owned(),
         command: command.clone(),
-        session: Some(match session {
-            NEW_SESSION => Session::New,
-            id if live => Session::Live(id.to_owned()),
-            id => Session::CopyOf(id.to_owned()),
-        }),
+        session,
     })
 }
 
-/// What an agent is started from if no session is given.
+/// What is given in place of a session's id for a new session.
 const NEW_SESSION: &str = "new";
 
-/// Send `body` to an agent for `threads` (whether workspace files or a local PR), by `route`.
+/// Send `body` to `recipient` for `threads` (whether workspace files or a local PR).
 fn send_message(
     app: &mut App,
     threads: &Rc<OpenThreads>,
     body: &str,
     thread: Option<&str>,
-    route: Route,
+    recipient: Recipient,
     label: Option<&str>,
 ) -> Res<()> {
     let version = match threads.pr() {
@@ -1422,12 +1400,13 @@ fn send_message(
         .iter()
         .find(|t| Some(t.id.as_str()) == thread)
         .and_then(|t| Some(t.line?.1));
-    let started = threads
-        .of
-        .messages()
-        .send(body, thread, version, line, route, label, || {
-            threads.of.threads_markdown(version, thread)
-        })?;
+    let started =
+        threads
+            .of
+            .messages()
+            .send(body, thread, version, line, recipient, label, || {
+                threads.of.threads_markdown(version, thread)
+            })?;
     if let Ok(working) = threads.of.messages().working() {
         *threads.working.borrow_mut() = working;
     }
@@ -1528,10 +1507,17 @@ pub(crate) fn send_named_prompt(app: &mut App, term: &mut Term, name: &str) -> R
     else {
         return Ok(());
     };
-    let Some(route) = message_route(app, term, &threads, &body, thread.as_deref())? else {
+    let Some(recipient) = recipient(app, term, &threads, thread.as_deref())? else {
         return Ok(());
     };
-    send_message(app, &threads, &body, thread.as_deref(), route, Some(name))?;
+    send_message(
+        app,
+        &threads,
+        &body,
+        thread.as_deref(),
+        recipient,
+        Some(name),
+    )?;
     app.screen_mut().redecorate();
     app.display_info("Message sent");
     Ok(())
@@ -1555,93 +1541,8 @@ fn pick_and_send_prompt(app: &mut App, term: &mut Term) -> Res<()> {
     )
 }
 
-/// The names of the agents a message can mention: those connected, and those delta tui can start.
-fn agent_names(app: &App, threads: &OpenThreads) -> Vec<String> {
-    let mut names: Vec<String> = threads
-        .of
-        .messages()
-        .connected()
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|agent| agent.name)
-        .chain(app.state.config.general.agents.keys().cloned())
-        .collect();
-    names.sort();
-    names.dedup();
-    names
-}
-
-/// If the cursor in `value` (at char index `cursor`) is at the end of an `@<prefix>` token
-/// (where `@` is at the start of `value` or preceded by whitespace), return `(at_byte, cursor_byte,
-/// prefix)`.
-fn mention_prefix_at_cursor(value: &str, cursor: usize) -> Option<(usize, usize, &str)> {
-    let cursor_byte = value
-        .char_indices()
-        .nth(cursor)
-        .map_or(value.len(), |(b, _)| b);
-    let before = &value[..cursor_byte];
-    let at_byte = before.rfind('@')?;
-    if at_byte > 0 && !before.as_bytes()[at_byte - 1].is_ascii_whitespace() {
-        return None;
-    }
-    let prefix = &before[at_byte + 1..];
-    if !prefix
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
-    {
-        return None;
-    }
-    Some((at_byte, cursor_byte, prefix))
-}
-
-/// Update `app.state.prompt.data.completions` for any `@<prefix>` at the cursor.
-fn update_mention_completions(app: &mut App, agents: &[String]) {
-    let matches = mention_prefix_at_cursor(
-        &app.state.prompt.state.value,
-        app.state.prompt.state.position(),
-    )
-    .map(|(_, _, prefix)| {
-        let lower = prefix.to_ascii_lowercase();
-        agents
-            .iter()
-            .filter(|name| name.to_ascii_lowercase().starts_with(&lower))
-            .map(|name| format!("@{name}"))
-            .collect::<Vec<_>>()
-    })
-    .unwrap_or_default();
-    if let Some(data) = app.state.prompt.data.as_mut() {
-        data.completions = matches;
-        data.completion_index = 0;
-    }
-}
-
-/// Confirmation text after sending an agent message, naming recipients when directed.
-fn sent_confirmation(body: &str) -> String {
-    let mentions = crate::threads::messages::parse_mentions(body);
-    if mentions.is_empty() {
-        "Message sent".to_owned()
-    } else {
-        let recipients = mentions
-            .iter()
-            .map(|m| format!("@{m}"))
-            .collect::<Vec<_>>()
-            .join(", ");
-        format!("Message sent to {recipients}")
-    }
-}
-
-/// Active Tab-cycling state for `@agent` completion in the message prompt.
-struct CompletionCycle {
-    start: usize,
-    end: usize,
-    matches: Vec<String>,
-    index: usize,
-}
-
-/// Send an agent a message about the thread under the cursor, or else the whole PR/workspace:
-/// by leaving it for `delta tui threads listen` or starting an agent (see [`message_route`]). Typing `/`
-/// on an empty prompt (`@/`) opens the canned prompt picker; typing `@<prefix>` completes active
-/// agent names on `Tab`.
+/// Send a message about the thread under the cursor, or else the whole PR/workspace, to its session
+/// (see [`recipient`]). Typing `/` on an empty prompt (`@/`) opens the canned prompt picker.
 pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
     let thread = comment_of(target).map(|(thread_id, _)| thread_id);
     let on_walkthrough_header = matches!(
@@ -1672,16 +1573,6 @@ pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
             Some(_) => "Please respond to this thread",
             None => "Please respond to the comments",
         };
-        let agents = Rc::new(agent_names(app, &threads));
-        let agents_for_key = Rc::clone(&agents);
-        let agents_for_edit = Rc::clone(&agents);
-        let cycle: Rc<std::cell::RefCell<Option<CompletionCycle>>> =
-            Rc::new(std::cell::RefCell::new(None));
-        let cycle_for_key = Rc::clone(&cycle);
-        let cycle_for_edit = Rc::clone(&cycle);
-        let just_completed = Rc::new(std::cell::Cell::new(false));
-        let just_completed_for_key = Rc::clone(&just_completed);
-        let just_completed_for_edit = Rc::clone(&just_completed);
         let open_picker = Rc::new(std::cell::Cell::new(false));
         let picker_flag = Rc::clone(&open_picker);
         let body = match app.prompt(
@@ -1703,100 +1594,7 @@ pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
                         app.state.prompt.state.status = crate::text_input::Status::Aborted;
                         return KeyUse::Taken;
                     }
-                    if matches!(
-                        key.code,
-                        crossterm::event::KeyCode::Tab | crossterm::event::KeyCode::BackTab
-                    ) && !agents_for_key.is_empty()
-                    {
-                        let backward = key.code == crossterm::event::KeyCode::BackTab;
-                        let cur_pos = app.state.prompt.state.position();
-                        let cur_byte = app
-                            .state
-                            .prompt
-                            .state
-                            .value
-                            .char_indices()
-                            .nth(cur_pos)
-                            .map_or(app.state.prompt.state.value.len(), |(b, _)| b);
-                        let mut cycle_ref = cycle_for_key.borrow_mut();
-                        if let Some(ref mut state) = *cycle_ref
-                            && cur_byte == state.end
-                            && !state.matches.is_empty()
-                        {
-                            state.index = if backward {
-                                (state.index + state.matches.len() - 1) % state.matches.len()
-                            } else {
-                                (state.index + 1) % state.matches.len()
-                            };
-                            let replacement = format!("{} ", state.matches[state.index]);
-                            app.state
-                                .prompt
-                                .state
-                                .value
-                                .replace_range(state.start..state.end, &replacement);
-                            state.end = state.start + replacement.len();
-                            let new_char_pos =
-                                app.state.prompt.state.value[..state.end].chars().count();
-                            app.state.prompt.state.move_to(new_char_pos);
-                            if let Some(data) = app.state.prompt.data.as_mut() {
-                                data.completion_index = state.index;
-                            }
-                            just_completed_for_key.set(true);
-                            return KeyUse::Taken;
-                        }
-                        if let Some((at_byte, cursor_byte, prefix)) =
-                            mention_prefix_at_cursor(&app.state.prompt.state.value, cur_pos)
-                        {
-                            let lower = prefix.to_ascii_lowercase();
-                            let matches: Vec<String> = agents_for_key
-                                .iter()
-                                .filter(|name| name.to_ascii_lowercase().starts_with(&lower))
-                                .map(|name| format!("@{name}"))
-                                .collect();
-                            if !matches.is_empty() {
-                                let index = if backward { matches.len() - 1 } else { 0 };
-                                let replacement = format!("{} ", matches[index]);
-                                app.state
-                                    .prompt
-                                    .state
-                                    .value
-                                    .replace_range(at_byte..cursor_byte, &replacement);
-                                let new_end = at_byte + replacement.len();
-                                let new_char_pos =
-                                    app.state.prompt.state.value[..new_end].chars().count();
-                                app.state.prompt.state.move_to(new_char_pos);
-                                if matches.len() > 1 {
-                                    if let Some(data) = app.state.prompt.data.as_mut() {
-                                        data.completions = matches.clone();
-                                        data.completion_index = index;
-                                    }
-                                    *cycle_ref = Some(CompletionCycle {
-                                        start: at_byte,
-                                        end: new_end,
-                                        matches,
-                                        index,
-                                    });
-                                } else {
-                                    if let Some(data) = app.state.prompt.data.as_mut() {
-                                        data.completions.clear();
-                                        data.completion_index = 0;
-                                    }
-                                    *cycle_ref = None;
-                                }
-                                just_completed_for_key.set(true);
-                                return KeyUse::Taken;
-                            }
-                        }
-                    }
-                    *cycle_for_key.borrow_mut() = None;
                     KeyUse::Typed
-                })),
-                on_edit: Some(Box::new(move |app, _| {
-                    if just_completed_for_edit.replace(false) {
-                        return;
-                    }
-                    *cycle_for_edit.borrow_mut() = None;
-                    update_mention_completions(app, &agents_for_edit);
                 })),
                 ..Default::default()
             },
@@ -1808,17 +1606,17 @@ pub(crate) fn message_agent(target: &ItemData) -> Option<Action> {
             Err(Error::PromptAborted) => return Ok(()),
             Err(e) => return Err(e),
         };
-        let Some(route) = message_route(app, term, &threads, &body, thread.as_deref())? else {
+        let Some(recipient) = recipient(app, term, &threads, thread.as_deref())? else {
             return Ok(());
         };
-        send_message(app, &threads, &body, thread.as_deref(), route, None)?;
+        send_message(app, &threads, &body, thread.as_deref(), recipient, None)?;
         app.screen_mut().redecorate();
-        app.display_info(sent_confirmation(&body));
+        app.display_info("Message sent");
         Ok(())
     }))
 }
 
-/// Cancel a running `send-message-command`, or agent delta tui started, for the thread under the cursor (or the current view).
+/// Stop the agent delta tui started for the thread under the cursor, or for the screen in view.
 pub(crate) fn cancel_agent(target: &ItemData) -> Option<Action> {
     let thread = comment_of(target).map(|(thread_id, _)| thread_id);
     Some(Rc::new(move |app, _term| {
@@ -1842,7 +1640,7 @@ pub(crate) fn cancel_agent(target: &ItemData) -> Option<Action> {
             })
         });
         if let Some(running) = target_running {
-            running.message.spawned.cancel();
+            running.message.agent.cancel();
             app.display_info("Cancelling agent...");
         }
         Ok(())
@@ -2105,6 +1903,7 @@ pub(crate) fn write_comment(target: &ItemData, with_line_text: bool) -> Option<A
             text,
             original,
             width: 0,
+            to: None,
             origin: app.screen().get_selected_item().id,
         });
         show_editor(app);
@@ -2140,6 +1939,7 @@ pub(crate) fn edit_comment(target: &ItemData) -> Option<Action> {
             text,
             original: comment.body.clone(),
             width: 0,
+            to: None,
             origin: app.screen().get_selected_item().id,
         });
         show_editor(app);
@@ -2435,26 +2235,25 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
             ThreadsOf::Workspace(_) => true,
             ThreadsOf::Review(state) => state.version.get().is_some(),
         };
-    let msg_body = crate::threads::messages::respond_to_thread_message(&body);
-    // Before saving, so that the box stays if a mention has to be added, or no session is chosen.
-    let route = if and_message {
+    // Before saving, so that the box stays if no session is chosen.
+    let recipient = if and_message {
         let thread = match &target {
             EditorTarget::Reply { thread_id } | EditorTarget::Edit { thread_id, .. } => {
                 Some(thread_id.as_str())
             }
             _ => None,
         };
-        let Some(route) = message_route(app, term, &pr, &msg_body, thread)? else {
+        let Some(recipient) = recipient(app, term, &pr, thread)? else {
             return Ok(());
         };
-        Some(route)
+        Some(recipient)
     } else {
         None
     };
     let written = save(app, &pr, &target, &body, consent)?;
     *pr.editor.borrow_mut() = None;
     pr.reread_threads()?;
-    let Some(route) = route else {
+    let Some(recipient) = recipient else {
         select_saved_comment(app, &written);
         app.display_info(written.status);
         return Ok(());
@@ -2472,7 +2271,7 @@ fn post_comment(app: &mut App, term: &mut Term, and_message: bool) -> Res<()> {
     } else {
         written.status.as_str()
     };
-    send_message(app, &pr, &msg_body, Some(&written.thread), route, None)?;
+    send_message(app, &pr, RESPOND, Some(&written.thread), recipient, None)?;
     select_saved_comment(app, &written);
     app.display_info(format!("{status}; message sent"));
     Ok(())
@@ -2596,6 +2395,11 @@ pub(crate) fn paste_into_editor(app: &mut App, text: &str) {
 /// Draw the comment box again, with the screen's cursor on the row its text cursor is in while
 /// it has focus, so that it stays in view as it grows.
 fn show_editor(app: &mut App) {
+    if let Some(threads) = app.screen().threads().cloned() {
+        // Whether it is open can have changed since it was last asked.
+        ask_session_again(&threads);
+        say_where_reply_goes(app, &threads);
+    }
     let screen = app.screen_mut();
     screen.redecorate();
     let Some(pr) = screen.threads().cloned() else {

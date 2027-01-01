@@ -691,6 +691,10 @@ impl Screen {
         anchor.min(self.cursor)..=anchor.max(self.cursor)
     }
 
+    pub(crate) fn clear_selection(&mut self) {
+        self.anchor = None;
+    }
+
     /// The items currently selected (or just the cursor's item when no visual selection is active).
     pub(crate) fn selected_items(&self) -> &[Item] {
         if self.items.is_empty() {

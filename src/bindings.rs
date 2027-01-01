@@ -121,8 +121,10 @@ impl Bindings {
         is_set: impl Fn(&str) -> bool,
         errors: &mut Vec<String>,
     ) -> Self {
-        let is_user =
-            |menu: Menu, op: &Op| is_set(&format!("{}.{}", menu.as_ref(), op.config_name()));
+        let is_user = |menu: Menu, op: &Op| {
+            is_set(&format!("{}.{}", menu.as_ref(), op.config_name()))
+                || (matches!(op, Op::Copy) && is_set(&format!("{}.copy_hash", menu.as_ref())))
+        };
 
         for binding in &mut self.vec {
             binding.set_by_user = is_user(binding.menu, &binding.op);

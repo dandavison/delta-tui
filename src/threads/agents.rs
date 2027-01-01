@@ -2,6 +2,7 @@
 //! working on one. Nothing records that an agent is connected: it is known from the listeners
 //! running and from the messages agents have taken and not finished.
 
+use super::session_names;
 use super::store::{StoredMessage, StoredThread};
 use crate::pr::local::Listener;
 
@@ -31,6 +32,16 @@ pub(crate) struct Connected {
 impl Connected {
     pub fn name(&self) -> &str {
         self.name.as_deref().unwrap_or(UNNAMED)
+    }
+
+    /// What it is doing, and what its session is called, if that is known.
+    pub fn note(&self) -> String {
+        let doing = format!("{}: {}", self.name(), self.doing());
+        // It listens in the directory its session is in.
+        match session_names::name(self.name(), self.session.as_deref()) {
+            Some(name) => format!("{doing}, {}, {}", name.title, name.dir),
+            None => doing,
+        }
     }
 
     pub fn doing(&self) -> &'static str {

@@ -97,14 +97,20 @@ and features in `[delta "<name>"]` sections.
 - `command = <name> <shell command>` runs a shell command of the person's own from a key, with
   `{commit}`, `{file}`, `{branch}`, `{line}` and `{command}` filled in from the row under the
   cursor, quoted for the shell. `view = <name> <git command>` opens a git command as a view.
-- `agent = <name> <shell command>` is a coding agent delta tui starts itself to answer a message
-  when none is listening, or when the message mentions it, as `@claude`. The command speaks the
-  Agent Client Protocol: `claude-agent-acp`, `agy acp`, `codex-acp` or `copilot --acp`, which the
-  person installs. It starts from a copy of a session the person gives, or chooses in
-  `choose-session`, the name of a pipeline app or a command that gives the session's id and its
-  agent's name, or several pipeline apps to choose in one after another, as
-  `projects | sessions-in`, or a pipeline app and a command that turns what is chosen in it,
-  `{chosen}`, into the session.
+- `agent = <name> <shell command>` is a coding agent whose sessions the person can send messages
+  to. Each thread has one session, chosen when its first message is sent, from the agents' sessions
+  and those of agents listening. `agent = claude delta tui acp claude`, `agent = agy delta tui acp
+  agy` and `agent = codex delta tui acp codex` answer in the session where it is open: in tmux or Rex it is sent the message there (Codex in any
+  terminal). They need `claude-agent-acp`, `agy` and `codex-acp`, which the person installs. Any
+  other command that speaks the Agent Client Protocol can be given, as `copilot --acp`, but not for
+  a session that is open: two programs using one can lose messages. For scripts, `delta tui
+  sessions` lists the agents' sessions as JSON, and `delta tui send <agent> [--session <id>]` sends
+  the message on its stdin to one, printing the agent's progress and reply.
+- `choose-session = <name>` is where the person chooses the session, in place of the built-in list
+  of their agents' sessions: a pipeline app or a command, several pipeline apps to choose in one
+  after another, as `projects | sessions-in`, or a pipeline app and a command that turns what is
+  chosen in it, `{chosen}`, into the session. What it gives is `new <agent>` or
+  `<session id> <agent>`.
 - `features = <name> ...` turns features on; in the TUI, `H` lists them, and `T` steps through
   delta's themes.
 
@@ -173,9 +179,10 @@ Rules:
 
 - Pass `--agent <your-name>` to `threads comment`, `threads reply` and `threads listen`. Without it,
   your comments look like the person's.
-- If your instructions say how to identify your session, such as by the tmux pane you run in,
-  pass it as `--agent-session <session>` to `threads comment`, `threads reply`, `threads progress`
-  and `threads listen`. The person can then go to your session from the thread in delta tui.
+- delta tui finds the session you run in, if you are Claude Code, Antigravity or Codex, and shows
+  it with your comments. If not, pass your session's id as `--agent-session <id>` to `threads
+  comment`, `threads reply`, `threads progress` and `threads listen`: `listen` needs it, as the
+  person sends you a message by choosing your session.
 - Write your side of a conversation with the person as local-only: pass `--local` to `threads
   comment` and `threads reply`. Use the draft review only for comments meant for GitHub, such as a
   review of the branch. A reply is local-only by default when its thread's first comment is.

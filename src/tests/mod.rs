@@ -28,6 +28,7 @@ mod comment_keys;
 mod commit;
 mod commit_comments;
 mod connected_agents;
+mod copy;
 mod delta_config;
 mod difftastic;
 mod discard;

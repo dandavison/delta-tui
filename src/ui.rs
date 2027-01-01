@@ -6,7 +6,7 @@ use crate::app::State;
 use crate::error::Error;
 use crate::screen;
 use crate::search;
-use crate::style::{Modifier, Style};
+use crate::style::Style;
 use crate::term::TermBackend;
 use crate::ui::layout::{LayoutItem, Measure, Payload};
 use itertools::Itertools;
@@ -421,26 +421,6 @@ fn layout_prompt<'a>(layout: &mut UiTree<'a>, state: &'a State, width: usize) {
         layout_cursor(layout, at_cursor);
         layout_span(layout, (after.into(), Style::new()));
     });
-    if !prompt_data.completions.is_empty() {
-        let selected_style = prompt_style.patch(Style {
-            add_modifier: Modifier::REVERSED,
-            ..Style::new()
-        });
-        layout.row(opts(), |layout| {
-            layout_span(layout, ("  ".into(), Style::new()));
-            for (i, item) in prompt_data.completions.iter().enumerate() {
-                if i > 0 {
-                    layout_span(layout, ("  ".into(), Style::new()));
-                }
-                let style = if i == prompt_data.completion_index {
-                    selected_style
-                } else {
-                    prompt_style
-                };
-                layout_span(layout, (item.as_str().into(), style));
-            }
-        });
-    }
 }
 
 /// The char the text cursor is on, where the terminal's own cursor is shown (see

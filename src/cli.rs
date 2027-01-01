@@ -155,6 +155,39 @@ pub enum Commands {
         #[command(subcommand)]
         command: ReviewCommand,
     },
+    /// Be an agent whose sessions can be open in a terminal, for the setting `agent`, as in
+    /// `agent = claude delta tui acp claude`.
+    ///
+    /// It speaks the Agent Client Protocol on stdin and stdout. A message to a session that is open
+    /// in a terminal is sent there, and the answer read from its transcript. Any other is answered
+    /// by the agent's own ACP command, which is given after `--` if it is not the usual one.
+    Acp {
+        agent: crate::open_session::Agent,
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
+    /// List the sessions of the agents in the setting `agent`, and a new one of each, as lines of
+    /// JSON, for the pipeline app `sessions`, which chooses the one a message is sent to.
+    Sessions {
+        /// Print only the id of the session of Claude Code, Antigravity or Codex that this command
+        /// is run in, or fail if it is run in none.
+        #[clap(long)]
+        current: bool,
+    },
+    /// Send the message on stdin to a session of an agent in the setting `agent`, as delta tui does,
+    /// and print what comes of it, for other programs.
+    ///
+    /// It prints lines of JSON as they come, each with a `type`: `session`, with the `session` it
+    /// is in; `waiting`, while the session answers another message; `progress`, with all the agent
+    /// is saying now as `body`; and last `reply` or `failed`, with it or why as `body`. It fails if
+    /// there is no reply. An agent that isn't open elsewhere works in the current directory.
+    Send {
+        /// The agent's name.
+        agent: String,
+        /// The id of the session, or a new one if none is given.
+        #[clap(long)]
+        session: Option<String>,
+    },
     /// Search with rg: `delta tui rg <pattern>` opens search with this command.
     #[command(disable_help_flag = true)]
     Rg {
@@ -455,7 +488,7 @@ pub enum ThreadsCommand {
         draft: bool,
         /// Then send an agent a message asking it to respond to the thread, as saving a comment
         /// with a message does in delta tui. The comment is local-only unless `--draft` is given.
-        /// The message waits for `threads listen`: `send-message-command` is not run.
+        /// The message waits for `threads listen`: no agent is started.
         #[clap(long)]
         message: bool,
         /// Target the current git worktree's workspace threads.
@@ -505,7 +538,7 @@ pub enum ThreadsCommand {
         draft: bool,
         /// Then send an agent a message asking it to respond to the thread, as saving a reply
         /// with a message does in delta tui. The reply is local-only unless `--draft` is given.
-        /// The message waits for `threads listen`: `send-message-command` is not run.
+        /// The message waits for `threads listen`: no agent is started.
         #[clap(long)]
         message: bool,
         /// Target the current git worktree's workspace threads.
@@ -549,11 +582,12 @@ pub enum ThreadsCommand {
     /// exit. Each message is printed once, to the agent it is for.
     Listen {
         /// The name of the agent listening, which no other agent listening here can have. delta tui
-        /// shows it, and `@<name>` in a message sends it to this agent.
+        /// shows it.
         #[clap(long)]
         agent: Option<String>,
-        /// Where the agent runs, such as its tmux pane.
-        #[clap(long, requires = "agent")]
+        /// The id of the agent session you are, which the person chooses to send you a message.
+        /// Needed where delta can't find it, as it does for Claude Code, Antigravity and Codex.
+        #[clap(long)]
         agent_session: Option<String>,
         /// Listen only to the current git worktree's workspace threads.
         #[clap(long, conflicts_with_all = ["root", "head", "base"])]

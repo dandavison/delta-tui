@@ -90,12 +90,12 @@ fn a_thread_shown_alone_can_be_replied_to() {
     assert!(screen.contains("why hello"), "{screen}");
 
     drop(app);
-    ctx.config().general.send_message_command = Some("cat >/dev/null; echo an answer".to_owned());
+    super::started_agents::with_agents(&mut ctx, &["claude"], "");
     let mut app = init_app(&mut ctx);
     ctx.update(&mut app, keys(".other<enter>"));
     ctx.update(&mut app, keys("Rthello<enter>@and now?<enter>"));
     let screen = ctx.redact_buffer();
-    assert!(screen.contains("an answer"), "{screen}");
+    assert!(screen.contains("It is fine."), "{screen}");
 }
 
 /// Deleting the last comment of a thread shown alone leaves a row saying it is gone.

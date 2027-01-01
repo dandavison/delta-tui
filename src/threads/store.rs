@@ -132,12 +132,12 @@ pub(crate) struct StoredMessage {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub merge_base: String,
     pub created_at: chrono::DateTime<chrono::FixedOffset>,
-    /// When `listen` printed it to an agent (or `send-message-command` delivered it); none until
+    /// When `listen` printed it to an agent (or an agent was started for it); none until
     /// then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delivered_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     /// When the agent replied in the message's thread, answered the message, or said it had
-    /// finished with `threads progress --done`, or when `send-message-command` exited.
+    /// finished with `threads progress --done`, or when the agent started for it exited.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub done_at: Option<chrono::DateTime<chrono::FixedOffset>>,
     /// Short label for the task (e.g. `"walkthrough"`), when sent from a named prompt.
@@ -655,12 +655,21 @@ pub(crate) fn threads_markdown(mut threads: Vec<MarkdownThread>) -> String {
             (None, Some(n)) => format!("{} (outdated: was line {n}{old})", thread.path),
             (None, None) => format!("{} (outdated)", thread.path),
         };
+        let commit = match &thread.commit {
+            Some(oid) if thread.subject != Subject::Commit => {
+                format!(" in commit {}", &oid[..oid.len().min(7)])
+            }
+            _ => String::new(),
+        };
         let resolved = match (thread.resolved, thread.deleted_on_github) {
             (_, true) => ", deleted on GitHub",
             (true, false) => ", resolved",
             (false, false) => "",
         };
-        out += &format!("\n## {place}\n\nThread id: {}{resolved}\n", thread.id);
+        out += &format!(
+            "\n## {place}{commit}\n\nThread id: {}{resolved}\n",
+            thread.id
+        );
         if !quote.text.is_empty() {
             out += "\n````\n";
             for line in &quote.before {

@@ -3772,8 +3772,14 @@ fn run_threads_cli(
     github: Arc<FakeGitHub>,
 ) -> Result<String, Error> {
     use clap::Parser;
-    let parsed = crate::cli::Args::try_parse_from(["gitu", "threads"].iter().chain(args))
-        .map_err(|e| Error::LocalPr(e.to_string()))?;
+    let args = super::local_pr::as_a_session(args);
+    let parsed = crate::cli::Args::try_parse_from(
+        ["gitu", "threads"]
+            .iter()
+            .map(|arg| (*arg).to_owned())
+            .chain(args),
+    )
+    .map_err(|e| Error::LocalPr(e.to_string()))?;
     let mut out = vec![];
     match parsed.command {
         Some(crate::cli::Commands::Threads { command }) => crate::pr::cli::run_threads(

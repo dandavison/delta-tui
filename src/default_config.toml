@@ -210,49 +210,40 @@ views = {}
 #       agent-prompt = walkthrough @~/prompts/walkthrough.md
 agent_prompts = {}
 
-# Coding agents, by name, that delta tui starts to answer a message (`@`, or `@@`
-# in the comment box) when no agent is listening for it, or when the message
-# mentions the agent, as `@claude`. The command is a shell command, run in the
-# repository's root, that speaks the Agent Client Protocol (ACP) on its stdin and
-# stdout. delta tui asks for the id of a session of the agent's to start from,
-# which it copies, leaving the session as it is; with none given, the agent starts
-# a new one. Later messages in the thread continue the copy. The agent runs for
-# one answer at a time, and `ctrl+c` stops it. What it may do is up to its own
-# settings: what it asks permission for is refused. Not used if
-# `send_message_command` is set. In git config:
+# Coding agents, by name, whose sessions delta tui sends messages to (`@`, or `@@` in
+# the comment box). Each thread has one session: you choose it when you send its
+# first message (see `choose_session`), from these agents' sessions and those of
+# agents listening, and later messages in the thread go to it. A session open in a terminal is
+# sent it there; otherwise the agent is started to answer it, works in this
+# repository whatever directory the session was started in, and is stopped by
+# `ctrl+c`, or if delta tui quits. In git config:
 #   [delta]
-#       agent = claude claude-agent-acp
-#       agent = agy agy acp
-#       agent = codex codex-acp
+#       agent = claude delta tui acp claude
+#       agent = agy delta tui acp agy
+#       agent = codex delta tui acp codex
+# The command is a shell command, run in the repository's root, that speaks the
+# Agent Client Protocol (ACP) on its stdin and stdout. `delta tui acp` is one that
+# knows where the sessions of these agents are open (`delta tui acp --help`). Any
+# other can be given, but two programs using a session at once can lose messages, so
+# don't choose a session of its that is open:
 #       agent = copilot copilot --acp
 #       agent = cloud ssh my-server claude-agent-acp
 # An agent on another machine works in a checkout there at the same path as here.
+# What an agent delta tui starts may do is up to its own settings: what it asks
+# permission for is refused.
 agents = {}
 
-# Where you choose a session when delta tui starts an agent, in place of being asked
-# for the session's id: the name of a pipeline app, which opens over the screen, or
-# of a command from `commands`, such as one that runs fzf, which is given the
-# terminal. A pipeline app can be followed by others, as `projects | sessions-in`: they
+# Where you choose the session a message is sent to: a pipeline app, by its name,
+# which opens over the screen. The default lists the agents listening, a new session
+# of each of your agents, and their sessions. It can be followed by others, as `projects | sessions-in`: they
 # open one after another, each listing for what is chosen in the one before, and
-# closing one goes back to that. It can be followed by a command, as
+# closing one goes back to that. It can be followed by a command from `commands`, as
 # `projects | session-of`, which turns what is chosen, its `{chosen}`, into what it
-# prints, with nothing more to choose. What is chosen, by a pipeline app's `choose` or printed by a command, is
-# the session's id, or `new`, then its agent's name, as `agent` gives it, which says
-# which agent to start; then `live` to send the message to the session itself, with
-# `live_session_command`, rather than to a copy. If nothing is chosen, nothing is
-# sent. Without this setting, and with several agents, the message has to mention
-# one. e.g., with `command = pick-session my-sessions | fzf` in git config, where
-# `my-sessions` is a script of your own that prints `<id> <agent>` for each session:
-#   choose_session = "pick-session"
-
-# A shell command that sends a message to a session chosen as `live`: one that is
-# open elsewhere, as in a terminal, rather than a copy of it. It is run as
-# `send_message_command` is, with the message on stdin, and its output is read as
-# that command's is. `{agent}` and `{session}` are filled in, quoted for the shell,
-# with the agent's name and the session's id. Later messages in the thread go to the
-# same session. `ctrl+c` stops the command, not the agent. e.g., with a script of
-# your own:
-#   live_session_command = "my-send-to-session {agent} {session}"
+# prints, with nothing more to choose. Or it is a command alone, such as one that
+# runs fzf, which is given the terminal. What is chosen, by a pipeline app's `choose`
+# or printed by a command, is `<session> <agent>`, a session's id and its agent's
+# name, or `new <agent>`. If nothing is chosen, nothing is sent.
+choose_session = "sessions"
 
 # Shell commands, by a fenced code block's language, that turn the block into an
 # image drawn in its place in a markdown file's view or a comment, when
@@ -287,16 +278,6 @@ image_commands = {}
 # the file in a window of its own, such as a GUI editor: it runs as a command
 # from `commands` does, with delta tui staying on screen. e.g.:
 #   alt_editor = "code --goto"
-
-# A shell command that `@` sends a message to an agent with, in place of leaving
-# it for `delta tui threads listen`. It runs asynchronously in the repository's
-# root with the message on stdin and `DELTA_BRANCH`, `DELTA_AGENT`,
-# `DELTA_COMMIT`, `DELTA_THREAD`, and `DELTA_TARGET` set in the environment
-# (empty when absent). JSONL lines on stdout (`{"type":"progress","body":"..."}`
-# and `{"type":"reply","body":"..."}`, with optional `"agent"`) update the
-# thread in-band; non-empty plain-text stdout on exit 0 is posted as the reply.
-# Pressing `ctrl+c` sends `SIGTERM` to cancel the running command. e.g.:
-#   send_message_command = "my-agent --commit \"$DELTA_COMMIT\""
 
 # A shell command run in the background whenever the user opens a file in the
 # file view from within delta tui, as a pipeline app's enter and `.` do. Neither a
@@ -402,6 +383,12 @@ debounce = "300ms"
 preview = '''markdown gh issue view {number} --json title,author,body,comments --jq '"# \(.title)\n\nby \(.author.login)\n\n\(.body)" + ([.comments[] | "\n\n## \(.author.login)\n\n\(.body)"] | join(""))''''
 enter = '''open $(f="$(git rev-parse --git-common-dir)/delta/issues/"{number}".md" && mkdir -p "$(dirname "$f")" && gh issue view {number} --json title,author,body,comments --jq '"# \(.title)\n\nby \(.author.login)\n\n\(.body)" + ([.comments[] | "\n\n## \(.author.login)\n\n\(.body)"] | join(""))' > "$f" && echo "$f")'''
 "ctrl+o" = "run gh issue view --web {number}"
+
+# Choosing the session of an agent that a message is sent to (`choose_session`).
+[general.apps.sessions]
+pipeline = "delta tui sessions"
+items = "json"
+enter = "choose {session} {agent}"
 
 # Finding a setting of delta tui by its name or what it does, with its help, its
 # default and its value as the preview. It has no key of its own: give it one with
@@ -637,7 +624,7 @@ root.unstage = ["u"]
 root.toggle_stage = []
 root.apply = ["a"]
 root.reverse = ["v"]
-root.copy_hash = ["y"]
+root.copy = ["y"]
 root.diff_to_head = ["d"]
 root.toggle_image = ["I"]
 root.blame = ["B"]

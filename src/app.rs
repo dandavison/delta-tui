@@ -14,7 +14,37 @@ use std::sync::RwLock;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use arboard::Clipboard;
+pub(crate) enum Clipboard {
+    System(arboard::Clipboard),
+    #[cfg(test)]
+    Memory(String),
+}
+
+impl Clipboard {
+    fn new() -> Result<Self, arboard::Error> {
+        arboard::Clipboard::new().map(Self::System)
+    }
+
+    pub(crate) fn set_text(&mut self, text: String) -> Result<(), arboard::Error> {
+        match self {
+            Self::System(cb) => cb.set_text(text),
+            #[cfg(test)]
+            Self::Memory(stored) => {
+                *stored = text;
+                Ok(())
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text(&self) -> Option<&str> {
+        match self {
+            Self::System(_) => None,
+            Self::Memory(stored) => Some(stored.as_str()),
+        }
+    }
+}
+
 use crossterm::event;
 use crossterm::event::Event;
 use crossterm::event::KeyCode;
@@ -118,7 +148,7 @@ pub(crate) struct State {
     /// What was chosen in a pipeline app, until what waits for it takes it: what opened the app,
     /// or if it was opened alone, delta tui, which prints it as it quits.
     pub(crate) chosen: Option<String>,
-    /// Running `send-message-command` processes, and agents delta tui started, streaming progress/replies.
+    /// Agents delta tui started, streaming progress and replies.
     pub(crate) running_messages: Vec<crate::ops::pr::RunningMessage>,
     /// Whether the next key is to be described rather than run (see `describe-key`).
     pub(crate) describing_key: bool,
@@ -388,8 +418,14 @@ impl App {
                 let todo = RebaseTodo::read(&repo, file)?;
                 vec![rebase_todo_screen(&repo, params.clone(), todo)?]
             }
-            Some(cli::Commands::Threads { .. } | cli::Commands::Review { .. }) => {
-                unreachable!("delta_tui::run runs threads and review without the TUI")
+            Some(
+                cli::Commands::Threads { .. }
+                | cli::Commands::Review { .. }
+                | cli::Commands::Acp { .. }
+                | cli::Commands::Sessions { .. }
+                | cli::Commands::Send { .. },
+            ) => {
+                unreachable!("delta_tui::run runs these without the TUI")
             }
             Some(
                 cli::Commands::Rg { .. }
@@ -598,6 +634,9 @@ impl App {
                 let asking = crate::ops::pr::ask_github(self, pr, None, None);
                 self.ask_github(asking)?;
             }
+            if let Some(threads) = self.screen().threads().cloned() {
+                crate::ops::pr::say_where_reply_goes(self, &threads);
+            }
             for screen in &mut self.state.screens {
                 if screen.threads().is_some() {
                     screen.redecorate();
@@ -623,6 +662,28 @@ impl App {
 
         let streamed = self.poll_running_messages(false);
         self.handle_result(streamed)?;
+
+        if self.state.enable_async_cmds
+            && let Some(dir) = self
+                .screen()
+                .threads()
+                .map(|threads| threads.dir().to_owned())
+            && crate::threads::session_names::update(&self.state.config.general.agents, &dir)
+        {
+            if let Some(threads) = self.screen().threads().cloned() {
+                crate::ops::pr::say_where_reply_goes(self, &threads);
+            }
+            // The status screen has rows of agents too, which are not its threads'.
+            let screen = self.screen_mut();
+            let rebuilt = if screen.is_status {
+                screen.refresh()
+            } else {
+                screen.redecorate();
+                Ok(())
+            };
+            self.handle_result(rebuilt)?;
+            self.stage_redraw();
+        }
 
         // Only the screen in view is rebuilt: one under it that shows the image's code block
         // shows it as code until it is refreshed.
@@ -1184,15 +1245,14 @@ impl App {
         crate::ops::pr::apply_answer(self, asked, answer)
     }
 
-    /// An agent whose answer to a message sent from here has not come, if there is one. Not one
-    /// `send-message-command` sent to, which is left to finish.
+    /// An agent whose answer to a message sent from here has not come, if there is one.
     pub(crate) fn answering(&self) -> Option<&str> {
         self.state
             .running_messages
             .iter()
             .map(|running| &running.message)
-            .find(|message| message.by_delta && !message.replied)
-            .map(|message| message.agent.as_deref().unwrap_or("an agent"))
+            .find(|message| !message.replied)
+            .map(|message| message.to.as_str())
     }
 
     /// Stop the agents delta tui started, as it quits.
@@ -1203,8 +1263,8 @@ impl App {
         Ok(())
     }
 
-    /// Track newly started `send-message-command` processes and agents, draining them synchronously when
-    /// async commands are disabled (unit tests).
+    /// Track newly started agents, draining them synchronously when async commands are disabled
+    /// (unit tests).
     pub(crate) fn start_running_messages(
         &mut self,
         started: Vec<crate::ops::pr::RunningMessage>,
@@ -1219,7 +1279,7 @@ impl App {
         Ok(())
     }
 
-    /// Drain events from running `send-message-command` processes, updating threads in-band.
+    /// Drain events from running agents, updating threads in-band.
     pub(crate) fn poll_running_messages(&mut self, wait: bool) -> Res<()> {
         crate::ops::pr::poll_running_messages(self, wait)
     }
@@ -1746,8 +1806,6 @@ impl App {
         self.state.prompt.set(prompt::PromptData {
             prompt_text,
             bare: params.bare,
-            completions: vec![],
-            completion_index: 0,
         });
 
         if params.prefill
@@ -1826,8 +1884,6 @@ impl App {
         self.state.prompt.set(prompt::PromptData {
             prompt_text: prompt.into(),
             bare: false,
-            completions: vec![],
-            completion_index: 0,
         });
 
         let result = self.handle_confirm(term, enter_is_yes);

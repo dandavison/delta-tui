@@ -575,8 +575,43 @@ pub(super) fn show_json(dir: &std::path::Path, args: &[&str]) -> serde_json::Val
     crate::pr::cli::threads_json(args, git2::Repository::open(dir).ok(), Arc::new(github)).unwrap()
 }
 
+/// Have the person choose the session `.git/chosen` says, `<session> <agent>`, when asked.
+pub(super) fn choose_as_written(ctx: &mut TestContext) {
+    let general = &mut ctx.config().general;
+    let pick = "cat .git/chosen".to_owned();
+    general.commands.insert("pick-as-written".to_owned(), pick);
+    general.choose_session = "pick-as-written".to_owned();
+}
+
 /// What `gitu threads/pr <args>` prints, run in `dir` with `input` on stdin and `github` as GitHub.
+/// A `listen` that doesn't say which session it is, as delta can't find it in tests, is of
+/// `<agent>-session`.
 fn review_cli_with_github(
+    dir: &std::path::Path,
+    args: &[&str],
+    input: &str,
+    github: Arc<FakeGitHub>,
+) -> Result<String, crate::error::Error> {
+    let args = as_a_session(args);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    review_cli_as_given(dir, &args, input, github)
+}
+
+/// `args`, of a `threads` command, with those of `listen` saying which session it is, if they don't,
+/// as delta can't find it in tests: `<agent>-session`.
+pub(super) fn as_a_session(args: &[&str]) -> Vec<String> {
+    let mut args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    let listens = args.first().map(String::as_str) == Some("listen");
+    if listens && !args.iter().any(|arg| arg == "--agent-session") {
+        let agent = args.iter().position(|arg| arg == "--agent");
+        let agent = agent.map_or("agent".to_owned(), |i| args[i + 1].clone());
+        args.extend(["--agent-session".to_owned(), format!("{agent}-session")]);
+    }
+    args
+}
+
+/// What `gitu threads/pr <args>` prints, exactly as given.
+pub(super) fn review_cli_as_given(
     dir: &std::path::Path,
     args: &[&str],
     input: &str,
@@ -4417,12 +4452,12 @@ fn a_keypress_does_not_redecorate_a_pulsing_pr() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     super::pr::with_options(&mut ctx, PULSE_OPTIONS);
-    with_send_message_command(&mut ctx, "cat > /dev/null");
     let mut app = init_app(&mut ctx);
     ctx.update(
         &mut app,
         keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
     );
+    review_cli(&ctx.dir, &["listen"]);
     ctx.update(&mut app, keys("gr"));
     let since = delivered_at(&ctx, 0);
 
@@ -4947,274 +4982,13 @@ fn an_agent_edits_and_replies_though_the_branch_is_behind_its_pr() {
     assert!(shown.contains("Done."), "{shown}");
 }
 
-/// `ctx` with `send-message-command` set to `command`.
-fn with_send_message_command(ctx: &mut TestContext, command: &str) {
-    ctx.config().general.send_message_command = Some(command.to_owned());
-}
-
-/// With `send-message-command` set, `@` runs it with `DELTA_BRANCH` in the environment and the
-/// message on stdin, and the message counts as delivered.
-#[test]
-fn send_message_command_is_given_the_message() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_send_message_command(&mut ctx, "cat > \".git/sent-to-$DELTA_BRANCH\"");
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
-    let thread = review_file(&ctx)["threads"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-
-    ctx.update(&mut app, keys("@fix this<enter>"));
-
-    let sent = fs::read_to_string(ctx.dir.join(".git/sent-to-feature"))
-        .unwrap_or_else(|e| panic!("{e}: {}", ctx.redact_buffer()));
-    assert!(sent.starts_with("# Message from"), "{sent}");
-    assert!(sent.contains("fix this"), "{sent}");
-    assert!(sent.contains("Answer directly in your response"), "{sent}");
-    assert!(
-        !sent.contains(&format!("delta tui threads reply {thread} ")),
-        "in-band thread message should not instruct the agent to run threads reply: {sent}"
-    );
-    delivered_at(&ctx, 0);
-}
-
-/// A message sent with `send-message-command` pulses from when it is sent.
-#[test]
-fn a_thread_pulses_from_when_send_message_command_sends_a_message_about_it() {
-    use crate::style::Color;
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    super::pr::with_options(&mut ctx, PULSE_OPTIONS);
-    with_send_message_command(&mut ctx, "cat > /dev/null");
-    let mut app = init_app(&mut ctx);
-    ctx.update(
-        &mut app,
-        keys("RR/new<enter>ihello<ctrl+s>/hello<enter>@fix this<enter>"),
-    );
-    assert!(
-        app.screen().threads().unwrap().pulsing.get(),
-        "thread should start pulsing immediately after @ sends via send-message-command"
-    );
-
-    let since = delivered_at(&ctx, 0);
-    draw_at(&mut ctx, &mut app, since);
-
-    assert_eq!(bar_color(&ctx, "hello"), Color::Red);
-}
-
-/// A named prompt sent with `send-message-command` starts pulsing immediately without a refresh.
-#[test]
-fn a_named_prompt_pulses_immediately_with_send_message_command() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_send_message_command(&mut ctx, "cat > /dev/null");
-    let mut app = init_app(&mut ctx);
-
-    ctx.update(&mut app, keys("RRgg@/walkthrough<enter>"));
-
-    assert!(
-        app.screen().threads().unwrap().pulsing.get(),
-        "named prompt should start pulsing immediately after sending via send-message-command"
-    );
-}
-
-/// When `send-message-command` fails, `@` says why, and records no message.
-#[test]
-fn a_failing_send_message_command_says_why_and_records_no_message() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_send_message_command(&mut ctx, "cat > /dev/null; echo no server >&2; exit 1");
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
-
-    ctx.update(&mut app, keys("@fix this<enter>"));
-
-    let screen = ctx.redact_buffer();
-    assert!(screen.contains("no server"), "{screen}");
-    assert!(!screen.contains("Message sent"), "{screen}");
-    let file = review_file(&ctx);
-    assert!(
-        file["messages"].as_array().is_none_or(Vec::is_empty),
-        "{file}"
-    );
-}
-
-const DUMP_SEND_ENV_CMD: &str = "printf 'branch=%s\\nagent=%s\\ncommit=%s\\nthread=%s\\ntarget=%s\\n' \
-    \"$DELTA_BRANCH\" \"$DELTA_AGENT\" \"$DELTA_COMMIT\" \"$DELTA_THREAD\" \"$DELTA_TARGET\" > .env-dump";
-
-/// `send-message-command` receives `DELTA_BRANCH`, `DELTA_AGENT`, `DELTA_COMMIT`, `DELTA_THREAD`,
-/// and `DELTA_TARGET` for both thread-specific and whole-review messages.
-#[test]
-fn send_message_command_sets_env_for_branch_review() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    let head_oid = String::from_utf8(
-        std::process::Command::new("git")
-            .current_dir(&ctx.dir)
-            .args(["rev-parse", "HEAD"])
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .unwrap()
-    .trim()
-    .to_owned();
-    with_send_message_command(&mut ctx, DUMP_SEND_ENV_CMD);
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
-    let thread = review_file(&ctx)["threads"][0]["id"]
-        .as_str()
-        .unwrap()
-        .to_owned();
-
-    ctx.update(&mut app, keys("@@bot fix this<enter>"));
-    let env = fs::read_to_string(ctx.dir.join(".env-dump")).unwrap();
-    assert_eq!(
-        env,
-        format!(
-            "branch=feature\nagent=bot\ncommit={head_oid}\nthread={thread}\ntarget=--head feature --base main\n"
-        )
-    );
-
-    ctx.update(&mut app, keys("gg@review all<enter>"));
-    let env = fs::read_to_string(ctx.dir.join(".env-dump")).unwrap();
-    assert_eq!(
-        env,
-        format!(
-            "branch=feature\nagent=\ncommit={head_oid}\nthread=\ntarget=--head feature --base main\n"
-        )
-    );
-}
-
-/// `send-message-command` sets `DELTA_COMMIT` for a workspace commit thread and leaves it empty
-/// for a workspace file thread, with `DELTA_TARGET=--workspace`.
-#[test]
-fn send_message_command_sets_env_for_workspace_file_and_commit_threads() {
-    let ctx = setup_clone!();
-    let head_oid = String::from_utf8(
-        std::process::Command::new("git")
-            .current_dir(&ctx.dir)
-            .args(["rev-parse", "HEAD"])
-            .output()
-            .unwrap()
-            .stdout,
-    )
-    .unwrap()
-    .trim()
-    .to_owned();
-    let repo = git2::Repository::open(&ctx.dir).unwrap();
-    let ws = crate::threads::workspace::WorkspaceThreads::for_repo(&repo).unwrap();
-    ws.add_commit_comment(&head_oid, "", "initial commit", "why this commit?")
-        .unwrap();
-    let store = super::storage::workspace_store(&ctx.dir);
-    let commit_thread = store["threads"][0]["id"].as_str().unwrap().to_owned();
-
-    ws.send_message_with_label(
-        "@bot check commit",
-        Some(&commit_thread),
-        Some(DUMP_SEND_ENV_CMD),
-        None,
-    )
-    .unwrap();
-    let env = fs::read_to_string(ctx.dir.join(".env-dump")).unwrap();
-    assert_eq!(
-        env,
-        format!(
-            "branch=main\nagent=bot\ncommit={head_oid}\nthread={commit_thread}\ntarget=--workspace\n"
-        )
-    );
-
-    ws.start_thread("file-one", 1, "check this line").unwrap();
-    let store = super::storage::workspace_store(&ctx.dir);
-    let file_thread = store["threads"][1]["id"].as_str().unwrap().to_owned();
-
-    ws.send_message_with_label(
-        "check file",
-        Some(&file_thread),
-        Some(DUMP_SEND_ENV_CMD),
-        None,
-    )
-    .unwrap();
-    let env = fs::read_to_string(ctx.dir.join(".env-dump")).unwrap();
-    assert_eq!(
-        env,
-        format!("branch=main\nagent=\ncommit=\nthread={file_thread}\ntarget=--workspace\n")
-    );
-}
-
-/// Outside a git repository, `DELTA_TARGET` is `--root <shell-quoted-dir>` and `DELTA_BRANCH`,
-/// `DELTA_COMMIT`, and `DELTA_THREAD` are empty for a whole-workspace message.
-#[test]
-fn send_message_command_sets_env_outside_git_repo() {
-    let _ctx = setup_clone!();
-    let tmp = temp_dir::TempDir::new().unwrap();
-    let root = tmp.path().join("my project");
-    fs::create_dir(&root).unwrap();
-    let ws = crate::threads::workspace::WorkspaceThreads::new(root.clone(), None).unwrap();
-
-    ws.send_message_with_label("check this", None, Some(DUMP_SEND_ENV_CMD), None)
-        .unwrap();
-    let env = fs::read_to_string(root.join(".env-dump")).unwrap();
-    let canonical = root.canonicalize().unwrap();
-    let canonical_str = canonical.to_string_lossy();
-    let expected_root = shell_words::quote(&canonical_str);
-    assert_eq!(
-        env,
-        format!("branch=\nagent=\ncommit=\nthread=\ntarget=--root {expected_root}\n")
-    );
-}
-
-/// JSONL `progress` and `reply` events written to stdout by `send-message-command` update the
-/// thread in-band and mark the message done.
-#[test]
-fn send_message_command_streams_jsonl_progress_and_reply() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_send_message_command(
-        &mut ctx,
-        concat!(
-            "cat > /dev/null; ",
-            "printf '%s\\n' ",
-            "'{\"type\":\"progress\",\"body\":\"Reading code...\",\"agent\":\"claude:abc\"}' ",
-            "'{\"type\":\"reply\",\"body\":\"Looks good!\",\"agent\":\"claude:abc\"}'"
-        ),
-    );
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
-
-    ctx.update(&mut app, keys("@review this<enter>"));
-
-    let file = review_file(&ctx);
-    let comments = file["threads"][0]["comments"].as_array().unwrap();
-    assert_eq!(comments.len(), 2, "{file}");
-    assert_eq!(comments[1]["body"].as_str(), Some("Looks good!"), "{file}");
-    assert_eq!(comments[1]["agent"].as_str(), Some("claude:abc"), "{file}");
-    assert!(
-        !comments[1]["unfinished"].as_bool().unwrap_or(false),
-        "{file}"
-    );
-    assert!(
-        file["messages"][0]["done_at"].is_string(),
-        "message should be marked done after reply: {file}"
-    );
-    assert!(
-        !app.screen().threads().unwrap().pulsing.get(),
-        "pulsing should stop after reply"
-    );
-}
-
-/// A reply from `send-message-command` that can't be stored says why, rather than being lost
+/// The reply of an agent delta tui started says why if it can't be stored, rather than being lost
 /// without a word.
 #[test]
-fn a_reply_from_send_message_command_that_cant_be_stored_says_why() {
+fn a_started_agents_reply_that_cant_be_stored_says_why() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
-    with_send_message_command(
-        &mut ctx,
-        "cat > /dev/null; printf '%s\\n' '{\"type\":\"reply\",\"body\":\"Looks good!\"}'",
-    );
+    super::started_agents::with_agents(&mut ctx, &["claude"], "");
     let mut app = init_app(&mut ctx);
     ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
     let database =
@@ -5223,7 +4997,7 @@ fn a_reply_from_send_message_command_that_cant_be_stored_says_why() {
         .unwrap()
         .execute_batch(
             "CREATE TRIGGER refuse_reply BEFORE INSERT ON comments
-             WHEN NEW.body = 'Looks good!'
+             WHEN NEW.body = 'It is fine.'
              BEGIN SELECT RAISE(ABORT, 'the reply is refused'); END;",
         )
         .unwrap();
@@ -5244,184 +5018,6 @@ fn a_reply_from_send_message_command_that_cant_be_stored_says_why() {
         errors.iter().any(|e| e.contains("the reply is refused")),
         "{errors:?}"
     );
-}
-
-/// Non-JSON stdout from a succeeding `send-message-command` is posted as the thread reply.
-#[test]
-fn send_message_command_posts_plain_text_stdout_as_reply() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_send_message_command(&mut ctx, "cat > /dev/null; echo 'Plain text answer'");
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RR/new<enter>ihello<ctrl+s>/hello<enter>"));
-
-    ctx.update(&mut app, keys("@question<enter>"));
-
-    let file = review_file(&ctx);
-    let comments = file["threads"][0]["comments"].as_array().unwrap();
-    assert_eq!(comments.len(), 2, "{file}");
-    assert_eq!(
-        comments[1]["body"].as_str(),
-        Some("Plain text answer"),
-        "{file}"
-    );
-    assert!(
-        file["messages"][0]["done_at"].is_string(),
-        "message should be marked done after plain-text reply: {file}"
-    );
-}
-
-/// In async mode, `send-message-command` does not block the TUI; streamed `progress` appears on
-/// screen while the command runs, and `reply` replaces it when the command finishes.
-#[test]
-fn send_message_command_runs_asynchronously_and_shows_progress_before_completion() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_send_message_command(
-        &mut ctx,
-        concat!(
-            "cat > /dev/null; ",
-            "printf '%s\\n' '{\"type\":\"progress\",\"body\":\"Working on it...\",\"agent\":\"bot\"}'; ",
-            "while [ ! -f .release ]; do sleep 0.02; done; ",
-            "printf '%s\\n' '{\"type\":\"reply\",\"body\":\"All done!\",\"agent\":\"bot\"}'"
-        ),
-    );
-    let mut app = ctx.init_app_streaming_with_args(Default::default());
-    // Wait for initial screen to finish streaming.
-    for _ in 0..50 {
-        ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
-        if !app.screen().is_drawing() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    ctx.update(&mut app, keys("RR"));
-    for _ in 0..50 {
-        ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
-        if !app.screen().is_drawing() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    ctx.update(
-        &mut app,
-        keys("/new<enter>ihello<ctrl+s>/hello<enter>@go<enter>"),
-    );
-
-    let mut saw_progress = false;
-    for _ in 0..100 {
-        ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
-        if super::pr::screen_text(&ctx).contains("Working on it...") {
-            saw_progress = true;
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(
-        saw_progress,
-        "progress should appear while command is running: {}",
-        super::pr::screen_text(&ctx)
-    );
-
-    fs::write(ctx.dir.join(".release"), "").unwrap();
-
-    let mut saw_reply = false;
-    for _ in 0..100 {
-        ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
-        if super::pr::screen_text(&ctx).contains("All done!") {
-            saw_reply = true;
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(
-        saw_reply,
-        "reply should appear after command finishes: {}",
-        super::pr::screen_text(&ctx)
-    );
-    assert!(!super::pr::screen_text(&ctx).contains("Working on it..."));
-}
-
-/// Pressing `ctrl+c` on a thread with an active `send-message-command` sends `SIGTERM` to the
-/// command, clears unfinished progress, and stops pulsing.
-// Unix only, as on Windows cancelling does not stop the command: delta tui sends `SIGTERM` to the
-// command's process group, and Windows has neither.
-#[cfg(unix)]
-#[test]
-fn cancel_agent_sends_sigterm_and_clears_progress() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-    with_send_message_command(
-        &mut ctx,
-        concat!(
-            "cat > /dev/null; ",
-            "trap 'echo got-term > .got-term; sleep 0.1; exit 143' TERM; ",
-            "printf '%s\\n' '{\"type\":\"progress\",\"body\":\"Still working...\",\"agent\":\"bot\"}'; ",
-            "while true; do sleep 0.05; done"
-        ),
-    );
-    let mut app = ctx.init_app_streaming_with_args(Default::default());
-    for _ in 0..50 {
-        ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
-        if !app.screen().is_drawing() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    ctx.update(&mut app, keys("RR"));
-    for _ in 0..50 {
-        ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
-        if !app.screen().is_drawing() {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    ctx.update(
-        &mut app,
-        keys("/new<enter>ihello<ctrl+s>/hello<enter>@go<enter>"),
-    );
-
-    let mut saw_progress = false;
-    for _ in 0..100 {
-        ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
-        if super::pr::screen_text(&ctx).contains("Still working...") {
-            saw_progress = true;
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(saw_progress, "{}", super::pr::screen_text(&ctx));
-
-    ctx.update(&mut app, keys("<ctrl+c>"));
-    assert!(
-        super::pr::screen_text(&ctx).contains("Cancelling agent..."),
-        "ctrl+c should immediately confirm cancellation was sent: {}",
-        super::pr::screen_text(&ctx)
-    );
-    let mut got_term = false;
-    for _ in 0..100 {
-        ctx.update(&mut app, vec![crossterm::event::Event::FocusGained]);
-        if ctx.dir.join(".got-term").exists()
-            && !super::pr::screen_text(&ctx).contains("Still working...")
-            && super::pr::screen_text(&ctx).contains("Agent cancelled")
-        {
-            got_term = true;
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
-    assert!(
-        got_term,
-        "SIGTERM should stop command and clear progress: {}",
-        super::pr::screen_text(&ctx)
-    );
-    let file = review_file(&ctx);
-    assert_eq!(
-        file["threads"][0]["comments"].as_array().unwrap().len(),
-        1,
-        "{file}"
-    );
-    assert!(file["messages"][0]["done_at"].is_string(), "{file}");
 }
 
 /// `&` picks the PR's files to show.
@@ -5645,6 +5241,7 @@ fn pr_summary_shows_unnamed_and_multiple_listening_agents() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
 
+    choose_as_written(&mut ctx);
     let unnamed = listen_args_in_background(&ctx.dir, &[]);
     wait_for_listeners(&ctx.dir, 1);
     let mut app = init_app(&mut ctx);
@@ -5666,7 +5263,10 @@ fn pr_summary_shows_unnamed_and_multiple_listening_agents() {
     assert!(screen.contains("· listening: claude, codex"), "{screen}");
 
     // Wake both listeners so threads exit cleanly.
-    ctx.update(&mut app, keys("gg@@claude @codex bye<enter>"));
+    fs::write(ctx.dir.join(".git/chosen"), "codex-session codex").unwrap();
+    ctx.update(&mut app, keys("gg@bye<enter>"));
+    fs::write(ctx.dir.join(".git/chosen"), "claude-session claude").unwrap();
+    ctx.update(&mut app, keys("@bye<enter>"));
     listened(codex);
     listened(claude);
     wait_for_listeners(&ctx.dir, 0);
@@ -5748,6 +5348,7 @@ fn status_view_shows_connected_agents_section_with_details_and_session() {
     let mut ctx = setup_clone!();
     setup(&mut ctx);
     with_session_command(&mut ctx);
+    choose_as_written(&mut ctx);
 
     let branch_listener =
         listen_args_in_background(&ctx.dir, &["--agent", "claude", "--agent-session", "%7"]);
@@ -5771,7 +5372,10 @@ fn status_view_shows_connected_agents_section_with_details_and_session() {
     assert_eq!(session, "%7\n");
 
     // Wake both listeners, answer, and verify the section disappears.
-    ctx.update(&mut app, keys(".lines<enter>@@claude @codex wake<enter>"));
+    fs::write(ctx.dir.join(".git/chosen"), "codex-session codex").unwrap();
+    ctx.update(&mut app, keys(".lines<enter>@wake<enter>"));
+    fs::write(ctx.dir.join(".git/chosen"), "%7 claude").unwrap();
+    ctx.update(&mut app, keys("@wake<enter>"));
     listened(branch_listener);
     listened(files_listener);
     wait_for_listeners(&ctx.dir, 0);
@@ -5799,126 +5403,6 @@ fn i_on_a_pr_file_header_creates_a_file_scoped_thread() {
     let shown = review_cli(&ctx.dir, &["show"]);
     assert!(shown.contains("## added.txt (file)"), "{shown}");
     assert!(shown.contains("file-level pr note"), "{shown}");
-}
-
-/// `@agent` in a message routes it only to the listener with `--agent <name>`, leaving other
-/// listeners waiting, and pre-fills `--agent <name>` in the reply instructions.
-#[test]
-fn at_mention_routes_message_to_named_listener_only() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-
-    let neon = listen_args_in_background(&ctx.dir, &["--agent", "neon1"]);
-    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude2"]);
-    wait_for_listeners(&ctx.dir, 2);
-
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RRgg@@neon1 check this<enter>"));
-    let neon_msg = listened(neon);
-    assert!(neon_msg.contains("@neon1 check this"), "{neon_msg}");
-    assert!(neon_msg.contains("--agent neon1"), "{neon_msg}");
-    assert!(
-        still_listening(&claude),
-        "claude2 should still be waiting for its own message"
-    );
-
-    ctx.update(&mut app, keys("@check this @claude2<enter>"));
-    let claude_msg = listened(claude);
-    assert!(claude_msg.contains("@claude2"), "{claude_msg}");
-    assert!(claude_msg.contains("--agent claude2"), "{claude_msg}");
-}
-
-/// Mentioning multiple agents in one message delivers a copy to each mentioned listener.
-#[test]
-fn at_mention_of_multiple_agents_delivers_to_each() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-
-    let neon = listen_args_in_background(&ctx.dir, &["--agent", "neon1"]);
-    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude2"]);
-    wait_for_listeners(&ctx.dir, 2);
-
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RRgg@@neon1 @claude2 both look<enter>"));
-
-    let neon_msg = listened(neon);
-    let claude_msg = listened(claude);
-    assert!(neon_msg.contains("both look"), "{neon_msg}");
-    assert!(claude_msg.contains("both look"), "{claude_msg}");
-}
-
-/// In the `@` message prompt, typing `@<prefix>` shows matching listening agents and `Tab`
-/// completes the agent name.
-#[test]
-fn at_prompt_tab_completes_listening_agent_names() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-
-    let neon = listen_args_in_background(&ctx.dir, &["--agent", "neon1"]);
-    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude2"]);
-    wait_for_listeners(&ctx.dir, 2);
-
-    let mut app = init_app(&mut ctx);
-    ctx.update(&mut app, keys("RRgg@@n"));
-    let prompt_screen = ctx.redact_buffer();
-    assert!(
-        prompt_screen.contains("@neon1"),
-        "expected @neon1 completion suggestion:\n{prompt_screen}"
-    );
-    assert!(
-        !prompt_screen.contains("@claude2"),
-        "did not expect non-matching @claude2:\n{prompt_screen}"
-    );
-
-    ctx.update(&mut app, keys("@@n<tab>please check<enter>"));
-    let neon_msg = listened(neon);
-    assert!(neon_msg.contains("@neon1 please check"), "{neon_msg}");
-    assert!(
-        still_listening(&claude),
-        "claude2 should not have received neon1's message"
-    );
-
-    // Clean up claude listener.
-    ctx.update(&mut app, keys("@@claude2 done<enter>"));
-    listened(claude);
-}
-
-/// Multiple `@agent` mentions are refused unless they are all at the beginning of the message;
-/// a single inline mention is allowed, and the confirmation says who the message was sent to.
-#[test]
-fn multiple_non_leading_at_mentions_are_refused() {
-    let mut ctx = setup_clone!();
-    setup(&mut ctx);
-
-    let neon = listen_args_in_background(&ctx.dir, &["--agent", "neon1"]);
-    let claude = listen_args_in_background(&ctx.dir, &["--agent", "claude2"]);
-    wait_for_listeners(&ctx.dir, 2);
-
-    let mut app = init_app(&mut ctx);
-    ctx.update(
-        &mut app,
-        keys("RRgg@@neon1 review this, and @claude2 draw a diagram<enter>"),
-    );
-    let screen = super::pr::screen_text(&ctx);
-    assert!(
-        screen.contains("sends a copy of the whole message to every mentioned agent"),
-        "expected refusal message:\n{screen}"
-    );
-    assert!(still_listening(&neon), "neon1 should not have been woken");
-    assert!(
-        still_listening(&claude),
-        "claude2 should not have been woken"
-    );
-
-    // Leading multiple mentions succeed and report recipients.
-    ctx.update(&mut app, keys("@@neon1 @claude2 review this<enter>"));
-    let after = ctx.redact_buffer();
-    assert!(
-        after.contains("Message sent to @neon1, @claude2"),
-        "expected recipients in confirmation:\n{after}"
-    );
-    listened(neon);
-    listened(claude);
 }
 
 /// Pressing `i` on the review summary row creates a whole-review local-only thread rendered under

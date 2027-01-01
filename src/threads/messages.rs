@@ -14,9 +14,11 @@ use crate::pr::local::{Listener, Version, active_listeners};
 use crate::{Res, error::Error};
 use std::{
     collections::BTreeMap,
-    io,
     path::{Path, PathBuf},
-    sync::atomic::Ordering,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 /// A workspace's or a review's threads and messages, as stored.
@@ -75,6 +77,26 @@ impl About {
         }
     }
 
+    /// The directory its files are in, if it has one.
+    fn dir(&self) -> Option<&Path> {
+        match self {
+            About::Workspace { root, .. } => Some(root),
+            About::Review { workdir, .. } => workdir.as_deref(),
+        }
+    }
+
+    /// The whole target, as an agent is told of it.
+    fn whole(&self) -> String {
+        let what = match self {
+            About::Workspace { .. } => "the workspace".to_owned(),
+            About::Review { head, base, .. } => format!("the review of {head} into {base}"),
+        };
+        match self.dir() {
+            Some(dir) => format!("{what} in {}", acp::from_home(dir)),
+            None => what,
+        }
+    }
+
     /// What `delta tui threads reply` is given for an agent's reply, which is local-only, and
     /// what a message says of it: a reply in a review is local-only only with `--local`.
     fn reply_flags(&self) -> (String, &'static str) {
@@ -84,9 +106,10 @@ impl About {
         }
     }
 
-    /// `message` as an agent is given it: who sent it about what, what it says, then `threads`, the
-    /// thread it is about, or every thread, as markdown, then how to `answer` it.
-    fn message_markdown(&self, message: &Message, threads: &str, answer: Answer) -> String {
+    /// `message` as an agent that listens is given it: who sent it about what, what it says, then `threads`, the
+    /// thread it is about, or every thread, as markdown, then how to answer it, with delta
+    /// tui's commands.
+    fn message_markdown(&self, message: &Message, threads: &str) -> String {
         let mut out = format!("{}\n\n{}\n", self.heading(message), message.body);
         let deleted = threads.is_empty() && message.thread.is_some();
         if deleted {
@@ -96,22 +119,7 @@ impl About {
         if deleted {
             return out;
         }
-        if matches!(answer, Answer::InBand { .. }) && message.thread.is_some() {
-            out += "\nAnswer directly in your response; your answer will be posted as a reply in \
-                    this thread. Do not run `delta tui threads reply` or `delta tui threads \
-                    progress`.\n";
-            return out;
-        }
-        let mut agent = message.to.as_deref().unwrap_or("<your-name>").to_owned();
-        let started = match answer {
-            Answer::InBand {
-                session: Some(session),
-            } => {
-                agent += &format!(" --agent-session {}", shell_words::quote(&session));
-                true
-            }
-            _ => false,
-        };
+        let agent = message.to.as_deref().unwrap_or("<your-name>");
         let flags = self.flags();
         let (reply_flags, local_only) = self.reply_flags();
         out += &match message.thread.as_deref() {
@@ -130,19 +138,6 @@ impl About {
                  <your reply>\n\
                  EOF\n\
                  ```\n"
-            ),
-            // Its progress and answer are read as it works.
-            None if started => format!(
-                "\nTo answer a comment, reply in its thread, with the reply on stdin:\n\n\
-                 ```sh\n\
-                 delta tui threads reply <thread-id> {reply_flags} --agent {agent} <<'EOF'\n\
-                 <your reply>\n\
-                 EOF\n\
-                 ```\n\
-                 \nGive the same `--agent` and `--agent-session` to `threads comment`. Your last \
-                 message is shown as your answer to this one, in the bottom bar, so keep it short. \
-                 Do not run `delta tui threads listen`, `delta tui threads progress`, or `delta tui \
-                 threads reply` with no thread id.\n"
             ),
             None => format!(
                 "\nWhile you work, show your progress in the bottom bar at each step, not only at \
@@ -287,10 +282,10 @@ impl Messages {
         })
     }
 
-    /// Send `body` to an agent about `thread`, or the whole target, tagged with `label`, for a
-    /// review as it is at `version`, by `route`: a copy to each agent it mentions at its start. A
-    /// command or agent started for a copy is given the message with the thread, or every thread,
-    /// as `threads_markdown` prints it. `line` is the line `thread` is on now, if it is on one.
+    /// Send `body` to `recipient` about `thread`, or the whole target, tagged with `label`, for a
+    /// review as it is at `version`. An agent started for it is given the message with the thread,
+    /// or every thread, as `threads_markdown` prints it, and is returned. `line` is the line
+    /// `thread` is on now, if it is on one.
     #[allow(clippy::too_many_arguments)]
     pub fn send(
         &self,
@@ -298,55 +293,35 @@ impl Messages {
         thread: Option<&str>,
         version: Option<Version>,
         line: Option<u32>,
-        route: Route,
+        recipient: Recipient,
         label: Option<&str>,
         threads_markdown: impl FnOnce() -> Res<String>,
-    ) -> Res<Vec<StartedMessage>> {
-        let thread_commit = match thread {
-            Some(id) => {
-                let stored = self.read()?;
-                let thread = stored.threads.iter().find(|t| t.id == id).ok_or_else(|| {
-                    Error::Threads(format!("Couldn't send the message: no thread {id}"))
-                })?;
-                commit_of(thread)
-            }
-            None => None,
+    ) -> Res<Option<StartedMessage>> {
+        if let Some(id) = thread
+            && !self.read()?.threads.iter().any(|t| t.id == id)
+        {
+            return Err(Error::Threads(format!(
+                "Couldn't send the message: no thread {id}"
+            )));
+        }
+        let threads = match recipient {
+            Recipient::Started { .. } => threads_markdown()?,
+            Recipient::Listener(_) => String::new(),
         };
-        let copies: Vec<(Option<String>, Option<Run>)> = match route {
-            // It finds the agent itself, unless one is mentioned.
-            Route::Command(command) => mentioned(body)?
-                .into_iter()
-                .map(|to| (to, Some(Run::Command(command.clone()))))
-                .collect(),
-            Route::Agents(recipients) => recipients
-                .into_iter()
-                .map(|recipient| match recipient {
-                    Recipient::Listener(to) => Ok((to, None)),
-                    Recipient::OneOf(agents) => Err(which_agent(agents.keys().map(String::as_str))),
-                    Recipient::Started {
-                        name,
-                        command,
-                        session,
-                    } => Ok((
-                        Some(name),
-                        Some(Run::Agent(command, session.unwrap_or(Session::New))),
-                    )),
-                })
-                .collect::<Res<_>>()?,
-        };
-        let threads = match copies.iter().any(|(_, run)| run.is_some()) {
-            true => threads_markdown()?,
-            false => String::new(),
-        };
-        let commit = version.map(|v| v.head.to_string()).or(thread_commit);
-        let flags = self.about.flags();
         let now = chrono::Local::now().fixed_offset();
-        let mut to_store = vec![];
-        let mut started = vec![];
-        for (to, run) in copies {
+        let mut started = None;
+        {
+            let (to, start) = match recipient {
+                Recipient::Listener(to) => (to, None),
+                Recipient::Started {
+                    name,
+                    command,
+                    session,
+                } => (Some(name), Some((command, session))),
+            };
             let id = new_id();
-            let delivered_at = match run {
-                Some(run) => {
+            let delivered_at = match start {
+                Some((command, session)) => {
                     let message = Message {
                         id: id.clone(),
                         from: self.reviewer.clone(),
@@ -356,70 +331,23 @@ impl Messages {
                         sent_to: to.clone(),
                         version,
                     };
-                    let (dir, branch) = match &self.about {
-                        About::Workspace { root, branch, .. } => (root, branch.as_deref()),
-                        About::Review { head, workdir, .. } => (
-                            workdir.as_ref().ok_or(Error::NoRepoWorkdir)?,
-                            Some(head.as_str()),
-                        ),
-                    };
-                    let (spawned, session) = match run {
-                        Run::Command(command) => {
-                            let ctx = SendMessageContext {
-                                branch,
-                                agent: to.as_deref(),
-                                commit: commit.as_deref(),
-                                thread,
-                                target: &flags,
-                            };
-                            let answer = Answer::InBand { session: None };
-                            let text = self.about.message_markdown(&message, &threads, answer);
-                            let spawned = spawn_message_command(
-                                "send-message-command",
-                                dir,
-                                &ctx,
-                                &command,
-                                &text,
-                            )?;
-                            (spawned, None)
-                        }
-                        Run::Agent(command, session @ Session::Live(_)) => {
-                            let ctx = SendMessageContext {
-                                branch,
-                                agent: to.as_deref(),
-                                commit: commit.as_deref(),
-                                thread,
-                                target: &flags,
-                            };
-                            let text = self.conversation_text(&message, line, &threads)?;
-                            let spawned =
-                                spawn_message_command(LIVE_SETTING, dir, &ctx, &command, &text)?;
-                            (spawned, Some(session))
-                        }
-                        Run::Agent(command, session) => {
-                            let (about, threads) = (self.about.clone(), threads.clone());
-                            let spawned = acp::start(acp::Turn {
-                                name: message.to.clone().unwrap_or_default(),
-                                command,
-                                dir: dir.clone(),
-                                session: session.clone(),
-                                prompt: Box::new(move |session| {
-                                    let session = Some(acp::recorded(session));
-                                    let answer = Answer::InBand { session };
-                                    about.message_markdown(&message, &threads, answer)
-                                }),
-                            })
-                            .map_err(Error::Threads)?;
-                            (spawned, Some(session))
-                        }
-                    };
-                    started.push(StartedMessage {
+                    let dir = self.about.dir().ok_or(Error::NoRepoWorkdir)?;
+                    let prompt = self.prompt(&message, line, &threads)?;
+                    let recorded = session.recorded();
+                    let agent = acp::start(acp::Turn {
+                        name: to.clone().unwrap_or_default(),
+                        command,
+                        dir: dir.to_owned(),
+                        session,
+                        prompt,
+                    })
+                    .map_err(Error::Threads)?;
+                    started = Some(StartedMessage {
                         message_id: id.clone(),
                         thread_id: thread.map(str::to_owned),
-                        agent: to.clone(),
-                        spawned,
-                        session: session.as_ref().and_then(Session::recorded),
-                        by_delta: session.is_some(),
+                        to: to.clone().unwrap_or_default(),
+                        agent,
+                        session: recorded,
                         wrote: false,
                         replied: false,
                     });
@@ -427,7 +355,7 @@ impl Messages {
                 }
                 None => None,
             };
-            to_store.push(StoredMessage {
+            let stored = StoredMessage {
                 id,
                 body: body.to_owned(),
                 thread: thread.map(str::to_owned),
@@ -442,25 +370,26 @@ impl Messages {
                 label: label.map(str::to_owned),
                 progress: None,
                 answer: None,
-            });
+            };
+            self.update(|messages| messages.messages.push(stored))?;
         }
-        self.update(|stored| stored.messages.extend(to_store))?;
         Ok(started)
     }
 
-    /// `message` as the person would write it to a session of its agent's open elsewhere, which
-    /// shows it as theirs: what the thread is on, which is at `line` now if it is on one, then what has been said in it since the agent
-    /// last wrote, and `message`'s own words. `threads` are every thread, for a message about the
-    /// whole target.
-    fn conversation_text(
-        &self,
-        message: &Message,
-        line: Option<u32>,
-        threads: &str,
-    ) -> Res<String> {
-        let words = without_mentions(&message.body);
+    /// What an agent delta tui sends `message` to is told: what the person would write in its session,
+    /// which is all a session open in a terminal should show. It says what the thread is on, which is
+    /// at `line` now if it is on one, then what has been said in it since the agent last wrote, and
+    /// `message`'s own words. `threads` are every thread, for a message about the whole target.
+    ///
+    /// It says nothing of delta or of how to answer: the agent replies as it does to anyone, and
+    /// delta puts the reply in the thread.
+    fn prompt(&self, message: &Message, line: Option<u32>, threads: &str) -> Res<String> {
+        let words = message.body.trim();
         let Some(id) = &message.thread else {
-            return Ok(format!("{words}\n{threads}"));
+            return Ok(format!(
+                "{words}\n\nAbout {}\n{threads}",
+                self.about.whole()
+            ));
         };
         let stored = self.read()?;
         let thread =
@@ -469,6 +398,19 @@ impl Messages {
             })?;
         let anchor = &thread.anchor;
         let commit = commit_of(thread).map(|oid| oid[..oid.len().min(7)].to_owned());
+        let in_commit = match &self.about {
+            About::Workspace { .. } => commit.clone(),
+            About::Review { workdir, .. } => message
+                .version
+                .map(|version| version.head)
+                .filter(|head| checked_out(workdir.as_deref()) != Some(*head))
+                .map(|head| head.to_string()[..7].to_owned()),
+        }
+        .map_or(String::new(), |commit| format!(" in commit {commit}"));
+        let path = || match self.about.dir() {
+            Some(dir) => acp::from_home(&dir.join(&anchor.path)),
+            None => anchor.path.clone(),
+        };
         let on = match (thread.subject, commit) {
             (Subject::Line, _) => {
                 let last = line.unwrap_or(anchor.line);
@@ -480,13 +422,13 @@ impl Messages {
                     Side::Old => " (removed)",
                     Side::New => "",
                 };
-                format!("{}:{lines}{removed}", anchor.path)
+                format!("{}:{lines}{removed}{in_commit}", path())
             }
-            (Subject::File, _) => anchor.path.clone(),
+            (Subject::File, _) => format!("{}{in_commit}", path()),
             (Subject::Commit, Some(commit)) => format!("commit {commit}"),
             (Subject::PrBody, _) => "the PR's description".to_owned(),
             (Subject::Walkthrough, _) => "the walkthrough".to_owned(),
-            (Subject::Review | Subject::Commit, _) => self.about.name().to_owned(),
+            (Subject::Review | Subject::Commit, _) => self.about.whole(),
         };
         let mut out = format!("Comment on {on}\n");
         if !anchor.text.is_empty() {
@@ -509,7 +451,7 @@ impl Messages {
                 true => String::new(),
                 false => format!("{who}: "),
             };
-            out += &format!("\n{says}{}\n", without_mentions(&comment.body));
+            out += &format!("\n{says}{}\n", comment.body.trim());
         }
         if words != RESPOND {
             out += &format!("\n{words}\n");
@@ -517,38 +459,42 @@ impl Messages {
         Ok(out)
     }
 
-    /// Refuse, before `comment` is written in `thread`, or in a new thread, if asking an agent to
-    /// respond to it would be refused (see [`Messages::recipients`]).
-    pub fn check_can_ask(&self, comment: &str, thread: Option<&str>) -> Res<()> {
-        self.recipients(
-            &respond_to_thread_message(comment),
-            thread,
-            &BTreeMap::new(),
-        )?;
-        Ok(())
+    /// Whom a message about `thread`, or a new thread, sent from the command line, goes to: only an
+    /// agent that listens, as only delta tui starts agents. Refused, before a comment is written with
+    /// it, where delta tui would have to choose.
+    pub fn listener_for(&self, thread: Option<&str>) -> Res<Recipient> {
+        match self.destination(thread, &BTreeMap::new())? {
+            Destination::Known(Recipient::Listener(to)) => Ok(Recipient::Listener(to)),
+            Destination::Known(Recipient::Started { .. }) => Err(Error::Threads(
+                "Couldn't send: the thread's session is reached from delta tui. Send it from there"
+                    .to_owned(),
+            )),
+            Destination::Choose => Err(Error::Threads(
+                "Couldn't send: several agents are listening. Send it from delta tui, to choose one"
+                    .to_owned(),
+            )),
+        }
     }
 
-    /// Send an agent a message asking it to respond to `thread_id`, whose latest comment is
-    /// `comment`, as saving a comment with a message does in delta tui. The message waits for
-    /// `threads listen`: `send-message-command` is not run, and no agent started.
-    pub fn ask_to_respond(
-        &self,
-        thread_id: &str,
-        comment: &str,
-        version: Option<Version>,
-    ) -> Res<()> {
-        let body = respond_to_thread_message(comment);
-        let route = Route::Agents(self.recipients(&body, Some(thread_id), &BTreeMap::new())?);
-        self.send(&body, Some(thread_id), version, None, route, None, || {
-            unreachable!("no command is run")
-        })?;
+    /// Send a message asking the agent to respond to `thread_id`, as saving a comment with a
+    /// message does in delta tui. The message waits for `threads listen`: no agent is started.
+    pub fn ask_to_respond(&self, thread_id: &str, version: Option<Version>) -> Res<()> {
+        let recipient = self.listener_for(Some(thread_id))?;
+        self.send(
+            RESPOND,
+            Some(thread_id),
+            version,
+            None,
+            recipient,
+            None,
+            || unreachable!("no command is run"),
+        )?;
         Ok(())
     }
 
     /// `message` as `delta tui threads listen` prints it (see [`About::message_markdown`]).
     pub fn message_markdown(&self, message: &Message, threads: &str) -> String {
-        self.about
-            .message_markdown(message, threads, Answer::Commands)
+        self.about.message_markdown(message, threads)
     }
 
     /// The agents connected: listening for messages about the target, or working on one.
@@ -583,94 +529,63 @@ impl Messages {
         }
     }
 
-    /// Whom a message `body`, about `thread` if given, is for: the agents it mentions; or else the
-    /// agent in the thread, if delta tui started it; or else the only agent connected, or if none
-    /// is, the only one of `agents`, those delta tui can start, by name; or else, of several, the
-    /// one that last wrote in the thread or was last sent a message about it. With none to be had,
-    /// it is for whichever listens first. One that several connected could answer is refused; which
-    /// of several to start is for the person to say.
-    pub fn recipients(
+    /// Where a message about `thread`, or the whole target, goes, of `agents`, by name with their
+    /// commands, delta tui can start. A thread has one session: that of the agent that last wrote in
+    /// it, or was last sent a message about it. With none, the person chooses, unless there is no
+    /// choice: with no agents to start, the one agent listening, or with none, whichever listens
+    /// first.
+    pub fn destination(
         &self,
-        body: &str,
         thread: Option<&str>,
         agents: &BTreeMap<String, String>,
-    ) -> Res<Vec<Recipient>> {
+    ) -> Res<Destination> {
         let stored = self.read()?;
-        let comments: Vec<&StoredComment> = stored
-            .threads
-            .iter()
-            .filter(|t| Some(t.id.as_str()) == thread)
-            .flat_map(|t| t.comments.iter().rev())
-            .filter(|c| c.agent.is_some())
-            .collect();
-        // The session in the thread that delta tui started for the agent `name`.
-        let session = |name: &str| {
-            let last = comments.iter().find(|c| c.agent.as_deref() == Some(name))?;
-            Session::of_comment(last.session.as_deref()?)
-        };
-        let listeners = self.listeners()?;
-        let recipient = |name: Option<String>| {
-            let Some(name) = name else {
-                return Recipient::Listener(None);
-            };
-            let session = session(&name);
-            let listening = listeners.iter().any(|l| l.agent.as_ref() == Some(&name));
-            match agents.get(&name) {
-                Some(command) if session.is_some() || !listening => Recipient::Started {
+        let known = |name: &str, session: Option<&str>| match session.and_then(Session::of_comment)
+        {
+            Some(session) => match agents.get(name) {
+                Some(command) => Ok(Recipient::Started {
+                    name: name.to_owned(),
                     command: command.clone(),
                     session,
-                    name,
-                },
-                _ => Recipient::Listener(Some(name)),
-            }
+                }),
+                None => Err(Error::Threads(format!(
+                    "Couldn't send: {name}, whose session the thread is in, isn't one of your agents"
+                ))),
+            },
+            None => Ok(Recipient::Listener(Some(name.to_owned()))),
         };
-        let mentioned = mentioned(body)?;
-        if mentioned.iter().any(Option::is_some) {
-            return Ok(mentioned.into_iter().map(recipient).collect());
-        }
-        let wrote = comments.first().and_then(|c| c.agent.clone());
-        if let Some(name) = &wrote
-            && agents.contains_key(name)
-            && session(name).is_some()
-        {
-            return Ok(vec![recipient(wrote)]);
-        }
-        // Not those working that delta tui can start: it starts them again, for another thread.
-        let mut names: Vec<Option<String>> = vec![];
-        for agent in self.connected_to(&stored)? {
-            let startable = agent
-                .name
-                .as_ref()
-                .is_some_and(|name| agents.contains_key(name));
-            if !names.contains(&agent.name) && (agent.listening || !startable) {
-                names.push(agent.name);
+        if let Some(id) = thread {
+            let wrote = stored
+                .threads
+                .iter()
+                .filter(|t| t.id == id)
+                .flat_map(|t| t.comments.iter().rev())
+                .find(|c| c.agent.is_some());
+            if let Some(comment) = wrote {
+                let name = comment.agent.as_deref().expect("found by its agent");
+                return Ok(Destination::Known(known(name, comment.session.as_deref())?));
+            }
+            // A listener that took a message about it and hasn't written in it yet.
+            let sent = stored
+                .messages
+                .iter()
+                .rev()
+                .filter(|m| m.thread.as_deref() == Some(id))
+                .find_map(|m| m.to.as_deref());
+            if let Some(name) = sent.filter(|name| !agents.contains_key(*name)) {
+                return Ok(Destination::Known(Recipient::Listener(Some(
+                    name.to_owned(),
+                ))));
             }
         }
-        let to_start = names.is_empty();
-        if to_start {
-            names = agents.keys().cloned().map(Some).collect();
-        }
-        if names.len() < 2 {
-            return Ok(vec![recipient(names.pop().flatten())]);
-        }
-        let sent = stored
-            .messages
-            .iter()
-            .rev()
-            .filter(|m| thread.is_some() && m.thread.as_deref() == thread)
-            .find_map(|m| m.to.clone());
-        if let Some(name) = [wrote, sent]
-            .into_iter()
-            .find(|name| name.is_some() && names.contains(name))
-        {
-            return Ok(vec![recipient(name)]);
-        }
-        if to_start {
-            return Ok(vec![Recipient::OneOf(agents.clone())]);
-        }
-        Err(which_agent(
-            names.iter().map(|name| name.as_deref().unwrap_or(UNNAMED)),
-        ))
+        let listeners = self.listeners()?;
+        Ok(match listeners.as_slice() {
+            [] if agents.is_empty() => Destination::Known(Recipient::Listener(None)),
+            [only] if agents.is_empty() => Destination::Known(Recipient::Listener(Some(
+                only.agent.clone().unwrap_or_else(|| UNNAMED.to_owned()),
+            ))),
+            _ => Destination::Choose,
+        })
     }
 
     /// The messages for `agent` that no `listen` has printed, marked printed, and as being for
@@ -743,7 +658,7 @@ impl Messages {
         Ok(())
     }
 
-    /// Record `agent`'s progress, written to `send-message-command`'s output, in the thread
+    /// Record `agent`'s progress, as an agent delta tui started, in the thread
     /// `thread_id`, if it is still there, or on the message about the whole target.
     fn record_progress(
         &self,
@@ -764,7 +679,7 @@ impl Messages {
         }
     }
 
-    /// Record `agent`'s reply, written to `send-message-command`'s output, in the thread
+    /// Record `agent`'s reply, as an agent delta tui started, in the thread
     /// `thread_id`, if it is still there, and mark the message `message_id` done.
     fn record_reply(
         &self,
@@ -794,66 +709,50 @@ impl Messages {
         })
     }
 
-    /// Record `event`, from the command or agent started for `started`, a message sent from here:
-    /// the agent's progress and reply in the message's thread, or on the message about the whole
-    /// target, and the message done once the command exits. Plain output from a command that
-    /// succeeds without writing a reply is its reply. One that fails without writing anything
-    /// leaves no message.
-    pub fn record(&self, started: &mut StartedMessage, event: MessageStreamEvent) -> Recorded {
+    /// Record `event`, from the agent started for `started`, a message sent from here: its progress
+    /// and reply in the message's thread, or on the message about the whole target, and the message
+    /// done once it exits. One that fails without writing anything leaves no message.
+    pub fn record(&self, started: &mut StartedMessage, event: AgentEvent) -> Recorded {
         let session = started.session.clone();
         let session = session.as_deref();
         let id = started.message_id.as_str();
         let thread = started.thread_id.as_deref();
-        let default_agent = started.agent.as_deref().unwrap_or("agent");
+        let agent = started.to.as_str();
         let mut recorded = Recorded::default();
         let stored = match event {
-            MessageStreamEvent::Session(id) => {
+            AgentEvent::Session(id) => {
                 started.session = Some(acp::recorded(&id));
                 Ok(())
             }
-            MessageStreamEvent::Progress { body, agent } => {
+            AgentEvent::Waiting => self.record_waiting(thread, agent, session),
+            AgentEvent::Progress(body) => {
                 started.wrote = true;
-                let agent = agent.as_deref().unwrap_or(default_agent);
                 self.record_progress(thread, &body, agent, session)
             }
-            MessageStreamEvent::Reply { body, agent } => match thread {
-                Some(thread) => {
-                    started.wrote = true;
-                    started.replied = true;
-                    let agent = agent.as_deref().unwrap_or(default_agent);
-                    self.record_reply(thread, &body, agent, session, id)
+            AgentEvent::Reply(body) => {
+                started.wrote = true;
+                started.replied = true;
+                match thread {
+                    Some(thread) => self.record_reply(thread, &body, agent, session, id),
+                    None => self.record_answer(id, &body, agent),
                 }
-                None if started.by_delta => {
-                    started.wrote = true;
-                    started.replied = true;
-                    self.record_answer(id, &body, default_agent)
-                }
-                None => Ok(()),
-            },
-            MessageStreamEvent::Exited {
-                failed,
-                plain_stdout,
-            } => {
+            }
+            AgentEvent::Exited { failed } => {
                 recorded.exited = true;
-                if started.spawned.cancelled.load(Ordering::SeqCst) {
-                    recorded.cancelled = true;
-                    // What an agent delta tui started had said stays, as its session is kept with
-                    // it, for the next message to continue.
-                    self.finish(id, thread, !started.by_delta)
-                } else if let Some(why) = failed {
-                    recorded.errors.push(Error::Threads(why));
-                    if started.wrote {
-                        self.finish(id, thread, false)
-                    } else {
-                        self.discard(id)
+                recorded.cancelled = started.agent.cancelled.load(Ordering::SeqCst);
+                match failed {
+                    // What it had said stays, as its session is kept with it, for the next message to
+                    // continue.
+                    _ if recorded.cancelled && started.wrote => self.finish(id),
+                    _ if recorded.cancelled => self.discard(id, thread),
+                    Some(why) => {
+                        recorded.errors.push(Error::Threads(why));
+                        match started.wrote {
+                            true => self.finish(id),
+                            false => self.discard(id, thread),
+                        }
                     }
-                } else if let Some(thread) = thread
-                    && !started.replied
-                    && !plain_stdout.trim().is_empty()
-                {
-                    self.record_reply(thread, plain_stdout.trim(), default_agent, session, id)
-                } else {
-                    Ok(())
+                    None => Ok(()),
                 }
             }
         };
@@ -910,42 +809,53 @@ impl Messages {
         Ok(found)
     }
 
-    /// Stop the agent started for `started` as delta tui quits, leaving what it had said. A
-    /// `send-message-command` is left to finish.
+    /// Stop the agent started for `started` as delta tui quits, leaving what it had said.
     pub fn stop(&self, started: &StartedMessage) -> Res<()> {
-        if !started.by_delta {
-            return Ok(());
-        }
-        started.spawned.cancel();
-        self.finish(&started.message_id, started.thread_id.as_deref(), false)
+        started.agent.cancel();
+        self.finish(&started.message_id)
     }
 
-    /// Mark the message `message_id` done, removing the agent's unfinished comment in the thread
-    /// `thread_id` if `remove_unfinished`.
-    fn finish(
-        &self,
-        message_id: &str,
-        thread_id: Option<&str>,
-        remove_unfinished: bool,
-    ) -> Res<()> {
+    /// Mark the message `message_id` done.
+    fn finish(&self, message_id: &str) -> Res<()> {
         let now = chrono::Local::now().fixed_offset();
         self.update(|stored| {
             if let Some(m) = stored.messages.iter_mut().find(|m| m.id == message_id) {
                 m.done_at = Some(now);
             }
-            if remove_unfinished
-                && let Some(id) = thread_id
-                && let Some(thread) = stored.threads.iter_mut().find(|t| t.id == id)
-            {
-                thread.comments.retain(|c| !c.unfinished);
+        })
+    }
+
+    /// Remove the message `message_id`, as when an agent fails before writing anything, with what says
+    /// in the thread `thread_id` that it was waiting.
+    fn discard(&self, message_id: &str, thread_id: Option<&str>) -> Res<()> {
+        self.update(|stored| {
+            stored.messages.retain(|m| m.id != message_id);
+            for thread in &mut stored.threads {
+                if Some(thread.id.as_str()) == thread_id {
+                    thread
+                        .comments
+                        .retain(|c| !(c.unfinished && c.body == WAITING));
+                }
             }
         })
     }
 
-    /// Remove the message `message_id`, as when `send-message-command` fails before writing
-    /// anything.
-    fn discard(&self, message_id: &str) -> Res<()> {
-        self.update(|stored| stored.messages.retain(|m| m.id != message_id))
+    /// Say in the thread `thread_id` that a message in it waits for `agent` to answer another,
+    /// unless it is that other one's thread, which has what the agent says of it.
+    fn record_waiting(
+        &self,
+        thread_id: Option<&str>,
+        agent: &str,
+        session: Option<&str>,
+    ) -> Res<()> {
+        let is_its_thread = |t: &StoredThread| {
+            let at_work = |c: &StoredComment| c.unfinished && c.agent.as_deref() == Some(agent);
+            Some(t.id.as_str()) == thread_id && t.comments.iter().any(at_work)
+        };
+        if self.read()?.threads.iter().any(is_its_thread) {
+            return Ok(());
+        }
+        self.record_progress(thread_id, WAITING, agent, session)
     }
 
     /// Record `agent`'s progress on the latest message about the whole target, for the bottom
@@ -997,6 +907,12 @@ fn commit_of(thread: &StoredThread) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// The commit checked out in the worktree `dir`.
+fn checked_out(dir: Option<&Path>) -> Option<git2::Oid> {
+    let repo = git2::Repository::open(dir?).ok()?;
+    repo.head().ok()?.target()
+}
+
 /// For a message about a review, the commits the review's diff was of when it was sent.
 fn version_of(message: &StoredMessage) -> Res<Option<Version>> {
     if message.commit.is_empty() && message.merge_base.is_empty() {
@@ -1033,35 +949,8 @@ pub(crate) fn wait(targets: &[&Messages], agent: Option<&str>) -> Res<Vec<(usize
     }
 }
 
-/// The message asking an agent to respond to a thread whose latest comment is `comment`: to the
-/// agents the comment mentions, or else to any agent.
-pub(crate) fn respond_to_thread_message(comment: &str) -> String {
-    let mentions = parse_mentions(comment);
-    if mentions.is_empty() {
-        return RESPOND.to_owned();
-    }
-    let prefix = mentions
-        .iter()
-        .map(|m| format!("@{m}"))
-        .collect::<Vec<_>>()
-        .join(" ");
-    format!("{prefix} {RESPOND}")
-}
-
 /// What a message asks when it says nothing more than the comments in its thread do.
 pub(crate) const RESPOND: &str = "Please respond to this thread";
-
-/// `text` without the mentions it starts with, which say whom it is for.
-fn without_mentions(text: &str) -> &str {
-    let mut end = 0;
-    for (start, after, _) in mention_spans(text) {
-        if !text[end..start].trim().is_empty() {
-            break;
-        }
-        end = after;
-    }
-    text[end..].trim()
-}
 
 /// Active messages agents are working on or queued waiting for an agent.
 fn working_messages(messages: &[StoredMessage]) -> Vec<Working> {
@@ -1196,79 +1085,6 @@ fn undeliver_messages(messages: &mut [StoredMessage], taken: &[Message]) {
     }
 }
 
-/// Extract unique `@<name>` agent mentions from `text`, preserving order.
-/// A mention starts with `@` at the beginning of `text` or after whitespace, followed by one or
-/// more ASCII alphanumeric, `_`, or `-` characters.
-pub(crate) fn parse_mentions(text: &str) -> Vec<String> {
-    let mut mentions = Vec::new();
-    for (_, _, name) in mention_spans(text) {
-        if !mentions.iter().any(|m: &String| m == name) {
-            mentions.push(name.to_owned());
-        }
-    }
-    mentions
-}
-
-fn mention_spans(text: &str) -> Vec<(usize, usize, &str)> {
-    let mut spans = Vec::new();
-    let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let at_word_start = i == 0 || bytes[i - 1].is_ascii_whitespace();
-        if at_word_start && bytes[i] == b'@' {
-            let start = i + 1;
-            let mut end = start;
-            while end < bytes.len()
-                && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_' || bytes[end] == b'-')
-            {
-                end += 1;
-            }
-            if end > start {
-                spans.push((i, end, &text[start..end]));
-            }
-            i = end;
-        } else {
-            i += 1;
-        }
-    }
-    spans
-}
-
-/// The agents a message `body` mentions: `vec![None]` when it mentions none, a single `Some(name)` when one
-/// agent is mentioned anywhere, or one `Some(name)` per unique mention when multiple agents are
-/// mentioned — which is permitted only if every mention is at the beginning of `body`.
-fn mentioned(body: &str) -> Res<Vec<Option<String>>> {
-    let spans = mention_spans(body);
-    let mut unique = Vec::new();
-    for (_, _, name) in &spans {
-        if !unique.iter().any(|m: &String| m == name) {
-            unique.push((*name).to_owned());
-        }
-    }
-    if unique.is_empty() {
-        return Ok(vec![None]);
-    }
-    if unique.len() > 1 {
-        let bytes = body.as_bytes();
-        let mut cursor = 0;
-        for (start, end, _) in &spans {
-            while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
-                cursor += 1;
-            }
-            if *start != cursor {
-                return Err(Error::Threads(
-                    "Couldn't send the message: delta sends a copy of the whole message to every \
-                     mentioned agent; to send to multiple agents, mention them all at the \
-                     beginning of the message"
-                        .to_owned(),
-                ));
-            }
-            cursor = *end;
-        }
-    }
-    Ok(unique.into_iter().map(Some).collect())
-}
-
 /// Whether a message for `to` is for a listener with `--agent` `agent`.
 fn message_matches_listener(to: Option<&str>, agent: Option<&str>) -> bool {
     match to {
@@ -1277,246 +1093,85 @@ fn message_matches_listener(to: Option<&str>, agent: Option<&str>) -> bool {
     }
 }
 
-/// Metadata passed to `send-message-command` via `DELTA_*` environment variables.
-struct SendMessageContext<'a> {
-    pub branch: Option<&'a str>,
-    pub agent: Option<&'a str>,
-    pub commit: Option<&'a str>,
-    pub thread: Option<&'a str>,
-    pub target: &'a str,
-}
-
-/// How a message is sent.
-pub(crate) enum Route {
-    /// With `send-message-command`.
-    Command(String),
-    Agents(Vec<Recipient>),
-}
-
-/// An agent a message is for.
+/// The session a message is for.
 #[derive(Clone, Debug)]
 pub(crate) enum Recipient {
-    /// The agent that listens for it: the one of this name, or whichever listens first.
+    /// That of the agent that listens for it: the one of this name, or whichever listens first.
     Listener(Option<String>),
-    /// An agent delta tui starts, with `command`, in `session`: none until the person has said
-    /// what session to start from, as they are asked when the thread has none.
+    /// A session delta tui sends it to, by starting the agent `name` with `command`.
     Started {
         name: String,
         command: String,
-        session: Option<Session>,
+        session: Session,
     },
-    /// Whichever of these agents, by name with their commands, the person starts.
-    OneOf(BTreeMap<String, String>),
 }
 
-/// The error for a message that could be for any of the agents `names`.
-pub(crate) fn which_agent<'a>(names: impl IntoIterator<Item = &'a str>) -> Error {
-    let mentions: Vec<String> = names.into_iter().map(|name| format!("@{name}")).collect();
-    let (last, rest) = mentions.split_last().expect("there are several");
-    Error::Threads(format!(
-        "Couldn't send: start the message with {} or {last}, as several agents could answer it",
-        rest.join(", ")
-    ))
+/// Where a message goes.
+#[derive(Clone, Debug)]
+pub(crate) enum Destination {
+    Known(Recipient),
+    /// To the session the person chooses.
+    Choose,
 }
 
-/// What is started for a copy of a message.
-enum Run {
-    Command(String),
-    Agent(String, Session),
-}
+/// What is shown for a message that waits for its agent.
+const WAITING: &str = "Waiting for its answer to another message";
 
-/// How an agent is told to answer a message.
-enum Answer {
-    /// With delta tui's commands, as an agent that listens does.
-    Commands,
-    /// About a thread, by what it says, which is read as it runs. `session` is the session of an
-    /// agent delta tui started, as its comments record it.
-    InBand { session: Option<String> },
-}
-
-/// An event from a running `send-message-command`, or an agent delta tui started.
-pub(crate) enum MessageStreamEvent {
-    /// The id of the agent's session.
+/// What comes of an agent delta tui started.
+pub(crate) enum AgentEvent {
+    /// The id of its session.
     Session(String),
-    Progress {
-        body: String,
-        agent: Option<String>,
-    },
-    Reply {
-        body: String,
-        agent: Option<String>,
-    },
+    /// It waits for the agent to answer another message in the session.
+    Waiting,
+    Progress(String),
+    Reply(String),
     Exited {
         /// What to tell the person, if it failed.
         failed: Option<String>,
-        plain_stdout: String,
     },
 }
 
-/// A running `send-message-command`, or agent delta tui started.
-pub(crate) struct SpawnedMessageCommand {
+/// An agent delta tui started, running.
+pub(crate) struct StartedAgent {
     pub pid: u32,
-    pub cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    pub events: std::sync::mpsc::Receiver<MessageStreamEvent>,
+    pub cancelled: Arc<AtomicBool>,
+    pub events: std::sync::mpsc::Receiver<AgentEvent>,
 }
 
-impl SpawnedMessageCommand {
-    /// Ask the running command to stop by sending `SIGTERM` to its process group.
+impl StartedAgent {
+    /// Ask it to stop, by sending `SIGTERM` to its process group.
     pub(crate) fn cancel(&self) {
-        self.cancelled
-            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.cancelled.store(true, Ordering::SeqCst);
         #[cfg(unix)]
+        // SAFETY: kill(2) with a negative pid signals a process group and touches no memory.
         unsafe {
-            // Send SIGTERM to the command's process group so both `sh` and any child receive it.
             libc::kill(-(self.pid as libc::pid_t), libc::SIGTERM);
         }
     }
 }
 
-/// A message whose `send-message-command` has been spawned and is running asynchronously.
+/// A message to an agent delta tui started for it, which is running.
 pub(crate) struct StartedMessage {
     pub message_id: String,
     pub thread_id: Option<String>,
-    pub agent: Option<String>,
-    pub spawned: SpawnedMessageCommand,
-    /// The session of an agent delta tui started, once known, as comments record it.
+    /// The agent's name.
+    pub to: String,
+    pub agent: StartedAgent,
+    /// The agent's session, once known, as comments record it.
     pub session: Option<String>,
-    /// Whether the message is to a session delta tui knows, rather than sent with
-    /// `send-message-command`.
-    pub by_delta: bool,
-    /// Whether the command has written progress or a reply.
+    /// Whether the agent has written progress or a reply.
     wrote: bool,
     /// Whether it has written a reply.
     pub replied: bool,
 }
 
-/// What [`Messages::record`] made of an event from a running `send-message-command`.
+/// What [`Messages::record`] made of an event from an agent.
 #[derive(Default)]
 pub(crate) struct Recorded {
-    /// Whether the command has exited.
+    /// Whether the agent has exited.
     pub exited: bool,
     /// Whether it exited because it was cancelled.
     pub cancelled: bool,
-    /// What went wrong: the command failing, or what it wrote not being stored.
+    /// What went wrong: the agent failing, or what it wrote not being stored.
     pub errors: Vec<Error>,
-}
-
-/// Parse one stdout line from `send-message-command` as a JSONL progress/reply event, if it is one.
-fn parse_stream_line(line: &str) -> Option<MessageStreamEvent> {
-    let trimmed = line.trim();
-    if !trimmed.starts_with('{') {
-        return None;
-    }
-    let val: serde_json::Value = serde_json::from_str(trimmed).ok()?;
-    let obj = val.as_object()?;
-    let kind = obj.get("type")?.as_str()?;
-    let body = obj.get("body")?.as_str()?.to_owned();
-    let agent = obj
-        .get("agent")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned);
-    match kind {
-        "progress" => Some(MessageStreamEvent::Progress { body, agent }),
-        "reply" => Some(MessageStreamEvent::Reply { body, agent }),
-        _ => None,
-    }
-}
-
-/// The setting whose command sends to a session open elsewhere.
-const LIVE_SETTING: &str = "live-session-command";
-
-/// Format an error from a failed command, the setting `setting`'s.
-fn message_command_error(setting: &str, status: std::process::ExitStatus, stderr: &str) -> String {
-    let why = match stderr.trim() {
-        "" => format!("failed ({status})"),
-        // It speaks for the session, which is all the person knows of.
-        stderr if setting == LIVE_SETTING => {
-            return format!("Couldn't send the message: {stderr}");
-        }
-        stderr => format!("failed: {stderr}"),
-    };
-    format!("Couldn't send the message: {setting} {why}")
-}
-
-/// Spawn `command`, the setting `setting`'s, in `dir`, with `DELTA_BRANCH`, `DELTA_AGENT`,
-/// `DELTA_COMMIT`, `DELTA_THREAD`, and `DELTA_TARGET` set in the environment and `message` written
-/// to stdin. Returns a handle streaming stdout events and completion on a background thread.
-fn spawn_message_command(
-    setting: &'static str,
-    dir: &Path,
-    ctx: &SendMessageContext<'_>,
-    command: &str,
-    message: &str,
-) -> Res<SpawnedMessageCommand> {
-    use std::io::{BufRead, BufReader, Read, Write};
-    use std::process::{Command, Stdio};
-    let failed =
-        |why: String| Error::Threads(format!("Couldn't send the message: {setting} {why}"));
-    let mut cmd = Command::new("sh");
-    cmd.arg("-c")
-        .arg(command)
-        .current_dir(dir)
-        .env("DELTA_BRANCH", ctx.branch.unwrap_or(""))
-        .env("DELTA_AGENT", ctx.agent.unwrap_or(""))
-        .env("DELTA_COMMIT", ctx.commit.unwrap_or(""))
-        .env("DELTA_THREAD", ctx.thread.unwrap_or(""))
-        .env("DELTA_TARGET", ctx.target)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
-    }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| failed(format!("couldn't be run: {e}")))?;
-    let pid = child.id();
-    let mut stdin = child.stdin.take().expect("stdin is piped");
-    // A command that doesn't read its stdin closes it.
-    match stdin.write_all(message.as_bytes()) {
-        Err(e) if e.kind() != io::ErrorKind::BrokenPipe => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(failed(format!("couldn't be given the message: {e}")));
-        }
-        _ => drop(stdin),
-    }
-    let stdout = child.stdout.take().expect("stdout is piped");
-    let mut stderr = child.stderr.take().expect("stderr is piped");
-    let (tx, rx) = std::sync::mpsc::channel();
-    let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    std::thread::spawn(move || {
-        let stderr_thread = std::thread::spawn(move || {
-            let mut buf = String::new();
-            let _ = stderr.read_to_string(&mut buf);
-            buf
-        });
-        let mut plain_stdout = String::new();
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if let Some(event) = parse_stream_line(&line) {
-                let _ = tx.send(event);
-            } else {
-                if !plain_stdout.is_empty() {
-                    plain_stdout.push('\n');
-                }
-                plain_stdout.push_str(&line);
-            }
-        }
-        let stderr_text = stderr_thread.join().unwrap_or_default();
-        if let Ok(status) = child.wait() {
-            let _ = tx.send(MessageStreamEvent::Exited {
-                failed: (!status.success())
-                    .then(|| message_command_error(setting, status, &stderr_text)),
-                plain_stdout,
-            });
-        }
-    });
-    Ok(SpawnedMessageCommand {
-        pid,
-        cancelled,
-        events: rx,
-    })
 }

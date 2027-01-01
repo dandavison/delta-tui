@@ -62,7 +62,7 @@ pub(crate) mod branch;
 pub(crate) mod cherry_pick;
 pub(crate) mod command;
 pub(crate) mod commit;
-pub(crate) mod copy_hash;
+pub(crate) mod copy;
 pub(crate) mod discard;
 pub(crate) mod editor;
 pub(crate) mod fetch;
@@ -218,7 +218,8 @@ pub(crate) enum Op {
     Discard,
     Apply,
     Reverse,
-    CopyHash,
+    #[serde(alias = "copy_hash")]
+    Copy,
     DiffToHead,
     ToggleImage,
     ImageLarger,
@@ -321,7 +322,7 @@ impl Op {
             Op::CommentNewline => "Inserting newline",
             Op::CommentSubmitAndMessage => "Saving comment and messaging agent",
             Op::OpenFile => "Opening the file",
-            Op::MessageAgent => "Sending an agent a message",
+            Op::MessageAgent => "Sending a message",
             Op::CancelAgent => "Cancelling the agent",
             Op::RebaseAbort => "Aborting the rebase",
             Op::RebaseContinue => "Continuing the rebase",
@@ -372,7 +373,7 @@ impl Op {
             Op::Discard => "Discarding",
             Op::Apply => "Applying",
             Op::Reverse => "Reversing",
-            Op::CopyHash => "Copying the commit's hash",
+            Op::Copy => "Copying to clipboard",
             Op::DiffToHead => "Diffing",
             Op::ToggleImage => "Rendering the code block",
             Op::ImageLarger | Op::ImageSmaller => "Resizing the image",
@@ -467,10 +468,10 @@ impl Op {
                  or else pick one"
             }
             Op::MessageAgent => {
-                "Send an agent a message about the thread or the review"
+                "Send a message about the thread or the review to its session"
             }
             Op::CancelAgent => {
-                "Cancel the agent delta tui started, or send-message-command, for the thread or review"
+                "Stop the agent delta tui started for the thread or review"
             }
             Op::RebaseAbort => "Abort the rebase",
             Op::RebaseContinue => "Continue the rebase",
@@ -529,7 +530,7 @@ impl Op {
             Op::Discard => "Discard the file, hunk or line",
             Op::Apply => "Apply the file, hunk or line",
             Op::Reverse => "Reverse the file, hunk or line",
-            Op::CopyHash => "Copy the commit's hash",
+            Op::Copy => "Copy the selected lines, or the commit's hash",
             Op::DiffToHead => "Diff from the commit under the cursor to HEAD",
             Op::ToggleImage => "Draw a code block as an image, or as code",
             Op::ImageLarger => "Make the image larger",
@@ -625,7 +626,7 @@ impl Op {
             Op::CommentNewline => "Insert newline",
             Op::CommentSubmitAndMessage => "Save comment and message agent",
             Op::OpenFile => "Open a file",
-            Op::MessageAgent => "Send message to agent (@name)",
+            Op::MessageAgent => "Send message to session",
             Op::CancelAgent => "Cancel running agent",
             Op::RebaseAbort => "abort",
             Op::RebaseContinue => "continue",
@@ -699,7 +700,7 @@ impl Op {
                 None => "Apply",
             },
             Op::Reverse => "Reverse",
-            Op::CopyHash => "Copy hash",
+            Op::Copy => copy::label(state),
             Op::DiffToHead => "Diff to HEAD",
             Op::ToggleImage => "Draw as image or code",
             Op::ImageLarger => "Larger",
@@ -853,7 +854,7 @@ impl Op {
                 | Op::ToggleStage
                 | Op::Apply
                 | Op::Reverse
-                | Op::CopyHash
+                | Op::Copy
                 | Op::DiffToHead
                 | Op::ToggleImage
                 | Op::Blame
@@ -1023,7 +1024,7 @@ impl Op {
             Op::Discard => discard::discard(target),
             Op::Apply => apply::apply(target),
             Op::Reverse => reverse::reverse(target),
-            Op::CopyHash => copy_hash::copy_hash(target),
+            Op::Copy => copy::copy(target, screen),
             Op::DiffToHead => show::diff_to_head(target),
             Op::ToggleImage => image::toggle_image(target),
             Op::ImageLarger => image::resize(screen, true),
