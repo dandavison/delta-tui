@@ -27,11 +27,16 @@ fn open_file(ctx: &mut TestContext, name: &str) -> App {
 #[test]
 fn y_copies_single_line_in_file_view() {
     let mut ctx = setup_clone!();
-    commit(&ctx.dir, "notes.txt", "first line\nsecond line\nthird line\n");
+    commit(
+        &ctx.dir,
+        "notes.txt",
+        "first line\nsecond line\nthird line\n",
+    );
     let mut app = open_file(&mut ctx, "notes.txt");
     with_memory_clipboard(&mut app);
 
-    ctx.update(&mut app, keys("jy"));
+    // Cursor starts on the file header; `jj` moves to line 2.
+    ctx.update(&mut app, keys("jjy"));
 
     assert_eq!(copied(&app), "second line");
     assert!(ctx.redact_buffer().contains("Copied line to clipboard"));
@@ -48,7 +53,7 @@ fn y_copies_selected_lines_in_file_view_and_clears_selection() {
     let mut app = open_file(&mut ctx, "notes.txt");
     with_memory_clipboard(&mut app);
 
-    ctx.update(&mut app, keys("j<shift+down><shift+down>y"));
+    ctx.update(&mut app, keys("jj<shift+down><shift+down>y"));
 
     assert_eq!(copied(&app), "line 2\nline 3\nline 4");
     assert!(ctx.redact_buffer().contains("Copied 3 lines to clipboard"));
@@ -76,7 +81,9 @@ fn y_copies_selected_lines_in_diff_view() {
 fn y_copies_commit_hash_on_commit() {
     let mut ctx = setup_clone!();
     commit(&ctx.dir, "file.txt", "hello\n");
-    let head = run(&ctx.dir, &["git", "rev-parse", "HEAD"]).trim().to_owned();
+    let head = run(&ctx.dir, &["git", "rev-parse", "HEAD"])
+        .trim()
+        .to_owned();
 
     let mut app = ctx.init_app();
     with_memory_clipboard(&mut app);
@@ -94,23 +101,25 @@ fn y_copies_commit_hash_on_commit() {
 fn y_copies_blame_header_hash_and_blame_line() {
     let mut ctx = setup_clone!();
     commit(&ctx.dir, "file.txt", "one\ntwo\n");
-    let head = run(&ctx.dir, &["git", "rev-parse", "HEAD"]).trim().to_owned();
+    let head = run(&ctx.dir, &["git", "rev-parse", "HEAD"])
+        .trim()
+        .to_owned();
 
     let mut app = open_file(&mut ctx, "file.txt");
     with_memory_clipboard(&mut app);
 
-    // Open blame view: cursor starts on the first blame code line.
+    // Open blame view: cursor starts on the blame commit header.
     ctx.update(&mut app, keys("By"));
-    assert_eq!(copied(&app), "one");
-    assert!(ctx.redact_buffer().contains("Copied line to clipboard"));
-
-    // Move up to the blame commit header and copy the commit hash.
-    ctx.update(&mut app, keys("ky"));
     assert_eq!(copied(&app), head);
     assert!(
         ctx.redact_buffer()
             .contains("Commit hash copied to clipboard")
     );
+
+    // Move down to the next blamed code line and copy its text.
+    ctx.update(&mut app, keys("jy"));
+    assert_eq!(copied(&app), "two");
+    assert!(ctx.redact_buffer().contains("Copied line to clipboard"));
 }
 
 #[test]
@@ -120,7 +129,8 @@ fn help_shows_copy_label_by_context() {
     let mut app = open_file(&mut ctx, "notes.txt");
     ctx.resize(&mut app, &[(120, 40)]);
 
-    ctx.update(&mut app, keys("?"));
+    // Move from file header onto line 1.
+    ctx.update(&mut app, keys("j?"));
     assert!(ctx.redact_buffer().contains("Copy line"));
 
     ctx.update(&mut app, keys("<esc><shift+down>?"));
@@ -131,15 +141,13 @@ fn help_shows_copy_label_by_context() {
 fn copy_hash_binding_alias_still_binds_copy() {
     let mut ctx = setup_clone!();
     commit(&ctx.dir, "notes.txt", "first line\nsecond line\n");
-    run(
-        &ctx.dir,
-        &["git", "config", "delta.bind", "root.copy-hash alt+y"],
-    );
+    ctx.config().bindings =
+        crate::config::configured("", "[delta]\n\tbind = root.copy-hash alt+y\n").bindings;
 
     let mut app = open_file(&mut ctx, "notes.txt");
     with_memory_clipboard(&mut app);
 
-    ctx.update(&mut app, keys("j<alt+y>"));
+    ctx.update(&mut app, keys("jj<alt+y>"));
 
     assert_eq!(copied(&app), "second line");
 }
