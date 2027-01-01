@@ -14,7 +14,37 @@ use std::sync::RwLock;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use arboard::Clipboard;
+pub(crate) enum Clipboard {
+    System(arboard::Clipboard),
+    #[cfg(test)]
+    Memory(String),
+}
+
+impl Clipboard {
+    fn new() -> Result<Self, arboard::Error> {
+        arboard::Clipboard::new().map(Self::System)
+    }
+
+    pub(crate) fn set_text(&mut self, text: String) -> Result<(), arboard::Error> {
+        match self {
+            Self::System(cb) => cb.set_text(text),
+            #[cfg(test)]
+            Self::Memory(stored) => {
+                *stored = text;
+                Ok(())
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn text(&self) -> Option<&str> {
+        match self {
+            Self::System(_) => None,
+            Self::Memory(stored) => Some(stored.as_str()),
+        }
+    }
+}
+
 use crossterm::event;
 use crossterm::event::Event;
 use crossterm::event::KeyCode;
